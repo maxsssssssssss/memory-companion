@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { NextResponse } from "next/server";
 
-import { DailyReflectionIdSchema } from "@/lib/domain/daily-reflection";
+import { DailyReflectionIdSchema, ReflectionConfirmationV2Schema } from "@/lib/domain/daily-reflection";
 import {
   DailyReflectionFinalizeRequestSchema,
   DailyReflectionFinalizeResponseSchema,
@@ -64,7 +64,26 @@ export async function POST(
   if (v2Payload.success) {
     let finalized;
     try {
-      finalized = repository.finalizeReviewV2({
+      if (v2Payload.data.retryConfirmationId) {
+        // The original request fingerprint includes its original version, which a
+        // new browser never submitted. Resume only an existing, frozen operation.
+        const accountId = authContext.user.id;
+        const id = reflectionId.data;
+        const reflection = repository.getReflection(accountId, id);
+        const confirmation = ReflectionConfirmationV2Schema.safeParse(repository.getConfirmation(accountId, id)).data;
+        const operation = repository.getAdmissionOperation(accountId, id);
+        if (reflection.version !== v2Payload.data.expectedVersion) {
+          throw new DailyReflectionVersionConflictError(reflection.version);
+        }
+        if (reflection.status !== "admission_failed" || operation?.status !== "admission_failed"
+          || !confirmation
+          || confirmation.id !== v2Payload.data.retryConfirmationId || operation.confirmationId !== confirmation.id
+          || confirmation.operationKey !== v2Payload.data.operationKey
+          || confirmation.saveIntent !== "retain_selected" || v2Payload.data.saveIntent !== confirmation.saveIntent) {
+          return conflict("daily_reflection_finalize_idempotency_conflict");
+        }
+        finalized = { confirmation, operation, reused: true };
+      } else finalized = repository.finalizeReviewV2({
         accountId: authContext.user.id,
         reflectionId: reflectionId.data,
         expectedVersion: v2Payload.data.expectedVersion,

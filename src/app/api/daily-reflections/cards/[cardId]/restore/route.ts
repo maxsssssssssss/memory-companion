@@ -45,7 +45,7 @@ export async function POST(
       ...payload.data
     });
     return NextResponse.json(workingCardDetailResponse(
-      repository.getWorkingCardWithEvidence(authContext.user.id, cardId.data)
+      repository.getWorkingCardWithEvidence(authContext.user.id, cardId.data, { includeSourceMetadata: true })
     ));
   } catch (error) {
     return workingCardRouteError(error);

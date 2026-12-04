@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
 
-import { DailyReflectionReturn } from "@/components/daily-reflection/daily-reflection-return";
+import { AuthenticatedDailyReflectionReturn } from "@/components/daily-reflection/daily-reflection-return";
 
 export const metadata: Metadata = { title: "回看 · Daily Reflection" };
 
-export default function ReflectionReturnPage() {
-  return <DailyReflectionReturn embedded />;
+export default async function ReflectionReturnPage({ searchParams }: {
+  searchParams?: Promise<{ scope?: string | string[] }>;
+}) {
+  const scope = (await searchParams)?.scope;
+  return <AuthenticatedDailyReflectionReturn initialScope={scope === "daily" || scope === "weekly" ? scope : undefined} />;
 }

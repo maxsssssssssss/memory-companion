@@ -106,11 +106,13 @@ function recapHref(target: { interaction?: string; recording?: string; segment?:
 }
 
 function safeProductReturn(value: string | null | undefined) {
-  if (!value?.startsWith("/date-companion/a") || /[\\\u0000-\u001f\u007f]/u.test(value)) return null;
+  if (!value?.startsWith("/") || value.startsWith("//") || /[\\\u0000-\u001f\u007f]/u.test(value)) return null;
   const url = new URL(value, "http://localhost");
-  if (url.origin !== "http://localhost" ||
-    !/^\/date-companion\/a(?:\/(?:home|person|recap|prepare|people(?:\/[^/]+)?))?\/?$/u.test(url.pathname)) return null;
-  return canonicalCompanionPath(url);
+  if (url.origin !== "http://localhost") return null;
+  if (/^\/reflection(?:\/(?:(?:sessions|cards|memory)(?:\/[^/]+)?|reflect|think|capture|ask))?\/?$/u.test(url.pathname))
+    return url.pathname + url.search + url.hash;
+  return /^\/date-companion\/a(?:\/(?:home|person|recap|prepare|people(?:\/[^/]+)?))?\/?$/u.test(url.pathname)
+    ? canonicalCompanionPath(url) : null;
 }
 
 function translatedError(message: string) {

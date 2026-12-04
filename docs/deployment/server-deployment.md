@@ -63,7 +63,8 @@ Do not point the new deployment at `release/.data` and do not migrate only `memo
 
 ## Data Migration
 
-The first deployment must migrate the complete old `APP_DATA_DIR` to the new shared directory:
+An existing deployment should reuse its validated shared `APP_DATA_DIR`. If a
+deployment must move the root, migrate the complete directory tree. For example:
 
 ```text
 /var/data/daily-brief
@@ -84,11 +85,20 @@ settings/
 memory.sqlite
 memory.sqlite-wal
 memory.sqlite-shm
+daily-reflection.sqlite
+reflection-thinking-checkpoints.sqlite
 ```
 
 Also preserve any existing transcript, analysis checkpoint, audio insight, brief item, relationship signal, evidence, relation, and evaluation-retention artifacts found under the data root.
 
 Memory SQLite is only one part of the application state. Authentication users and sessions, upload records, product jobs, transcript artifacts, AnalysisChunk checkpoints, and settings depend on the filesystem hierarchy. Copying only the SQLite files produces an incomplete deployment that can lose account, Job, upload, recovery, and audit continuity.
+
+Existing upload records can contain absolute paths. The audio route resolves
+these paths and verifies they are under the current account's uploads root.
+A directory copy alone does not update those references. Keep the current
+logical root when possible. If changing it, validate path migration and the
+authorized audio-fetch route against a consistent copy before switching either
+process to the new root.
 
 Migration procedure:
 
@@ -138,6 +148,14 @@ Cards, Memory recommendations and confirmation, Reflect/Return, and Together
 Think. Browser recording additionally requires
 `DAILY_REFLECTION_BROWSER_RECORDING_ENABLED=true`; the upload route enforces the
 recording-origin gate again on the server.
+
+Daily Reflection A is the production interface for Today, recent sessions,
+processing and review results, Cards, Memory, Return and Together Think.
+After deployment verify an authenticated deep link to an existing result and
+confirm that both PM2 processes use the same release and shared data root.
+For an application rollback, restore the previous compatible Web and Worker
+release together with its dependency lock and process configuration. Keep the
+current data root in place. Database recovery is a separate operation.
 
 `DAILY_REFLECTION_AI_REVIEW_MODE=on` makes GPT the user-visible asynchronous
 high-quality review role. Rules-based Daily/Weekly Return remains immediately

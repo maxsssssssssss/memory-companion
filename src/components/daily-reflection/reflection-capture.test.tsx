@@ -1,88 +1,38 @@
-import { render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
-import type { DailyReflectionSessionValue } from "@/lib/client/daily-reflection-session";
-
-import { armCaptureContextIntent, armVoiceAutostartIntent } from "./reflection-capture-intent";
+import { render, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
 import { ReflectionCapture } from "./reflection-capture";
 
 const state = vi.hoisted(() => ({
-  contentProps: null as Record<string, unknown> | null,
-  router: {
-    replace: vi.fn()
-  },
-  session: null as unknown as DailyReflectionSessionValue
+  session: { recordingRecoveryReady: true, recordingRecovery: null as null | { phase: string }, reflectionId: null as string | null, startNew: vi.fn() },
+  router: { replace: vi.fn() }
 }));
-
-vi.mock("next/navigation", () => ({
-  useRouter: () => state.router
-}));
-
-vi.mock("./reflection-app-shell", () => ({
-  useReflectionApp: () => ({
-    browserRecordingEnabled: true,
-    session: state.session,
-    toySyncEnabled: true
-  })
-}));
-
-vi.mock("./daily-reflection-shell", () => ({
-  DailyReflectionShellContent: (props: Record<string, unknown>) => {
-    state.contentProps = props;
-    return <div data-testid="capture-content" />;
-  }
-}));
-
-function session(): DailyReflectionSessionValue {
-  return {
-    auth: {
-      status: "authenticated",
-      user: { id: "account_1", email: "user@example.com", name: null }
-    },
-    reflectionId: null,
-    startNew: vi.fn()
-  } as unknown as DailyReflectionSessionValue;
-}
-
+vi.mock("next/navigation", () => ({ useRouter: () => state.router }));
+vi.mock("./reflection-app-shell", () => ({ useReflectionApp: () => state }));
 beforeEach(() => {
   vi.clearAllMocks();
-  window.sessionStorage.clear();
-  state.contentProps = null;
-  state.session = session();
+  Object.assign(state.session, { recordingRecoveryReady: true, recordingRecovery: null, reflectionId: null });
 });
 
-describe("ReflectionCapture voice autostart bridge", () => {
-  it("consumes the Home intent once and passes it only to record mode", async () => {
-    armVoiceAutostartIntent();
-    const view = render(<ReflectionCapture forceNew method="record" />);
+it.each(["record", "upload", "toy"])("opens the A %s control for the original capture bookmark", async method => {
+  render(<ReflectionCapture query={`new=1&method=${method}&fromCard=c1`} />);
+  await waitFor(() => expect(state.router.replace).toHaveBeenCalledExactlyOnceWith(`/reflection?fromCard=c1&capture=${method}`));
+  expect(state.session.startNew).toHaveBeenCalledOnce();
+});
 
-    await waitFor(() => expect(state.contentProps?.autoStartVoice).toBe(true));
-    expect(state.session.startNew).toHaveBeenCalledTimes(1);
+it("awaits local recovery before resolving a new recording link and protects the draft", async () => {
+  state.session.recordingRecoveryReady = false;
+  const view = render(<ReflectionCapture query="new=1&method=record" />);
+  expect(state.router.replace).not.toHaveBeenCalled();
+  state.session.recordingRecoveryReady = true;
+  state.session.recordingRecovery = { phase: "draft" };
+  view.rerender(<ReflectionCapture query="new=1&method=record" />);
+  await waitFor(() => expect(state.router.replace).toHaveBeenCalledExactlyOnceWith("/reflection?capture=resume"));
+  expect(state.session.startNew).not.toHaveBeenCalled();
+});
 
-    view.unmount();
-    state.contentProps = null;
-    render(<ReflectionCapture forceNew method="record" />);
-    await waitFor(() => expect(state.contentProps?.autoStartVoice).toBe(false));
-  });
-
-  it("does not autostart a direct deep link or a different capture mode", async () => {
-    const direct = render(<ReflectionCapture forceNew method="record" />);
-    await waitFor(() => expect(state.contentProps?.autoStartVoice).toBe(false));
-    direct.unmount();
-
-    armVoiceAutostartIntent();
-    state.contentProps = null;
-    render(<ReflectionCapture forceNew method="upload" />);
-    await waitFor(() => expect(state.contentProps?.autoStartVoice).toBe(false));
-  });
-
-  it("consumes one session-scoped reflection prompt without changing capture behavior", async () => {
-    armCaptureContextIntent("回看这个决定：是否仍然适合？");
-    render(<ReflectionCapture forceNew />);
-
-    expect(await screen.findByLabelText("继续思考的提示")).toHaveTextContent(
-      "回看这个决定：是否仍然适合？"
-    );
-    expect(state.contentProps?.autoStartVoice).toBe(false);
-  });
+it("restores the pending session ID and source query on the old resume link", () => {
+  state.session.reflectionId = "record/1";
+  render(<ReflectionCapture query="resume=1&segment=s1" />);
+  expect(state.router.replace).toHaveBeenCalledExactlyOnceWith("/reflection/sessions/record%2F1?segment=s1");
+  expect(state.session.startNew).not.toHaveBeenCalled();
 });

@@ -2,10 +2,11 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type {
-  DailyReflectionAiReviewApi,
-  DailyReflectionAiReviewLookupResponse,
-  DailyReflectionAiReviewOperationView
+import {
+  DailyReflectionAiReviewApiError,
+  type DailyReflectionAiReviewApi,
+  type DailyReflectionAiReviewLookupResponse,
+  type DailyReflectionAiReviewOperationView
 } from "@/lib/client/daily-reflection-ai-review-api";
 
 import { DailyReflectionAiReview } from "./daily-reflection-ai-review";
@@ -143,7 +144,7 @@ describe("DailyReflectionAiReview", () => {
       .mockResolvedValue(lookup("ready"));
     const api = reviewApi({ get });
     await act(async () => { renderReview(api); });
-    expect(screen.getByRole("heading", { name: "AI 深度回看正在等待整理" })).toBeVisible();
+    expect(screen.getByText("AI 深度回看正在等待整理")).toBeVisible();
     await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
     expect(screen.getByText("暂时没有读到最新回看")).toBeVisible();
     expect(screen.getByText("规则内容立即可读")).toBeVisible();
@@ -186,7 +187,7 @@ describe("DailyReflectionAiReview", () => {
     const { container } = renderReview(api);
 
     expect(screen.getByText("规则内容立即可读")).toBeVisible();
-    expect(await screen.findByRole("heading", { name: "AI 深度回看正在等待整理" })).toBeVisible();
+    expect(await screen.findByText("AI 深度回看正在等待整理")).toBeVisible();
     expect(api.ensure).toHaveBeenCalledTimes(1);
     expect(api.ensure).toHaveBeenCalledWith(
       { scope: "daily", referenceDate: "2026-08-24" },
@@ -200,18 +201,19 @@ describe("DailyReflectionAiReview", () => {
     renderReview(api);
 
     const panel = (await screen.findByRole("heading", { name: "AI 深度回看" })).closest("section") as HTMLElement;
-    expect(within(panel).getByText("AI 综合理解 · 不等于你的历史原话")).toBeVisible();
+    expect(within(panel).getByText("AI 综合理解 · 依据已核对的来源")).toBeVisible();
+    expect(within(panel).getByText(/生成于/)).toHaveAttribute("datetime", now);
     expect(within(panel).getByText("你正在用一个可验证的小版本控制扩展范围。")).toBeVisible();
     expect(within(panel).queryByText("什么结果会让你愿意扩大范围？"))
       .not.toBeInTheDocument();
-    fireEvent.click(within(panel).getByText("1 条已核对来源"));
+    fireEvent.click(within(panel).getByRole("button", { name: "1 条已核对来源" }));
     expect(within(panel).getByText("我决定先把小版本做完。")).toBeVisible();
     expect(within(panel).getByRole("link", { name: "查看原话" }))
       .toHaveAttribute("href", "/reflection/sessions/reflection_1?segment=segment_1");
 
-    const quickRules = screen.getByText("查看快速回看").closest("details") as HTMLDetailsElement;
-    await waitFor(() => expect(quickRules).not.toHaveAttribute("open"));
-    fireEvent.click(screen.getByText("查看快速回看"));
+    const quickRules = screen.getByRole("button", { name: "查看快速回看" });
+    expect(quickRules).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(quickRules);
     expect(screen.getByText("规则内容立即可读")).toBeVisible();
     await waitFor(() => expect(api.markSeen).toHaveBeenCalledWith("review_1", expect.any(AbortSignal)));
   });
@@ -221,8 +223,8 @@ describe("DailyReflectionAiReview", () => {
     renderReview(api, { quickViewOpen: true });
 
     await screen.findByRole("heading", { name: "AI 深度回看" });
-    const quickRules = screen.getByText("查看快速回看").closest("details") as HTMLDetailsElement;
-    expect(quickRules).toHaveAttribute("open");
+    const quickRules = screen.getByRole("button", { name: "查看快速回看" });
+    expect(quickRules).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("规则内容立即可读")).toBeVisible();
   });
 
@@ -257,7 +259,7 @@ describe("DailyReflectionAiReview", () => {
     const oldSignal = get.mock.calls[0]?.[1];
 
     rerender(view("2026-08-24"));
-    expect(await screen.findByRole("heading", { name: "这次 AI 深度回看暂时没有生成" })).toBeVisible();
+    expect(await screen.findByText("这次 AI 深度回看暂时没有生成")).toBeVisible();
     expect(oldSignal?.aborted).toBe(true);
 
     await act(async () => {
@@ -327,5 +329,71 @@ describe("DailyReflectionAiReview", () => {
     expect(await screen.findByText("这次 AI 深度回看暂时没有生成")).toBeVisible();
     expect(screen.getByText("规则内容立即可读")).toBeVisible();
     expect(failedApi.markSeen).not.toHaveBeenCalled();
+  });
+
+  it("treats disabled availability as silent without polling, showing a read failure or submitting", async () => {
+    vi.useFakeTimers();
+    const get = vi.fn<DailyReflectionAiReviewApi["get"]>()
+      .mockRejectedValue(new DailyReflectionAiReviewApiError(404, "daily_reflection_ai_review_not_found", "disabled"));
+    const api = reviewApi({ get });
+    await act(async () => { renderReview(api); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(api.ensure).not.toHaveBeenCalled();
+    expect(screen.queryByText("暂时没有读到最新回看")).not.toBeInTheDocument();
+    expect(screen.getByText("规则内容立即可读")).toBeVisible();
+  });
+
+  it("keeps an unconfirmed ensure read-only after a return, including manual verification", async () => {
+    const found: DailyReflectionAiReviewLookupResponse = {
+      schemaVersion: 1, exposureMode: "on", scope: "daily", referenceDate: "2026-08-24", review: null
+    };
+    const get = vi.fn<DailyReflectionAiReviewApi["get"]>()
+      .mockResolvedValueOnce(found)
+      .mockResolvedValueOnce({ ...found, review: operation("queued") })
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(found);
+    const ensure = vi.fn<DailyReflectionAiReviewApi["ensure"]>().mockRejectedValue(new Error("response lost"));
+    const api = reviewApi({ get, ensure });
+    const ensuredKeys = new Set<string>();
+    const onEnsureAttempt = vi.fn();
+    const onEnsureVerified = vi.fn();
+    const view = renderReview(api, { ensuredKeys, onEnsureAttempt });
+    expect(await screen.findByText("未收到生成回执，正在核对")).toBeVisible();
+    expect(onEnsureAttempt).toHaveBeenCalledExactlyOnceWith("daily:2026-08-24");
+    view.unmount();
+    expect(ensuredKeys.has("daily:2026-08-24")).toBe(true);
+    const returned = renderReview(api, { ensuredKeys, allowAutomaticEnsure: false, onEnsureVerified });
+    expect(await screen.findByText("AI 深度回看正在等待整理")).toBeVisible();
+    expect(onEnsureVerified).toHaveBeenCalledExactlyOnceWith("daily:2026-08-24");
+    expect(ensuredKeys.size).toBe(0);
+    returned.unmount();
+    const returnedEmpty = renderReview(api, { ensuredKeys, allowAutomaticEnsure: false });
+    const reread = await screen.findByRole("button", { name: "重新核对" });
+    fireEvent.click(reread);
+    expect(await screen.findByText("还没有 AI 深度回看")).toBeVisible();
+    expect(ensure).toHaveBeenCalledTimes(1);
+    returnedEmpty.unmount();
+  });
+
+  it("withdraws stale ready contents on a read-only focus recheck and restores canonical source context", async () => {
+    const found: DailyReflectionAiReviewLookupResponse = {
+      schemaVersion: 1, exposureMode: "on", scope: "daily", referenceDate: "2026-08-24", review: operation("ready")
+    };
+    const get = vi.fn<DailyReflectionAiReviewApi["get"]>().mockResolvedValueOnce(found)
+      .mockResolvedValue({ ...found, review: operation("stale") });
+    const api = reviewApi({ get });
+    const onSourceOpen = vi.fn((_id: string, event: React.MouseEvent<HTMLAnchorElement>) => event.preventDefault());
+    renderReview(api, { openSections: { "ai:review_1:0": true }, onSourceOpen,
+      sourceLink: (source) => "/reflection/sessions/" + source.reflectionId + "?segment=" + source.sourceSegmentId + "&fromReturn=daily" });
+    const link = await screen.findByRole("link", { name: "查看原话" });
+    expect(link).toHaveAttribute("href", "/reflection/sessions/reflection_1?segment=segment_1&fromReturn=daily");
+    expect(link).toHaveAttribute("data-return-focus", "ai:review_1:0:source_1:segment_1");
+    fireEvent.click(link, { button: 1 });
+    expect(onSourceOpen).toHaveBeenCalledWith("ai:review_1:0:source_1:segment_1", expect.any(Object));
+    await act(async () => { fireEvent.focus(window); });
+    expect(screen.queryByRole("heading", { name: "AI 深度回看" })).not.toBeInTheDocument();
+    expect(screen.getByText("这份深度回看的来源已变化")).toBeVisible();
+    expect(api.ensure).not.toHaveBeenCalled();
   });
 });

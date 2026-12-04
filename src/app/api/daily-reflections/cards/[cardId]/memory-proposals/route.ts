@@ -39,7 +39,7 @@ export async function GET(
   try {
     const repository = getDailyReflectionRepository();
     const card = repository.getWorkingCard(accountId, cardId.data);
-    const reflectionCard = card.sourceReflectionIds.length === 1 && !card.sourceUnavailable
+    const reflectionCard = card.cardKind === "action" && card.sourceReflectionIds.length === 1 && !card.sourceUnavailable
       ? repository.listReflectionCards(accountId, card.sourceReflectionIds[0]!)
         .find((item) => item.id === card.id)
       : undefined;
@@ -50,6 +50,7 @@ export async function GET(
       proposal: proposal ? DailyReflectionMemoryProposalPublicSchema.parse(proposal) : null,
       publicationStatus: provenance?.publicationStatus ?? null,
       revoked: provenance?.revoked ?? false,
+      ...(proposal?.status === "admitted" ? {} : { eligibility: service.getCardEligibility(accountId, card.id) }),
       actionClaimed: card.cardKind === "action"
         && reflectionCard?.cardKind === "user_action"
         && reflectionCard.reviewStatus !== "excluded"

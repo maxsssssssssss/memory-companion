@@ -9,6 +9,8 @@ import type {
   DailyReflection,
   DailyReflectionStatus
 } from "@/lib/domain/daily-reflection";
+import type { DailyReflectionWorkingCardKind } from "@/lib/domain/daily-reflection-working-card";
+import type { TranscriptSegment } from "@/lib/domain/types";
 
 import { openDailyReflectionDatabase } from "./db";
 import {
@@ -320,16 +322,19 @@ function createReviewPendingV2(input: {
 
 function createReviewPendingCards(input: {
   id?: string;
+  accountId?: string;
   operationKey?: string;
   cardKind?: "insight" | "open_question" | "decision" | "user_action";
+  segments?: [Pick<TranscriptSegment, "id" | "speaker" | "identity">, Pick<TranscriptSegment, "id" | "speaker" | "identity">];
 } = {}) {
   const reflectionId = input.id ?? "reflection_cards";
   const operationKey = input.operationKey ?? "operation_cards";
   let uploadId = `upload_${reflectionId}`;
   const cardKind = input.cardKind ?? "insight";
+  const [firstSegment, secondSegment] = input.segments ?? [{ id: "segment_card_1" }, { id: "segment_card_2" }];
   const createdResult = repository.createReflectionV2({
     id: reflectionId,
-    accountId: "account_1",
+    accountId: input.accountId ?? "account_1",
     uploadId: null,
     operationKey,
     inputAdapter: "file_picker",
@@ -390,8 +395,8 @@ function createReviewPendingCards(input: {
     attemptVersion: fence.attemptVersion,
     assetKind: "segments",
     payload: [
-      { id: "segment_card_1", uploadId, startSeconds: 0, endSeconds: 8, text: "第一段原话。", confidence: 0.98, sceneLabels: [], valueLabels: [] },
-      { id: "segment_card_2", uploadId, startSeconds: 8, endSeconds: 16, text: "第二段原话。", confidence: 0.98, sceneLabels: [], valueLabels: [] }
+      { ...firstSegment, uploadId, startSeconds: 0, endSeconds: 8, text: "第一段原话。", confidence: 0.98, sceneLabels: [], valueLabels: [] },
+      { ...secondSegment, uploadId, startSeconds: 8, endSeconds: 16, text: "第二段原话。", confidence: 0.98, sceneLabels: [], valueLabels: [] }
     ]
   });
   const saved = repository.saveCardPipelineV2({
@@ -401,8 +406,8 @@ function createReviewPendingCards(input: {
     leaseOwner: fence.leaseOwner,
     attemptVersion: fence.attemptVersion,
     candidates: [
-      { id: `${reflectionId}_hidden_1`, ordinal: 0, candidateKind: cardKind, proposedText: "隐藏提取一", evidenceIds: ["segment_card_1"], confidence: 0.9, caution: "audit", actionClaimed: false },
-      { id: `${reflectionId}_hidden_2`, ordinal: 1, candidateKind: "insight", proposedText: "隐藏提取二", evidenceIds: ["segment_card_2"], confidence: 0.8, caution: "audit", actionClaimed: false }
+      { id: `${reflectionId}_hidden_1`, ordinal: 0, candidateKind: cardKind, proposedText: "隐藏提取一", evidenceIds: [firstSegment.id], confidence: 0.9, caution: "audit", actionClaimed: false },
+      { id: `${reflectionId}_hidden_2`, ordinal: 1, candidateKind: "insight", proposedText: "隐藏提取二", evidenceIds: [secondSegment.id], confidence: 0.8, caution: "audit", actionClaimed: false }
     ],
     cards: [
       {
@@ -411,7 +416,7 @@ function createReviewPendingCards(input: {
         proposedTitle: "主要重点",
         proposedText: "用户看到的主要重点",
         sourceCandidateIds: [`${reflectionId}_hidden_1`],
-        evidenceIds: ["segment_card_1"],
+        evidenceIds: [firstSegment.id],
         clusterId: `${reflectionId}_cluster_1`,
         clusterTitle: "主题一",
         displayTier: "primary",
@@ -431,7 +436,7 @@ function createReviewPendingCards(input: {
         proposedTitle: "更多内容",
         proposedText: "用户可展开的更多内容",
         sourceCandidateIds: [`${reflectionId}_hidden_2`],
-        evidenceIds: ["segment_card_2"],
+        evidenceIds: [secondSegment.id],
         clusterId: `${reflectionId}_cluster_2`,
         clusterTitle: "主题二",
         displayTier: "more",
@@ -793,6 +798,95 @@ describe("DailyReflectionRepository", () => {
       .toBe(0);
     expect((database.prepare("SELECT count(*) AS count FROM dr_reflection_confirmations").get() as { count: number }).count)
       .toBe(0);
+  });
+
+  it("applies a legacy-aware group with global filters before stable paging", () => {
+    let clock = "2026-07-01T00:00:00.000Z";
+    repository = new DailyReflectionRepository(database, {
+      now: () => clock,
+      idFactory: () => `generated_${++generatedId}`
+    });
+
+    function save(suffix: string, kind: DailyReflectionWorkingCardKind, accountId = "account_1") {
+      const id = `reflection_group_${suffix}`;
+      const cardId = `${id}_card_primary`;
+      createReviewPendingCards({ id, operationKey: `operation_group_${suffix}`, accountId });
+      const saved = repository.saveWorkingCardFromReflection({
+        accountId, reflectionId: id, cardId, expectedVersion: 0
+      });
+      return repository.updateWorkingCard({
+        accountId, cardId, expectedVersion: saved.version, title: "50% 的复盘",
+        cardKind: kind
+      });
+    }
+
+    const outsideDate = save("before", "insight");
+    clock = timestamp;
+    const event = save("a", "event");
+    const insight = save("b", "insight");
+    const idea = save("c", "idea");
+    save("decision", "decision");
+    save("other_account", "event", "account_2");
+    const archived = save("archived", "idea");
+    repository.archiveWorkingCard({
+      accountId: "account_1", cardId: archived.id, expectedVersion: archived.version
+    });
+
+    const first = repository.listWorkingCards({ accountId: "account_1", sort: "created_asc", limit: 1 });
+    expect(first.cards[0]?.id).toBe(outsideDate.id);
+    const input = {
+      accountId: "account_1", cardKindGroup: "insight", status: "saved", query: "%",
+      createdFrom: timestamp, createdTo: timestamp, sort: "title_asc", limit: 1
+    } as const;
+    for (const [offset, card] of [event, insight, idea].entries()) {
+      expect(repository.listWorkingCards({ ...input, offset })).toMatchObject({
+        cards: [expect.objectContaining({ id: card.id, cardKind: card.cardKind })],
+        total: 3,
+        limit: 1,
+        offset
+      });
+    }
+    expect(repository.listWorkingCards({ ...input, offset: 3 })).toEqual({ cards: [], total: 3, limit: 1, offset: 3 });
+    expect(repository.listWorkingCards({ ...input, status: "archived" }).cards.map((card) => card.id)).toEqual([archived.id]);
+    expect(repository.listWorkingCards({ ...input, cardKindGroup: undefined, cardKind: "insight" }).cards.map((card) => card.id))
+      .toEqual([insight.id]);
+  });
+
+  it("projects the canonical source and only manually mapped speaker names in working card detail", () => {
+    const left = createReviewPendingCards({
+      id: "reflection_evidence_left", operationKey: "operation_evidence_left",
+      segments: [{ id: "segment_left_1", speaker: "speaker_1", identity: {
+        globalSpeakerId: "speaker_1", source: "manual_mapping", displayName: "讲述者",
+        confidence: null, identityType: "known_user"
+      } }, { id: "segment_left_2" }]
+    });
+    const right = createReviewPendingCards({
+      id: "reflection_evidence_right", operationKey: "operation_evidence_right",
+      segments: [{ id: "segment_right_1" }, { id: "segment_right_2", speaker: "speaker_2", identity: {
+        globalSpeakerId: "speaker_2", source: "voiceprint", displayName: "不可显示的未确认映射",
+        confidence: 0.99, identityType: "known_contact"
+      } }]
+    });
+    const cardId = `${left.reflection.id}_card_primary`;
+    const saved = repository.saveWorkingCardFromReflection({
+      accountId: "account_1", reflectionId: left.reflection.id, cardId, expectedVersion: 0
+    });
+    // Represent a historical multi-source row. The current producer emits a single-source card.
+    database.prepare(`
+      UPDATE dr_working_cards SET source_reflection_ids_json = ?, evidence_ids_json = ?
+      WHERE account_id = ? AND id = ?
+    `).run(JSON.stringify([left.reflection.id, right.reflection.id]),
+      JSON.stringify(["segment_right_2", "segment_left_1"]), "account_1", saved.id);
+
+    const source = repository.getWorkingCardWithEvidence("account_1", saved.id, { includeSourceMetadata: true });
+    expect(source.evidence).toMatchObject([
+      { sourceSegmentId: "segment_right_2", sourceReflectionId: right.reflection.id, speaker: "speaker_2", startSeconds: 8 },
+      { sourceSegmentId: "segment_left_1", sourceReflectionId: left.reflection.id, speaker: "speaker_1", speakerDisplayName: "讲述者", startSeconds: 0 }
+    ]);
+    expect(source.evidence[0]).not.toHaveProperty("speakerDisplayName");
+    expect(repository.readWorkingCardWithEvidence("account_1", saved.id).evidence[0]).not.toHaveProperty("speaker");
+    expect(() => repository.getWorkingCardWithEvidence("account_2", saved.id, { includeSourceMetadata: true }))
+      .toThrow(DailyReflectionNotFoundError);
   });
 
   it("does not let delayed save revive a removed or excluded Working Card", () => {

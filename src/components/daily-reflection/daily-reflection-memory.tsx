@@ -2,451 +2,539 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, type MouseEvent, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   createDailyReflectionApi,
   DailyReflectionApiError,
   type DailyReflectionApi
 } from "@/lib/client/daily-reflection-api";
-import type {
-  DailyReflectionMemoryDetailResponse,
-  DailyReflectionMemoryView
-} from "@/lib/domain/daily-reflection-memory-view";
-import { ProductState } from "@/components/product-system/product-primitives";
+import type { DailyReflectionMemoryView } from "@/lib/domain/daily-reflection-memory-view";
 
-import styles from "./daily-reflection.module.css";
-import { ReflectionConfirmDialog } from "./reflection-confirm-dialog";
-import { reflectionMemoryPath, reflectionSessionPath } from "./reflection-product";
+import { CardReaderConfirmation } from "./cards-a/card-reader-view";
+import { CardIcon, CardTitleText } from "./cards-a/card-look";
+import { keepThinkOrigin, thinkOriginPath, type ThinkOrigin } from "./thinking-source-origin";
+import { useReflectionApp } from "./reflection-app-shell";
+import { REFLECTION_ROUTES, reflectionMemoryPath, reflectionSessionPath } from "./reflection-product";
+import styles from "./daily-reflection-memory.module.css";
 
-const MEMORY_TYPE_LABELS: Record<DailyReflectionMemoryView["memoryType"], string> = {
-  summary: "洞察",
-  question: "未解决问题",
-  decision: "决定",
-  commitment: "行动约定",
-  preference: "偏好",
-  person_fact: "人物信息",
-  event: "经历"
-};
+const types = {
+  summary: "洞察", question: "未解决问题", decision: "决定", commitment: "行动约定",
+  preference: "偏好", person_fact: "人物信息", event: "经历"
+} satisfies Record<DailyReflectionMemoryView["memoryType"], string>;
 
-function epistemicCopy(memory: DailyReflectionMemoryView) {
-  if (memory.epistemicStatus === "explicit_user_statement") return "你明确表达过";
-  if (memory.epistemicStatus === "reported_event") return "你记录过的经历";
-  return "系统整理的推测";
+type Filter = "all" | keyof typeof types;
+type Result = { memories: DailyReflectionMemoryView[]; total: number };
+type ListRead = { accountId: string; data: Result };
+const MemoryListContext = createContext<RefObject<ListRead | null> | null>(null);
+
+/** Lives only while navigating within the authenticated memory routes. A detail
+ * still reads its own evidence and every list visit revalidates the active set. */
+export function MemoryListContinuity({ children }: { children: ReactNode }) {
+  const lastList = useRef<ListRead | null>(null);
+  return <MemoryListContext.Provider value={lastList}>{children}</MemoryListContext.Provider>;
 }
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long", day: "numeric" })
-    .format(new Date(`${value}T12:00:00+08:00`));
+function forgetListedMemory(ref: RefObject<ListRead | null> | null, accountId: string, id: string) {
+  if (!ref?.current || ref.current.accountId !== accountId) return;
+  const memories = ref.current.data.memories.filter(item => item.id !== id);
+  ref.current = { accountId, data: { memories, total: memories.length } };
+}
+type Reading = { query: string; type: Filter; top: number; focus: string; expanded: boolean };
+type LoadError = "unavailable" | "denied" | "failed";
+type Revocation = "active" | "requested" | "unknown";
+const emptyReading: Reading = { query: "", type: "all", top: 0, focus: "", expanded: false };
+const defaultApi = createDailyReflectionApi();
+const reduceMotion = "(prefers-reduced-motion: reduce)";
+const easeOut = "cubic-bezier(.23,1,.32,1)";
+let pointerArrival: { account: string; id: string } | undefined;
+
+function restore(key: string): Reading | undefined {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(key) ?? "null") as Partial<Reading> | null;
+    if (value && typeof value.query === "string" && (value.type === "all" || value.type && Object.hasOwn(types, value.type))
+      && typeof value.top === "number" && value.top >= 0 && typeof value.focus === "string" && typeof value.expanded === "boolean") {
+      return value as Reading;
+    }
+  } catch { /* Reading is available with storage disabled. */ }
 }
 
-function formatShortDate(value: string) {
-  return new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" })
-    .format(new Date(`${value}T12:00:00+08:00`));
+function persist(key: string, value: Reading) {
+  try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* Navigation still works. */ }
 }
 
-function monthKey(value: string) {
-  return value.slice(0, 7);
+function dateLabel(value: string, full = false) {
+  const [year, month, day] = value.split("-");
+  return `${full ? year + " 年 " : ""}${Number(month)} 月 ${Number(day)} 日`;
 }
 
-function formatMonth(value: string) {
-  const [year = "", month = "1"] = value.split("-");
-  return `${year} 年 ${Number(month)} 月`;
+function sourceTime(seconds: number) {
+  const whole = Math.floor(seconds);
+  const minutes = Math.floor(whole / 60);
+  return `${minutes}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-type MemoryTypeFilter = "all" | DailyReflectionMemoryView["memoryType"];
+function epistemicLabel(status: DailyReflectionMemoryView["epistemicStatus"]) {
+  if (status === "explicit_user_statement") return "你明确表达过";
+  if (status === "reported_event") return "你记录过的经历";
+  if (status === "ai_inference") return "根据原话整理的推测";
+  return "依据性质未确定";
+}
 
-type DailyReflectionMemoryProps = Readonly<{
-  api?: DailyReflectionApi;
-  memoryId?: string | null;
-}>;
+function plainClick(event: MouseEvent<HTMLAnchorElement>) {
+  return !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.button === 0;
+}
 
-export function DailyReflectionMemory({ api: providedApi, memoryId = null }: DailyReflectionMemoryProps) {
-  const api = useMemo(() => providedApi ?? createDailyReflectionApi(), [providedApi]);
+function State({ title, children, live }: { title: string; children?: ReactNode; live?: "alert" | "status" }) {
+  return <div className={styles.state} role={live}><h2>{title}</h2>{children}</div>;
+}
+
+export function AuthenticatedDailyReflectionMemory({ memoryId, thinkOrigin }: { memoryId?: string; thinkOrigin?: ThinkOrigin }) {
+  const { session, handleApiError } = useReflectionApp();
+  if (session.auth.status !== "authenticated") return null;
+  const accountId = session.auth.user.id;
+  return <DailyReflectionMemory accountId={accountId} key={`${accountId}:${memoryId ?? "list"}`}
+    memoryId={memoryId} thinkOrigin={thinkOrigin} onAuthError={handleApiError} />;
+}
+
+export function DailyReflectionMemory({ api = defaultApi, memoryId, thinkOrigin, accountId = "local", onAuthError }: {
+  api?: DailyReflectionApi; memoryId?: string; thinkOrigin?: ThinkOrigin; accountId?: string; onAuthError?(cause: unknown): boolean;
+}) {
   const router = useRouter();
-  const [memories, setMemories] = useState<DailyReflectionMemoryView[]>([]);
-  const [detail, setDetail] = useState<DailyReflectionMemoryDetailResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const key = `daily-brief.reflection.memory.v1:${encodeURIComponent(accountId)}:${memoryId ? encodeURIComponent(memoryId) : "list"}`;
+  const lastList = useContext(MemoryListContext);
+  const [reading, setReading] = useState(emptyReading);
+  const [result, setResult] = useState<{ key: string; data: Result } | null>(() =>
+    !memoryId && lastList?.current?.accountId === accountId ? { key, data: lastList.current.data } : null);
+  const [requesting, setRequesting] = useState(true);
+  const [error, setError] = useState<LoadError | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [motion, setMotion] = useState(false);
+  const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [quickViewMemoryId, setQuickViewMemoryId] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [typeFilter, setTypeFilter] = useState<MemoryTypeFilter>("all");
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const quickViewRef = useRef<HTMLDivElement>(null);
-  const quickViewCloseRef = useRef<HTMLButtonElement>(null);
-  const quickViewOpenerRef = useRef<HTMLElement | null>(null);
-  const memoryPageHeadingRef = useRef<HTMLHeadingElement>(null);
-  const busyRef = useRef(busy);
-  const confirmOpenRef = useRef(confirmOpen);
-  busyRef.current = busy;
-  confirmOpenRef.current = confirmOpen;
-  const memoryTypeCounts = useMemo(() => memories.reduce<Record<string, number>>((counts, memory) => ({
-    ...counts,
-    [memory.memoryType]: (counts[memory.memoryType] ?? 0) + 1
-  }), {}), [memories]);
-  const recentMemories = useMemo(() => memories.slice(0, 3), [memories]);
-  const filteredMemories = useMemo(() => {
-    const normalizedQuery = query.trim().toLocaleLowerCase("zh-CN");
-    return memories.filter((memory) => {
-      if (typeFilter !== "all" && memory.memoryType !== typeFilter) return false;
-      if (!normalizedQuery) return true;
-      return `${memory.title}\n${memory.content}\n${MEMORY_TYPE_LABELS[memory.memoryType]}`
-        .toLocaleLowerCase("zh-CN")
-        .includes(normalizedQuery);
-    });
-  }, [memories, query, typeFilter]);
-  const groupedMemories = useMemo(() => {
-    const groups = new Map<string, DailyReflectionMemoryView[]>();
-    for (const memory of filteredMemories) {
-      const key = monthKey(memory.recordingDate);
-      const group = groups.get(key) ?? [];
-      group.push(memory);
-      groups.set(key, group);
-    }
-    return [...groups.entries()];
-  }, [filteredMemories]);
-  const quickViewMemory = useMemo(
-    () => memories.find((memory) => memory.id === quickViewMemoryId) ?? null,
-    [memories, quickViewMemoryId]
-  );
+  const [lifecycle, setLifecycle] = useState<Revocation>("active");
+  const [actionError, setActionError] = useState("");
+  const [receipt, setReceipt] = useState("");
+  const page = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const back = useRef<HTMLAnchorElement>(null);
+  const sheet = useRef<HTMLElement>(null);
+  const retryOpener = useRef<HTMLButtonElement | null>(null);
+  const state = useRef(reading);
+  const recovery = useRef<Reading | undefined>(undefined);
+  const entered = useRef(false);
+  const arrival = useRef(false);
+  const operation = useRef<AbortController | null>(null);
+  const displacedRow = useRef(false);
+  const displacedDetailFocus = useRef(false);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true);
-    setLoadError(null);
-    setActionError(null);
-    try {
-      if (memoryId) {
-        const response = await api.getMemory(memoryId, signal);
-        if (signal?.aborted) return;
-        setDetail(response);
-      } else {
-        const response = await api.listMemories(signal);
-        if (signal?.aborted) return;
-        setMemories(response.memories);
-      }
-    } catch (cause) {
-      if (signal?.aborted) return;
-      if (cause instanceof DailyReflectionApiError && cause.status === 404 && memoryId) {
-        setLoadError("这条记忆已撤销，或当前无法读取。");
-      } else {
-        setLoadError("长期记忆暂时无法读取。");
-      }
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  }, [api, memoryId]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal);
-    return () => controller.abort();
-  }, [load]);
-
-  const revoke = async (memory: DailyReflectionMemoryView) => {
-    if (!memory || busy) return;
-    setBusy(true);
-    setActionError(null);
-    try {
-      const card = (await api.getWorkingCard(memory.cardId)).card;
-      if (card.memoryLifecycleStatus === "revoked") {
-        setConfirmOpen(false);
-        if (memoryId) {
-          router.replace("/reflection/memory");
-        } else {
-          quickViewOpenerRef.current = null;
-          setMemories((current) => current.filter((item) => item.id !== memory.id));
-          setQuickViewMemoryId(null);
-          window.requestAnimationFrame(() => memoryPageHeadingRef.current?.focus());
-        }
-        return;
-      }
-      let expectedMemoryLifecycleVersion = card.memoryLifecycleVersion;
-      if (card.memoryLifecycleStatus === "revocation_requested") {
-        const recovery = await api.getWorkingCardMemoryRevocation(card.id);
-        if (!recovery.found) throw new Error("撤销进度暂时无法恢复，请重新加载后再试。");
-        expectedMemoryLifecycleVersion = recovery.result.operation.requestedMemoryLifecycleVersion;
-      }
-      await api.revokeWorkingCardMemory(card.id, {
-        expectedMemoryLifecycleVersion,
-        idempotencyKey: `daily-reflection-card-revoke:${card.id}:v${expectedMemoryLifecycleVersion}`
-      });
-      setConfirmOpen(false);
-      if (memoryId) {
-        router.replace("/reflection/memory");
-        router.refresh();
-      } else {
-        quickViewOpenerRef.current = null;
-        setMemories((current) => current.filter((item) => item.id !== memory.id));
-        setQuickViewMemoryId(null);
-        window.requestAnimationFrame(() => memoryPageHeadingRef.current?.focus());
-      }
-    } catch (cause) {
-      setActionError(cause instanceof DailyReflectionApiError && cause.status === 409
-        ? "这条记忆已经在其他页面更新，请重新加载最新内容。"
-        : cause instanceof Error ? cause.message : "这条记忆暂时没有撤销成功。");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const openQuickView = useCallback((memoryIdToOpen: string, opener: HTMLElement) => {
-    quickViewOpenerRef.current = opener;
-    setActionError(null);
-    setQuickViewMemoryId(memoryIdToOpen);
-  }, []);
-
-  const closeQuickView = useCallback(() => {
-    if (busyRef.current || confirmOpenRef.current) return;
-    setActionError(null);
-    setQuickViewMemoryId(null);
-  }, []);
-
-  useEffect(() => {
-    if (!quickViewMemoryId) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    quickViewCloseRef.current?.focus();
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        if (!confirmOpenRef.current && !busyRef.current) {
-          event.preventDefault();
-          setQuickViewMemoryId(null);
-        }
-        return;
-      }
-      if (event.key !== "Tab" || confirmOpenRef.current) return;
-      const focusable = quickViewRef.current?.querySelectorAll<HTMLElement>(
-        "button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex='-1'])"
-      );
-      if (!focusable?.length) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = previousOverflow;
-      quickViewOpenerRef.current?.focus();
-    };
-  }, [quickViewMemoryId]);
-
-  const renderMemoryCard = (memory: DailyReflectionMemoryView, variant: "recent" | "archive") => (
-    <article
-      className={`${styles.memoryArchiveCard} ${variant === "recent" ? styles.memoryRecentCard : ""}`}
-      data-memory-type={memory.memoryType}
-    >
-      <div className={styles.memoryCardTopline}>
-        <span>{MEMORY_TYPE_LABELS[memory.memoryType]}</span>
-        <span><i aria-hidden="true" />长期有效</span>
-      </div>
-      <h3>
-        <button
-          aria-controls={`memory-quick-view-${memory.id}`}
-          aria-expanded={quickViewMemoryId === memory.id}
-          aria-haspopup="dialog"
-          onClick={(event) => openQuickView(memory.id, event.currentTarget)}
-          type="button"
-        >
-          {memory.title}
-        </button>
-      </h3>
-      <p className={styles.memoryCardExcerpt}>{memory.content}</p>
-      <div className={styles.memoryCardFooter}>
-        <span>{epistemicCopy(memory)}</span>
-        <span>{memory.sourceCount} 段来源</span>
-        <time dateTime={memory.recordingDate}>来自 {formatShortDate(memory.recordingDate)}</time>
-      </div>
-    </article>
-  );
-
-  if (memoryId) {
-    return (
-      <main className={`${styles.productPage} ${styles.memoryPage}`}>
-        <Link className={styles.backLink} href="/reflection/memory" prefetch>← 返回记忆</Link>
-        {loading ? <ProductState description="正在核对长期状态与来源。" title="正在读取这条记忆" tone="loading" /> : loadError ? (
-          <ProductState action={<button className={styles.secondaryButton} onClick={() => void load()} type="button">重新尝试</button>} description={loadError} title="暂时无法打开这条记忆" tone="error" />
-        ) : detail ? (
-          <article className={styles.memoryDetailArticle} data-memory-type={detail.memory.memoryType}>
-            <div className={`${styles.cardDetailHeading} ${styles.memoryDetailHeading}`}>
-              <div>
-                <p className={styles.memoryStateLine}>
-                  <span>{MEMORY_TYPE_LABELS[detail.memory.memoryType]}</span>
-                  <span><i aria-hidden="true" />当前有效</span>
-                </p>
-                <h1>{detail.memory.title}</h1>
-              </div>
-            </div>
-            <p className={styles.readingText}>{detail.memory.content}</p>
-            {detail.memory.epistemicCaution ? <p className={styles.cautionCopy}>这是系统根据你的表达整理出的理解，查看原话可以帮助你判断它是否准确。</p> : null}
-            <dl className={styles.cardLibraryDefinitionList}>
-              <div><dt>状态</dt><dd>已长期记住</dd></div>
-              <div><dt>依据性质</dt><dd>{epistemicCopy(detail.memory)}</dd></div>
-              <div><dt>首次出现</dt><dd>{formatDate(detail.memory.recordingDate)}</dd></div>
-              <div><dt>来源数量</dt><dd>{detail.memory.sourceCount} 段</dd></div>
-              <div><dt>范围</dt><dd>你的日常复盘</dd></div>
-            </dl>
-            <section className={styles.memoryTimelineSection} aria-labelledby="memory-evidence-title">
-              <h2 id="memory-evidence-title">来源时间线</h2>
-              <ol className={styles.evidenceTimeline}>
-                {detail.memory.evidence.map((evidence) => (
-                  <li key={evidence.sourceSegmentId}>
-                    <time dateTime={evidence.recordingDate}>{evidence.sourceOrigin === "user_reflection"
-                      ? `你在 ${formatDate(evidence.recordingDate)} 的复盘中提到`
-                      : `在 ${formatDate(evidence.recordingDate)} 的交流中提到`}</time>
-                    <p>{evidence.snippet}</p>
-                    <Link href={`${reflectionSessionPath(evidence.reflectionId)}?segment=${encodeURIComponent(evidence.sourceSegmentId)}`}>查看来源</Link>
-                  </li>
-                ))}
-              </ol>
-            </section>
-            {actionError && !confirmOpen ? <p className={styles.inlineError} role="alert">{actionError}</p> : null}
-            <section className={styles.dangerZone} aria-labelledby="memory-danger-title">
-              <div><h2 id="memory-danger-title">不再长期使用这条内容</h2><p>原始复盘与卡片仍会保留，只有长期上下文会被撤销。</p></div>
-              <button className={styles.dangerButton} disabled={busy} onClick={() => setConfirmOpen(true)} type="button">撤销这条记忆</button>
-            </section>
-          </article>
-        ) : null}
-        <ReflectionConfirmDialog busy={busy} confirmLabel="确认撤销" onCancel={() => setConfirmOpen(false)} onConfirm={() => detail && void revoke(detail.memory)} open={confirmOpen} title="撤销这条长期记忆？">
-          <p>撤销后，系统不再把它作为长期上下文。原始复盘和已保存卡片不会删除，你仍可查看当时的表达。</p>
-          {actionError ? <p className={styles.inlineError} role="alert">{actionError}</p> : null}
-        </ReflectionConfirmDialog>
-      </main>
-    );
+  function update(patch: Partial<Reading>) {
+    state.current = { ...state.current, ...patch };
+    setReading(state.current);
+    persist(key, state.current);
   }
 
-  return (
-    <main className={`${styles.productPage} ${styles.memoryPage}`}>
-      <section className={styles.memoryHero}>
-        <div>
-          <p className={styles.eyebrow}>你确认留下的内容</p>
-          <h1 ref={memoryPageHeadingRef} tabIndex={-1}>长期记忆</h1>
-          <p>重要的表达在这里沉淀下来，未来可以继续使用，也可以随时回看来源或撤销。</p>
-          {!loading && memories.length > 0 ? <small>{memories.length} 条记忆正在长期保留</small> : null}
-        </div>
-        <Link className={styles.memoryLibraryLink} href="/reflection/cards" prefetch>进入卡片库 <span aria-hidden="true">→</span></Link>
-      </section>
-      {loading ? <ProductState description="正在找回你确认留下的长期内容。" title="正在读取长期记忆" tone="loading" /> : loadError ? (
-        <ProductState action={<button className={styles.secondaryButton} onClick={() => void load()} type="button">重新尝试</button>} description="请稍后再试；已经长期保留的内容不会受影响。" title="长期记忆暂时没有加载完成" tone="error" />
-      ) : memories.length === 0 ? (
-        <ProductState action={<Link className={styles.primaryButton} href="/reflection/capture?new=1">开始一次复盘</Link>} description="只有你明确选择长期记住的内容，才会出现在这里。" title="还没有长期记忆" tone="empty" />
-      ) : (
-        <>
-          <section className={styles.recentMemorySection} aria-labelledby="recent-memory-title">
-            <div className={styles.memorySectionHeading}>
-              <div><p className={styles.eyebrow}>最近留下</p><h2 id="recent-memory-title">最近记住</h2></div>
-              <a href="#all-memories-title">查看全部 <span aria-hidden="true">↓</span></a>
-            </div>
-            <div aria-label="最近记住的内容" className={styles.recentMemoryGrid}>
-              {recentMemories.map((memory) => <div key={memory.id}>{renderMemoryCard(memory, "recent")}</div>)}
-            </div>
-          </section>
-          <section className={styles.memoryArchive} aria-labelledby="all-memories-title">
-            <div className={styles.memoryArchiveHeader}>
-              <div><p className={styles.eyebrow}>可追溯的长期内容</p><h2 id="all-memories-title">全部记忆</h2></div>
-              <div className={styles.memoryArchiveTools}>
-                <label>
-                  <span className={styles.visuallyHidden}>搜索长期记忆</span>
-                  <input autoComplete="off" name="memory-search" onChange={(event) => setQuery(event.target.value)} placeholder="搜索记忆内容或标题…" type="search" value={query} />
-                </label>
-                <label>
-                  <span className={styles.visuallyHidden}>按类型筛选</span>
-                  <select name="memory-type" onChange={(event) => setTypeFilter(event.target.value as MemoryTypeFilter)} value={typeFilter}>
-                    <option value="all">全部类型 · {memories.length}</option>
-                    {Object.entries(memoryTypeCounts).map(([type, count]) => (
-                      <option key={type} value={type}>{MEMORY_TYPE_LABELS[type as keyof typeof MEMORY_TYPE_LABELS]} · {count}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </div>
-            {groupedMemories.length === 0 ? (
-              <div className={styles.memorySearchEmpty} role="status">
-                <h3>没有找到相符的记忆</h3>
-                <p>换一个关键词或类型试试，现有长期内容不会被修改。</p>
-                <button className={styles.textButton} onClick={() => { setQuery(""); setTypeFilter("all"); }} type="button">清除筛选</button>
-              </div>
-            ) : (
-              <div className={styles.memoryMonthList}>
-                {groupedMemories.map(([month, monthMemories]) => (
-                  <section className={styles.memoryMonthGroup} key={month} aria-labelledby={`memory-month-${month}`}>
-                    <div className={styles.memoryMonthHeading}>
-                      <span aria-hidden="true" />
-                      <h3 id={`memory-month-${month}`}>{formatMonth(month)}</h3>
-                      <small>{monthMemories.length}</small>
+  useLayoutEffect(() => {
+    const saved = restore(key);
+    state.current = saved ?? emptyReading;
+    setReading(state.current);
+    setMotion(false);
+    setConfirm(false);
+    setBusy(false);
+    setLifecycle("active");
+    setActionError("");
+    setReceipt("");
+    recovery.current = saved;
+    entered.current = false;
+    arrival.current = memoryId
+      ? pointerArrival?.account === accountId && pointerArrival.id === memoryId
+      : !saved && performance.getEntriesByType("navigation").every((item) => !["reload", "back_forward"].includes((item as PerformanceNavigationTiming).type));
+    pointerArrival = undefined;
+    const saveScroll = () => persist(key, { ...state.current, top: window.scrollY });
+    window.addEventListener("pagehide", saveScroll);
+    return () => {
+      window.removeEventListener("pagehide", saveScroll);
+      operation.current?.abort();
+      operation.current = null;
+    };
+  }, [accountId, key, memoryId]);
+
+  const read = useCallback(async (signal: AbortSignal) => {
+    setRequesting(true);
+    try {
+      const data = memoryId
+        ? { memories: [(await api.getMemory(memoryId, signal)).memory], total: 1 }
+        : await api.listMemories(signal);
+      if (signal.aborted) return;
+      if (memoryId && data.memories[0]?.id !== memoryId) throw new Error("Memory identity did not match");
+      if (!memoryId) {
+        if (lastList) lastList.current = { accountId, data };
+        const focusedId = (document.activeElement as HTMLElement | null)?.dataset.memoryFocus;
+        displacedRow.current = !!focusedId && !data.memories.some(item => item.id === focusedId);
+      }
+      setResult({ key, data });
+      setError(null);
+    } catch (cause) {
+      if (signal.aborted) return;
+      const status = cause instanceof DailyReflectionApiError ? cause.status : undefined;
+      const denied = status === 401 || status === 403;
+      const missing = status === 404;
+      if (denied || missing) {
+        displacedDetailFocus.current = Boolean(memoryId && sheet.current?.contains(document.activeElement));
+        setResult(null);
+        setConfirm(false);
+      }
+      if (memoryId && (status === 403 || missing)) forgetListedMemory(lastList, accountId, memoryId);
+      if (lastList && (!memoryId || status === 401)) lastList.current = null;
+      if (onAuthError?.(cause)) return;
+      setError(denied ? "denied" : memoryId && missing ? "unavailable" : "failed");
+    } finally {
+      if (!signal.aborted) setRequesting(false);
+    }
+  }, [accountId, api, key, lastList, memoryId, onAuthError]);
+
+  useEffect(() => {
+    let controller: AbortController;
+    let away = document.hidden;
+    function refresh() {
+      controller?.abort();
+      controller = new AbortController();
+      void read(controller.signal);
+    }
+    function leave() {
+      away = true;
+      controller.abort();
+    }
+    function resume() {
+      if (away && !document.hidden) {
+        away = false;
+        refresh();
+      }
+    }
+    function visibility() {
+      if (document.hidden) leave();
+      else resume();
+    }
+    function restoreFromPageCache(event: PageTransitionEvent) {
+      if (!event.persisted) return;
+      resume();
+    }
+    refresh();
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", restoreFromPageCache);
+    return () => {
+      controller.abort();
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", restoreFromPageCache);
+    };
+  }, [attempt, read]);
+
+  const data = result?.key === key ? result.data : null;
+  const memory = memoryId ? data?.memories[0] : undefined;
+  const filtered = useMemo(() => {
+    const query = reading.query.trim().toLocaleLowerCase("zh-CN");
+    return (data?.memories ?? []).filter((item) =>
+      (reading.type === "all" || item.memoryType === reading.type)
+      && (!query || `${item.title}\n${item.content}\n${types[item.memoryType]}`.toLocaleLowerCase("zh-CN").includes(query)));
+  }, [data, reading.query, reading.type]);
+  const groups = new Map<string, DailyReflectionMemoryView[]>();
+  for (const item of filtered) {
+    const month = item.recordingDate.slice(0, 7);
+    const group = groups.get(month) ?? [];
+    group.push(item);
+    groups.set(month, group);
+  }
+  const counts = new Map<Filter, number>();
+  for (const item of data?.memories ?? []) counts.set(item.memoryType, (counts.get(item.memoryType) ?? 0) + 1);
+  const hasFilter = Boolean(reading.query.trim()) || reading.type !== "all";
+
+  useLayoutEffect(() => {
+    if ((!data && !error) || entered.current) return;
+    const saved = recovery.current;
+    const pendingFocus = saved?.focus;
+    const frame = requestAnimationFrame(() => {
+      entered.current = true;
+      if (saved) window.scrollTo({ top: saved.top, behavior: "instant" });
+      const opener = pendingFocus && [...(page.current?.querySelectorAll<HTMLElement>("[data-memory-focus]") ?? [])]
+        .find((node) => node.dataset.memoryFocus === pendingFocus);
+      if (pendingFocus) {
+        (opener || (memoryId ? back.current : search.current) || heading.current)?.focus({ preventScroll: true });
+        if (state.current.focus === pendingFocus) {
+          state.current = { ...state.current, focus: "" };
+          persist(key, state.current);
+        }
+      } else if (memoryId && !saved && (!document.activeElement || document.activeElement === document.body)) {
+        (heading.current ?? back.current)?.focus({ preventScroll: true });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [data, error, key, memoryId]);
+
+  useLayoutEffect(() => {
+    if (!displacedRow.current) return;
+    displacedRow.current = false;
+    if (document.activeElement === document.body) (search.current ?? heading.current)?.focus({ preventScroll: true });
+  }, [data]);
+
+  useLayoutEffect(() => {
+    if (!displacedDetailFocus.current) return;
+    displacedDetailFocus.current = false;
+    if (document.activeElement === document.body) back.current?.focus({ preventScroll: true });
+  }, [data, error]);
+
+  useEffect(() => {
+    if (!arrival.current) return;
+    arrival.current = false;
+    const preference = window.matchMedia(reduceMotion);
+    if (preference.matches || document.hidden) return;
+    const target = memoryId ? sheet.current : heading.current?.parentElement;
+    const animation = target?.animate?.(
+      [{ opacity: .82, transform: "translateY(5px)" }, { opacity: 1, transform: "translateY(0)" }],
+      { duration: 215, easing: easeOut }
+    );
+    function stop() { if (preference.matches || document.hidden) animation?.cancel(); }
+    preference.addEventListener("change", stop);
+    document.addEventListener("visibilitychange", stop);
+    return () => {
+      animation?.cancel();
+      preference.removeEventListener("change", stop);
+      document.removeEventListener("visibilitychange", stop);
+    };
+  }, [key, memoryId]);
+
+  useEffect(() => {
+    if (receipt) sheet.current?.focus();
+  }, [receipt]);
+
+  useLayoutEffect(() => {
+    if (requesting || !retryOpener.current) return;
+    const opener = retryOpener.current;
+    retryOpener.current = null;
+    if (error || (document.activeElement !== opener && document.activeElement !== document.body)) return;
+    (heading.current ?? back.current)?.focus({ preventScroll: true });
+  }, [error, requesting]);
+
+  async function revoke(target: DailyReflectionMemoryView, write: boolean) {
+    if (operation.current) return;
+    const controller = new AbortController();
+    operation.current = controller;
+    const { signal } = controller;
+    setBusy(true);
+    setActionError("");
+
+    function finish() {
+      if (signal.aborted) return;
+      forgetListedMemory(lastList, accountId, target.id);
+      setConfirm(false);
+      setReceipt("已撤回长期使用");
+      setLifecycle("unknown");
+    }
+
+    async function readLifecycle() {
+      const { card } = await api.getWorkingCard(target.cardId, signal);
+      if (signal.aborted || card.id !== target.cardId) throw new Error("Card identity did not match");
+      if (card.memoryLifecycleStatus === "revoked") {
+        finish();
+        return;
+      }
+      if (card.memoryLifecycleStatus !== "revocation_requested" && card.memoryLifecycleStatus !== "active") {
+        throw new Error("Memory lifecycle could not be confirmed");
+      }
+      if (card.memoryLifecycleStatus === "active") {
+        setLifecycle("active");
+        return card.memoryLifecycleVersion;
+      }
+      const recovery = await api.getWorkingCardMemoryRevocation(card.id, signal);
+      if (signal.aborted) return;
+      if (!recovery.found || recovery.result.card.id !== card.id) {
+        throw new Error("Revocation operation could not be confirmed");
+      }
+      if (recovery.result.lifecycleStatus === "revoked") {
+        finish();
+        return;
+      }
+      setLifecycle("requested");
+      return recovery.result.operation.requestedMemoryLifecycleVersion;
+    }
+
+    try {
+      const version = await readLifecycle();
+      if (signal.aborted || version === undefined) return;
+      if (!write) return;
+      try {
+        const result = await api.revokeWorkingCardMemory(target.cardId, {
+          expectedMemoryLifecycleVersion: version,
+          idempotencyKey: `daily-reflection-card-revoke:${target.cardId}:v${version}`
+        }, signal);
+        if (signal.aborted) return;
+        if (result.card.id === target.cardId && result.lifecycleStatus === "revoked"
+          && result.operation.status === "completed" && result.receipt?.cardId === target.cardId) {
+          finish();
+          return;
+        }
+        setActionError("撤回尚未确认。");
+      } catch (cause) {
+        if (signal.aborted || onAuthError?.(cause)) return;
+        setActionError(cause instanceof DailyReflectionApiError && cause.status === 409
+          ? "状态已有更新，已重新核对。" : "未收到撤回结果，已重新核对。");
+      }
+      await readLifecycle();
+      if (!signal.aborted) setConfirm(false);
+    } catch (cause) {
+      if (signal.aborted || onAuthError?.(cause)) return;
+      setLifecycle("unknown");
+      setConfirm(false);
+      setActionError("暂时无法核对撤回状态。");
+    } finally {
+      if (!signal.aborted) setBusy(false);
+      if (operation.current === controller) operation.current = null;
+    }
+  }
+
+  const retry = <button aria-disabled={requesting || undefined} className={styles.clear} onClick={(event) => {
+    if (requesting) return;
+    retryOpener.current = event.currentTarget;
+    setRequesting(true);
+    setAttempt((value) => value + 1);
+  }} type="button">{requesting ? "正在重新读取" : "重新读取"}</button>;
+  const loadState = error ? <State live={requesting ? "status" : "alert"}
+    title={error === "unavailable" ? "这条记忆暂时无法查看" : error === "denied" ? "当前无法访问长期记忆" : "暂时读不到长期记忆"}>
+    <p>{error === "unavailable" ? "这条记忆可能已撤回，或来源已不可用。" : error === "denied" ? "请核对当前账号的访问权限。" : "请重新读取最新内容。"}</p>{retry}
+  </State> : <State live="status" title={memoryId ? "正在读取记忆详情" : "正在读取长期记忆"} />;
+
+  if (memoryId) return <main data-memory-page="" data-foreground-focus-scope="" className={styles.page} ref={page}>
+    <Link className={styles.backLink} data-foreground-focus-fallback="" href={thinkOrigin ? thinkOriginPath(thinkOrigin) : REFLECTION_ROUTES.memory} ref={back} scroll={false}
+      onClick={(event) => { if (!thinkOrigin && plainClick(event) && !restore(`daily-brief.reflection.memory.v1:${encodeURIComponent(accountId)}:list`)) window.scrollTo(0, 0); }}>
+      <CardIcon name="back" />{thinkOrigin ? "返回一起想" : "返回记忆列表"}
+    </Link>
+    <article className={`${styles.sheet} ${styles.detail}`} data-memory-sheet="" ref={sheet} tabIndex={receipt ? -1 : undefined} aria-busy={requesting || undefined}>
+      {receipt ? <State live="status" title={receipt}>
+        <p>已保存的卡片和原始复盘仍然保留。</p>
+        <button className={styles.clear} type="button" onClick={() => router.replace(REFLECTION_ROUTES.memory)}>返回列表</button>
+      </State> : memory ? <>
+        <header className={styles.detailHeader}>
+          <div className={styles.detailMeta}>
+            <span>{types[memory.memoryType]}</span>
+            <time dateTime={memory.recordingDate}>来源日期 {dateLabel(memory.recordingDate, true)}</time>
+            <span className={styles.status}>{busy ? "正在核对长期状态" : lifecycle === "requested" ? "撤回处理中"
+              : lifecycle === "unknown" || error ? "长期状态待核对" : "已长期记住"}</span>
+          </div>
+          <h1 aria-label={memory.title} className={styles.detailTitle} ref={heading} tabIndex={-1}><CardTitleText title={memory.title} /></h1>
+        </header>
+        {error && <div className={styles.notice}><p role="alert">暂时无法刷新记忆详情。</p>{retry}</div>}
+        <p className={styles.content}>{memory.content}</p>
+        <section className={styles.sources} data-open={reading.expanded} data-animate={motion}>
+          <button aria-expanded={reading.expanded} aria-controls="memory-sources" aria-labelledby="memory-source-label"
+            aria-describedby="memory-evidence-nature" className={styles.sourceTrigger}
+            type="button" onClick={(event) => { setMotion(event.detail > 0 && !window.matchMedia(reduceMotion).matches); update({ expanded: !reading.expanded }); }}>
+            <span id="memory-source-label">查看原话 · {memory.sourceCount} 段</span>
+            <span className={styles.sourceNature} id="memory-evidence-nature">{epistemicLabel(memory.epistemicStatus)}
+              {memory.epistemicCaution && memory.epistemicStatus !== "ai_inference" ? "。可查看原话核对。" : ""}</span>
+            <CardIcon name="chevron" />
+          </button>
+          <div aria-hidden={!reading.expanded} className={styles.sourceRows} id="memory-sources" inert={!reading.expanded}>
+            <div className={styles.sourceClip}>
+              <ol className={styles.sourceList}>
+                {memory.evidence.map((source, index) => {
+                  const focus = `evidence:${source.reflectionId}:${source.sourceSegmentId}`;
+                  const href = keepThinkOrigin(`${reflectionSessionPath(source.reflectionId)}?${new URLSearchParams({
+                    segment: source.sourceSegmentId, fromMemory: memory.id
+                  })}`, thinkOrigin);
+                  return <li className={styles.sourceItem} key={`${source.reflectionId}:${source.sourceSegmentId}:${index}`}>
+                    <div className={styles.sourceMeta}>
+                      <span>{source.sourceOrigin === "user_reflection" ? "日常复盘" : "真实交流"}</span>
+                      <time dateTime={source.recordingDate}>{dateLabel(source.recordingDate, true)}</time>
+                      <span>{sourceTime(source.startSeconds)}–{sourceTime(source.endSeconds)}</span>
                     </div>
-                    <div className={styles.memoryArchiveGrid}>
-                      {monthMemories.map((memory) => <div key={memory.id}>{renderMemoryCard(memory, "archive")}</div>)}
-                    </div>
-                  </section>
-                ))}
-              </div>
-            )}
-          </section>
-        </>
-      )}
-      {quickViewMemory ? (
-        <div className={styles.memoryQuickViewBackdrop} onMouseDown={(event) => {
-          if (event.target === event.currentTarget) closeQuickView();
-        }} role="presentation">
-          <section
-            aria-labelledby={`memory-quick-view-title-${quickViewMemory.id}`}
-            aria-modal="true"
-            className={styles.memoryQuickView}
-            data-memory-type={quickViewMemory.memoryType}
-            id={`memory-quick-view-${quickViewMemory.id}`}
-            ref={quickViewRef}
-            role="dialog"
-          >
-            <header className={styles.memoryQuickViewHeader}>
-              <div className={styles.memoryCardTopline}>
-                <span>{MEMORY_TYPE_LABELS[quickViewMemory.memoryType]}</span>
-                <span><i aria-hidden="true" />长期有效</span>
-              </div>
-              <button aria-label="关闭记忆预览" className={styles.memoryQuickViewClose} onClick={closeQuickView} ref={quickViewCloseRef} type="button">×</button>
-            </header>
-            <div className={styles.memoryQuickViewBody}>
-              <h2 id={`memory-quick-view-title-${quickViewMemory.id}`}>{quickViewMemory.title}</h2>
-              <p className={styles.memoryQuickViewContent}>{quickViewMemory.content}</p>
-              {quickViewMemory.epistemicCaution ? <p className={styles.cautionCopy}>这是根据你的表达整理出的理解，查看原话可以帮助你判断它是否准确。</p> : null}
-              <dl className={styles.memoryQuickViewMeta}>
-                <div><dt>内容性质</dt><dd>{epistemicCopy(quickViewMemory)}</dd></div>
-                <div><dt>来源日期</dt><dd>{formatDate(quickViewMemory.recordingDate)}</dd></div>
-                <div><dt>原话依据</dt><dd>{quickViewMemory.sourceCount} 段</dd></div>
-              </dl>
-              <section className={styles.memorySourcePreview} aria-labelledby={`memory-source-preview-${quickViewMemory.id}`}>
-                <div><h3 id={`memory-source-preview-${quickViewMemory.id}`}>来源预览</h3><span>保留当时的表达</span></div>
-                {quickViewMemory.evidence.slice(0, 2).map((evidence) => (
-                  <blockquote key={evidence.sourceSegmentId}>
-                    <p>“{evidence.snippet}”</p>
-                    <footer>
-                      <span>{evidence.sourceOrigin === "user_reflection" ? "你的复盘" : "真实交流"} · {formatShortDate(evidence.recordingDate)}</span>
-                      <Link href={`${reflectionSessionPath(evidence.reflectionId)}?segment=${encodeURIComponent(evidence.sourceSegmentId)}`}>查看原话</Link>
-                    </footer>
-                  </blockquote>
-                ))}
-              </section>
-              {actionError && !confirmOpen ? <p className={styles.inlineError} role="alert">{actionError}</p> : null}
+                    <blockquote><p>{source.snippet}</p></blockquote>
+                    <Link className={styles.sourceLink} data-memory-focus={focus} href={href}
+                      onClick={(event) => { if (plainClick(event)) update({ focus, top: window.scrollY }); }}>
+                      查看录音文字 <CardIcon name="arrow" />
+                    </Link>
+                  </li>;
+                })}
+              </ol>
             </div>
-            <footer className={styles.memoryQuickViewActions}>
-              <button className={styles.memoryQuickViewRevoke} disabled={busy} onClick={() => setConfirmOpen(true)} type="button">撤销这条记忆</button>
-              <Link className={styles.primaryButton} href={reflectionMemoryPath(quickViewMemory.id)} prefetch>查看完整详情 <span aria-hidden="true">→</span></Link>
-            </footer>
-          </section>
+          </div>
+        </section>
+        <footer className={styles.footer}>
+          {lifecycle !== "unknown" && !error ? <button className={styles.revoke} disabled={busy}
+            onClick={() => { setActionError(""); setConfirm(true); }} type="button">
+            {lifecycle === "requested" ? "继续撤回" : "撤回长期使用"}
+          </button> : null}
+          {lifecycle !== "active" || actionError ? <button className={styles.clear} disabled={busy}
+            onClick={() => void revoke(memory, false)} type="button">核对撤回状态</button> : null}
+          {actionError && <p className={styles.error} role="alert">{actionError}</p>}
+        </footer>
+        <CardReaderConfirmation open={confirm} title="撤回这条长期记忆？" confirmLabel="确认撤回" busy={busy}
+          onCancel={() => setConfirm(false)} onConfirm={() => void revoke(memory, true)}>
+          <p>只停止长期使用，<span className={styles.retainedRecords}>卡片和原始复盘仍保留。</span></p>
+        </CardReaderConfirmation>
+      </> : loadState}
+    </article>
+  </main>;
+
+  return <main data-memory-page="" className={styles.page} ref={page}>
+    <header className={styles.header}>
+      <div className={styles.heading}>
+        <h1 ref={heading} tabIndex={-1}>长期记忆</h1>
+        {data && <p className={styles.count}>{error ? "上次读取 " : ""}{data.total} 条已生效{requesting && !error ? " · 核对中" : ""}</p>}
+      </div>
+      <Link className={styles.cardLink} href={REFLECTION_ROUTES.cards}>进入卡片库 <CardIcon name="arrow" /></Link>
+    </header>
+    <section aria-label="已生效的长期记忆" aria-busy={requesting || undefined} className={`${styles.sheet} ${styles.listSheet}`} data-memory-sheet="">
+      {data ? <>
+        <div className={styles.toolbar}>
+          <label className={styles.search}>
+            <CardIcon name="search" /><span className={styles.srOnly}>搜索长期记忆</span>
+            <input autoComplete="off" onChange={(event) => update({ query: event.target.value })}
+              placeholder="搜索标题或正文" ref={search} type="search" value={reading.query} />
+          </label>
+          <label className={styles.type}>
+            <span className={styles.srOnly}>按类型筛选</span>
+            <select onChange={(event) => update({ type: event.target.value as Filter })} value={reading.type}>
+              <option value="all">全部类型</option>
+              {reading.type !== "all" && !counts.has(reading.type) && <option value={reading.type}>{types[reading.type]} · 0</option>}
+              {[...counts.keys()].map((type) => type !== "all" && <option key={type} value={type}>{types[type]} · {counts.get(type)}</option>)}
+            </select>
+            <CardIcon name="chevron" />
+          </label>
         </div>
-      ) : null}
-      <ReflectionConfirmDialog busy={busy} confirmLabel="确认撤销" onCancel={() => setConfirmOpen(false)} onConfirm={() => quickViewMemory && void revoke(quickViewMemory)} open={confirmOpen} title="撤销这条长期记忆？">
-        <p>撤销后，系统不再把它作为长期上下文。原始复盘和已保存卡片不会删除，你仍可查看当时的表达。</p>
-        {actionError ? <p className={styles.inlineError} role="alert">{actionError}</p> : null}
-      </ReflectionConfirmDialog>
-    </main>
-  );
+        {hasFilter && <p className={styles.filterStatus} role="status">{filtered.length} 条匹配</p>}
+        {error && <div className={styles.notice}><p role="alert">刷新失败，上次读取的记忆仍可查看。</p>{retry}</div>}
+        {!data.total ? <State title="还没有长期记忆">
+          <p>明确选择长期记住的内容，生效后会出现在这里。</p>
+          <Link className={styles.primary} href={REFLECTION_ROUTES.home}>开始一次复盘</Link>
+        </State> : filtered.length === 0 ? <State title="没有找到相符的记忆">
+          <button className={styles.clear} type="button" onClick={() => { update({ query: "", type: "all" }); search.current?.focus(); }}>清除筛选</button>
+        </State> : [...groups].map(([month, items]) => {
+          const [year, monthNumber] = month.split("-");
+          return <section aria-labelledby={`memory-month-${month}`} className={styles.month} key={month}>
+            <h2 className={styles.monthHeading} id={`memory-month-${month}`}>{year} 年 {Number(monthNumber)} 月</h2>
+            <ul className={styles.rows}>
+              {items.map((item) => <li className={styles.row} key={item.id}>
+                <Link aria-labelledby={`memory-title-${item.id}`} className={styles.rowLink} data-memory-row=""
+                  data-memory-focus={item.id} href={reflectionMemoryPath(item.id)} onClick={(event) => {
+                    if (!plainClick(event)) return;
+                    if (event.detail > 0) pointerArrival = { account: accountId, id: item.id };
+                    update({ focus: item.id, top: window.scrollY });
+                  }}>
+                  <div className={styles.rowMeta}>
+                    <span>{types[item.memoryType]}</span>
+                    <time dateTime={item.recordingDate}>来源日期 {dateLabel(item.recordingDate)}</time>
+                  </div>
+                  <h3 aria-label={item.title} className={styles.rowTitle} id={`memory-title-${item.id}`}><CardTitleText title={item.title} /></h3>
+                  <p className={styles.excerpt}>{item.content}</p>
+                  <span className={styles.rowArrow}><CardIcon name="arrow" /></span>
+                </Link>
+              </li>)}
+            </ul>
+          </section>;
+        })}
+      </> : loadState}
+    </section>
+  </main>;
 }

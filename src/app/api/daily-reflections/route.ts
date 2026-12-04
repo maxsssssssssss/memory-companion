@@ -5,7 +5,7 @@ import {
   DailyReflectionDurationPolicyError,
   normalizeDailyReflectionClientReportedDurationMs
 } from "@/lib/domain/daily-reflection-duration";
-import { DailyReflectionHistoryResponseSchema } from "@/lib/domain/daily-reflection-api";
+import { DAILY_REFLECTION_INPUT_ACCOUNT_HEADER, DailyReflectionHistoryResponseSchema } from "@/lib/domain/daily-reflection-api";
 import { dailyReflectionUploadFailure } from "@/lib/domain/daily-reflection-upload-failure";
 import { InputMethodSchema, type InputMethod } from "@/lib/domain/daily-reflection";
 import { AudioUploadSchema } from "@/lib/domain/types";
@@ -110,6 +110,8 @@ export async function GET(request: Request) {
       const detail = repository.getReflectionDetail(authContext.user.id, reflection.id);
       const plan = detail.processingPlan;
       let recordingDate: string | null = null;
+      let recordingName: string | undefined;
+      let durationSeconds: number | undefined;
       let transcriptAvailable = false;
       if (plan) {
         const [rawUpload, rawSegments] = await Promise.all([
@@ -138,6 +140,8 @@ export async function GET(request: Request) {
           && upload.data.id === plan.uploadId
         ) {
           recordingDate = upload.data.recordingDate;
+          recordingName = upload.data.originalName.trim() || undefined;
+          durationSeconds = upload.data.durationSeconds;
         }
         const segments = parseDailyReflectionCanonicalTranscript(rawSegments, plan.uploadId);
         transcriptAvailable = Boolean(segments?.length);
@@ -174,6 +178,8 @@ export async function GET(request: Request) {
         inputMethod: reflection.inputMethod,
         sourceOrigin: displayOrigin,
         recordingDate,
+        ...(recordingName !== undefined ? { recordingName } : {}),
+        ...(durationSeconds !== undefined ? { durationSeconds } : {}),
         sourceStatement: retrievalSourceStatement(displayOrigin, date),
         candidateCount: reviewStatuses.length,
         pendingCount,
@@ -207,6 +213,11 @@ export async function POST(request: Request) {
     if (isUnauthenticatedError(error)) return unauthorizedResponse();
     throw error;
   }
+
+  // An older tab can still hold a local copy after another tab changed the
+  // shared auth cookie. Check its intended account before accepting any bytes.
+  const inputAccountId = request.headers.get(DAILY_REFLECTION_INPUT_ACCOUNT_HEADER);
+  if (inputAccountId !== null && inputAccountId !== authContext.user.id) return unauthorizedResponse();
 
   let formData: FormData;
   try {

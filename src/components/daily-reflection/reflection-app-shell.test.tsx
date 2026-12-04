@@ -55,7 +55,7 @@ beforeEach(() => {
 });
 
 describe("ReflectionAppShell", () => {
-  it("provides one canonical desktop/mobile shell and global capture action", () => {
+  it("provides the shared navigation for the Cards A Library", () => {
     state.pathname = "/reflection/cards";
     render(
       <ReflectionAppShell aiReviewApi={aiReviewApi} browserRecordingEnabled toySyncEnabled={false}>
@@ -69,15 +69,14 @@ describe("ReflectionAppShell", () => {
     expect(within(desktop).getByRole("link", { name: "记忆" })).toHaveAttribute("href", "/reflection/memory");
     expect(within(desktop).getByRole("link", { name: "一起想" })).toHaveAttribute("href", "/reflection/think");
     expect(within(desktop).queryByRole("link", { name: "问问过去" })).not.toBeInTheDocument();
-    expect(within(screen.getByRole("banner")).getByRole("link", { name: /开始讲述/u }))
-      .toHaveAttribute("href", "/reflection/capture?new=1&method=record");
+    expect(within(desktop).getByRole("link", { name: "今天" })).toHaveAttribute("href", "/reflection");
     expect(within(screen.getByRole("banner")).queryByRole("button", { name: "头脑风暴" }))
       .toBeVisible();
     expect(within(screen.getByRole("banner")).getByRole("button", { name: /切换产品/u })).toBeVisible();
     const mobile = screen.getByRole("navigation", { name: "日常复盘移动导航" });
-    expect(within(mobile).getByRole("link", { name: "开始讲述" })).toHaveAttribute("href", "/reflection/capture?new=1&method=record");
+    expect(within(mobile).getByRole("link", { name: "开始讲述" })).toHaveAttribute("href", "/reflection?capture=record");
     expect(within(mobile).getByRole("link", { name: "一起想" })).toHaveAttribute("href", "/reflection/think");
-    expect(within(mobile).queryByText("记忆")).not.toBeInTheDocument();
+    expect(within(mobile).getByRole("link", { name: "记忆" })).toHaveAttribute("href", "/reflection/memory");
   });
 
   it("restores an account-scoped unread badge without replaying an old completion notice", async () => {
@@ -139,12 +138,12 @@ describe("ReflectionAppShell", () => {
 
     window.dispatchEvent(new Event("focus"));
 
-    const notice = (await screen.findByText("本周的 AI 深度回看已完成")).closest("aside") as HTMLElement;
+    const notice = (await screen.findByText("近七天的 AI 深度回看已完成")).closest("aside") as HTMLElement;
     expect(notice).toHaveAttribute("role", "status");
     expect(within(notice).getByRole("link", { name: "去看看" }))
-      .toHaveAttribute("href", "/reflection/reflect");
+      .toHaveAttribute("href", "/reflection/reflect?scope=weekly");
     fireEvent.click(within(notice).getByRole("button", { name: "关闭 AI 深度回看完成提示" }));
-    expect(screen.queryByText("本周的 AI 深度回看已完成")).not.toBeInTheDocument();
+    expect(screen.queryByText("近七天的 AI 深度回看已完成")).not.toBeInTheDocument();
   });
 
   it("opens and closes the shared Quick Panel from the global brainstorm action", async () => {
@@ -162,7 +161,7 @@ describe("ReflectionAppShell", () => {
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 
-  it("uses a local return header and removes the mobile bottom navigation in focused flows", () => {
+  it("keeps the reading shell on direct Card detail links", () => {
     state.pathname = "/reflection/cards/card_1";
     render(
       <ReflectionAppShell aiReviewApi={aiReviewApi} browserRecordingEnabled toySyncEnabled={false}>
@@ -170,12 +169,29 @@ describe("ReflectionAppShell", () => {
       </ReflectionAppShell>
     );
 
-    expect(screen.getByRole("navigation", { name: "当前页面导航" })).toHaveTextContent("返回卡片");
-    expect(screen.queryByRole("navigation", { name: "日常复盘移动导航" })).not.toBeInTheDocument();
-    expect(screen.getByRole("navigation", { name: "日常复盘主导航" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "当前页面导航" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "日常复盘移动导航" })).getByRole("link", { name: "卡片" }))
+      .toHaveAttribute("aria-current", "page");
+    expect(screen.getByText("卡片详情").closest("[data-reflection-surface]")).toHaveAttribute("data-reflection-surface", "cards-a");
+  });
+
+  it("keeps the A shell and the mobile Memory entry on a direct detail link", () => {
+    state.pathname = "/reflection/memory/memory_1";
+    render(
+      <ReflectionAppShell aiReviewApi={aiReviewApi} browserRecordingEnabled toySyncEnabled={false}>
+        <p>记忆内容</p>
+      </ReflectionAppShell>
+    );
+    expect(screen.queryByRole("navigation", { name: "当前页面导航" })).not.toBeInTheDocument();
+    const mobile = screen.getByRole("navigation", { name: "日常复盘移动导航" });
+    expect(within(mobile).getByRole("link", { name: "记忆" })).toHaveAttribute("aria-current", "page");
+    expect(within(mobile).getByRole("link", { name: "记忆" })).toHaveAttribute("href", "/reflection/memory");
+    expect(screen.getByText("记忆内容").closest("[data-reflection-surface]")).toHaveAttribute("data-reflection-surface", "memory-a");
   });
 
   it("keeps authentication fail closed and redirects anonymous users", async () => {
+    state.pathname = "/reflection/sessions/r-1";
+    window.history.replaceState(null, "", state.pathname + "?segment=s1&fromCard=c1#source");
     state.session = session({ status: "anonymous" });
     render(
       <ReflectionAppShell aiReviewApi={aiReviewApi} browserRecordingEnabled={false} toySyncEnabled={false}>
@@ -185,7 +201,8 @@ describe("ReflectionAppShell", () => {
 
     expect(screen.queryByText("私密内容")).not.toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("正在返回登录页");
-    await waitFor(() => expect(state.router.replace).toHaveBeenCalledWith("/date-companion"));
+    await waitFor(() => expect(state.router.replace).toHaveBeenCalledWith("/date-companion?returnTo=%2Freflection%2Fsessions%2Fr-1%3Fsegment%3Ds1%26fromCard%3Dc1%23source"));
+    window.history.replaceState(null, "", "/");
   });
 
   it("shows an honest auth error and retries the same session boundary", () => {
@@ -201,7 +218,7 @@ describe("ReflectionAppShell", () => {
     expect(state.session.initialize).toHaveBeenCalledTimes(1);
   });
 
-  it("uses the shared account menu and returns to login after logout", async () => {
+  it("delegates logout to the session and waits for confirmed anonymous state", async () => {
     const logout = vi.fn(async () => undefined);
     state.session = {
       ...state.session,
@@ -218,6 +235,7 @@ describe("ReflectionAppShell", () => {
     fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
 
     await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
-    expect(state.router.replace).toHaveBeenCalledWith("/date-companion");
+    // The real session publishes anonymous only after a successful logout.
+    expect(state.router.replace).not.toHaveBeenCalled();
   });
 });

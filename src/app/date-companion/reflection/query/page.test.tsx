@@ -20,11 +20,12 @@ afterEach(() => {
 });
 
 describe("Daily Reflection Query page", () => {
-  it("uses the existing Daily Reflection feature boundary", () => {
+  it("uses the existing Daily Reflection feature boundary", async () => {
     delete process.env.DAILY_REFLECTION_UPLOAD_ENABLED;
-    expect(() => DailyReflectionQueryPage()).toThrow("NEXT_NOT_FOUND");
+    await expect(DailyReflectionQueryPage({})).rejects.toThrow("NEXT_NOT_FOUND");
 
     process.env.DAILY_REFLECTION_UPLOAD_ENABLED = "true";
-    expect(() => DailyReflectionQueryPage()).toThrow("NEXT_REDIRECT:/reflection/ask");
+    const searchParams = Promise.resolve({ scope: "weekly", source: ["one", "two"] });
+    await expect(DailyReflectionQueryPage({ searchParams })).rejects.toThrow("NEXT_REDIRECT:/reflection/ask?scope=weekly&source=one&source=two");
   });
 });

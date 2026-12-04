@@ -1,0 +1,22 @@
+.look {
+  color-scheme: light;
+  --cards-ink: #13351d;
+  --cards-body: #17251b;
+  --cards-muted: #36563d;
+  --cards-rule: #baccba;
+  --cards-focus: #347248;
+  --cards-ease: cubic-bezier(.23, 1, .32, 1);
+  --cards-song: Georgia, "Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC", "Songti SC", STSong, SimSun, serif;
+  --cards-raised: #f3f9f1;
+  --cards-accent: #d2ead0;
+  --cards-glass-edge: linear-gradient(153deg, #dcebd9, #bfd8bc 38%, #afd0ae 66%, #64b36d 100%);
+  --cards-glass-glint: inset 0 2px 1px #fffffff5, inset 1px 1px 5px #ffffffad, inset -1px -2px 2px #65b66e52;
+  --cards-orb-glaze:
+    radial-gradient(ellipse 70% 60% at 21% 8%, #fffffff2, #ffffff0a 77%),
+    radial-gradient(ellipse 65% 55% at 75% 91%, #d5f2d7b5, transparent 95%),
+    linear-gradient(155deg, #eff9ec, #dcefd9 86%);
+  --cards-orb-shadows: inset 0 1px 2px #fff, inset -1px -2px 2px #59ac604e, 0 4px 7px -2px #46724c37;
+  --cards-title-stroke: .012em;
+}
+
+.cards-title-word { white-space: nowrap; }

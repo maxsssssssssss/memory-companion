@@ -2081,6 +2081,26 @@ describe("DailyReflectionSessionController", () => {
     });
   });
 
+  it("recovers the original finalize key from the owned pending recap when another browser has no upload receipt", async () => {
+    const ready = { ...reviewDetail(1, []), reviewOperationKey: "operation_reflection_1" };
+    const completed = recapOnlyCompletedDetail(reviewCandidateV2("kept"));
+    const confirmation = completed.confirmation;
+    if (!confirmation || !("contractVersion" in confirmation)) throw new Error("Expected V2 confirmation");
+    const get = vi.fn().mockResolvedValueOnce(ready).mockResolvedValueOnce(completed);
+    const finalize = vi.fn(async () => ({ reflection: completed.reflection, confirmation, admission: { exists: false as const }, reused: false }));
+    const controller = new DailyReflectionSessionController({
+      api: fakeApi({ get, finalize }), pollIntervalMs: 0,
+      storage: { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() }
+    });
+    await controller.initialize("reflection_1");
+    expect(finalize).not.toHaveBeenCalled();
+    await controller.finalize("recap_only");
+    expect(finalize).toHaveBeenCalledExactlyOnceWith("reflection_1", {
+      expectedVersion: 1, operationKey: "operation_reflection_1", saveIntent: "recap_only"
+    }, expect.any(AbortSignal));
+    expect(controller.getSnapshot().state).toBe("completed");
+  });
+
   it("reuses the same finalize key and expected version after response loss and refresh", async () => {
     const storageValues = new Map<string, string>();
     const storage = {
@@ -2154,6 +2174,67 @@ describe("DailyReflectionSessionController", () => {
     ]);
   });
 
+  it("checks an indeterminate final submission by reading the same record without a second write", async () => {
+    const ready = { ...reviewDetail(7, [reviewCandidate("kept")]), reviewOperationKey: "operation_reflection_1" };
+    const network = new DailyReflectionApiError(0, "network_error");
+    const firstRead = deferred<DailyReflectionDetailResponse>();
+    const get = vi.fn().mockResolvedValueOnce(ready).mockReturnValueOnce(firstRead.promise)
+      .mockRejectedValueOnce(network).mockResolvedValueOnce(confirmedDetail("completed"));
+    const finalize = vi.fn().mockRejectedValue(network);
+    const controller = new DailyReflectionSessionController({ api: fakeApi({ get, finalize }), storage: null });
+    await controller.initialize("reflection_1");
+    const submitted = controller.finalize("retain_selected");
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    expect(controller.getSnapshot().finalizeReceiptPending).toBe("retain_selected");
+    firstRead.reject(network);
+    await submitted;
+    expect(controller.getSnapshot()).toMatchObject({ state: "review_pending", operation: "idle", errorMessage: null,
+      finalizeReceiptPending: "retain_selected" });
+    await controller.finalize("recap_only");
+    await controller.finalize("retain_selected");
+    await controller.reload();
+    expect(controller.getSnapshot().finalizeReceiptPending).toBe("retain_selected");
+    await controller.reload();
+    expect(controller.getSnapshot().finalizeReceiptPending).toBeUndefined();
+    expect(controller.getSnapshot().state).toBe("completed");
+    expect(finalize).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["record", "account"])("isolates late confirmation reads after a %s switch", async (scope) => {
+    let accountId = "user_1";
+    const ready = { ...reviewDetail(1, []), reviewOperationKey: "operation_reflection_1" };
+    const stale = deferred<DailyReflectionDetailResponse>();
+    const get = vi.fn().mockResolvedValueOnce(ready).mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce(detail("reflection_2", "review_pending"));
+    const finalize = vi.fn().mockRejectedValue(new DailyReflectionApiError(0, "network_error"));
+    const controller = new DailyReflectionSessionController({ storage: null, api: fakeApi({ get, finalize,
+      getCurrentUser: async () => ({ id: accountId, email: "test@example.invalid" }) }) });
+    await controller.initialize("reflection_1");
+    const submitted = controller.finalize("recap_only");
+    await vi.waitFor(() => expect(controller.getSnapshot().finalizeReceiptPending).toBe("recap_only"));
+    if (scope === "account") {
+      accountId = "user_2";
+      await controller.initialize("reflection_2");
+    } else {
+      await controller.reload("reflection_2");
+    }
+    stale.reject(new DailyReflectionApiError(0, "network_error"));
+    await submitted;
+    expect(controller.getSnapshot()).toMatchObject({ reflectionId: "reflection_2", state: "review_pending", errorMessage: null });
+    expect(controller.getSnapshot().finalizeReceiptPending).toBeUndefined();
+  });
+
+  it("preserves an explicit server rejection when the following detail read is unavailable", async () => {
+    const ready = { ...reviewDetail(1, []), reviewOperationKey: "operation_reflection_1" };
+    const get = vi.fn().mockResolvedValueOnce(ready).mockRejectedValueOnce(new DailyReflectionApiError(0, "network_error"));
+    const finalize = vi.fn().mockRejectedValue(new DailyReflectionApiError(400, "invalid_finalize_input", "确认范围无效。"));
+    const controller = new DailyReflectionSessionController({ api: fakeApi({ get, finalize }), storage: null });
+    await controller.initialize("reflection_1");
+    await controller.finalize("recap_only");
+    expect(controller.getSnapshot()).toMatchObject({ state: "review_pending", errorMessage: "确认范围无效。" });
+    expect(controller.getSnapshot().finalizeReceiptPending).toBeUndefined();
+  });
+
   it("keeps polling confirmation and admission phases until completion", async () => {
     const storageValues = new Map<string, string>();
     storeOperationReceipt(storageValues);
@@ -2201,6 +2282,39 @@ describe("DailyReflectionSessionController", () => {
       operation: "idle",
       detail: { admissionOperation: { status: "completed", admittedCount: 1 } }
     });
+  });
+
+  it("recovers a failed publication in an empty browser using its owned, frozen confirmation", async () => {
+    const failed = confirmedDetail("admission_failed");
+    const done = confirmedDetail("completed");
+    const get = vi.fn().mockResolvedValueOnce(failed).mockResolvedValueOnce(done);
+    const finalize = vi.fn().mockResolvedValue({});
+    const session = new DailyReflectionSessionController({ api: fakeApi({ get, finalize }), storage: null });
+    await session.initialize("reflection_1");
+    await session.finalize("retain_selected");
+    expect(finalize).toHaveBeenCalledExactlyOnceWith("reflection_1", {
+      expectedVersion: failed.reflection.version, operationKey: "operation_reflection_1",
+      saveIntent: "retain_selected", retryConfirmationId: "confirmation_1"
+    }, expect.any(AbortSignal));
+    expect(session.getSnapshot().state).toBe("completed");
+  });
+
+  it("invalidates cached source words on a terminal read and ignores an older successful request", async () => {
+    const current = confirmedDetail("completed");
+    let deliver!: (value: DailyReflectionDetailResponse) => void;
+    const get = vi.fn().mockResolvedValueOnce(current)
+      .mockRejectedValueOnce(new DailyReflectionApiError(503, "temporarily_unavailable"))
+      .mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }))
+      .mockRejectedValueOnce(new DailyReflectionApiError(404, "daily_reflection_not_found"));
+    const session = new DailyReflectionSessionController({ api: fakeApi({ get }), storage: null });
+    await session.initialize("reflection_1");
+    await session.reload();
+    expect(session.getSnapshot().detail).toEqual(current);
+    const stale = session.reload();
+    await session.reload();
+    deliver(current);
+    await stale;
+    expect(session.getSnapshot()).toMatchObject({ state: "error", sourceReadFailure: "missing", detail: null });
   });
 
   it("retries a failed admission with the same persisted finalize request", async () => {

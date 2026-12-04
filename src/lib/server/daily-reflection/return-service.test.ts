@@ -166,6 +166,12 @@ describe("Daily Reflection deterministic return service", () => {
       item.body.includes("现在情况是否有变化？")
       && !/你应该|建议你|必须/u.test(item.body)
     ))).toBe(true);
+    for (const prompt of first.reflectionPrompts) {
+      const record = first.resurfacedMemories.find(item => item.sourceMemoryIds[0] === prompt.sourceMemoryIds[0]);
+      expect(record).toBeDefined();
+      expect(prompt.relatedRecord).toEqual({ title: record!.title, body: record!.body });
+      expect(prompt.evidenceIds).toEqual(record!.evidenceIds);
+    }
     expect(first.resurfacedMemories[0]).toMatchObject({
       sourceMemoryIds: ["memory_claimed"],
       sourceCardIds: ["card_memory_claimed"],

@@ -27,7 +27,7 @@ vi.mock("@/lib/server/daily-reflection", async (importOriginal) => ({
   getDailyReflectionRepository: () => state.repository
 }));
 
-import { DailyReflectionNotFoundError } from "@/lib/server/daily-reflection";
+import { DailyReflectionNotFoundError, DailyReflectionVersionConflictError } from "@/lib/server/daily-reflection";
 import { GET as listCards } from "./route";
 import {
   DELETE as removeCard,
@@ -117,6 +117,52 @@ describe("Daily Reflection Working Card routes", () => {
     expect(payload.cards[0]).not.toHaveProperty("confidence");
   });
 
+  it("passes group, search and pagination to the repository and rejects mixed kind filters", async () => {
+    const response = await listCards(new Request(
+      "http://localhost/api/daily-reflections/cards?typeGroup=insight&q=复盘&status=saved&sort=created_asc&from=2026-08-13T00%3A00%3A00.000Z&limit=4&offset=8"
+    ));
+    expect(response.status).toBe(200);
+    expect(state.repository.listWorkingCards).toHaveBeenCalledWith({
+      accountId: "account_1",
+      cardKindGroup: "insight",
+      query: "复盘",
+      createdFrom: "2026-08-13T00:00:00.000Z",
+      status: "saved",
+      sort: "created_asc",
+      limit: 4,
+      offset: 8
+    });
+    for (const search of ["typeGroup=event", "typeGroup=insight&type=idea"]) {
+      const invalid = await listCards(new Request(`http://localhost/api/daily-reflections/cards?${search}`));
+      expect(invalid.status).toBe(400);
+      expect(await invalid.json()).toEqual({ error: "invalid_working_card_query" });
+    }
+    expect(state.repository.listWorkingCards).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns scoped source metadata on the detail projection", async () => {
+    const detail = withEvidence();
+    state.repository.getWorkingCardWithEvidence.mockReturnValueOnce({
+      ...detail,
+      evidence: [{
+        ...detail.evidence[0],
+        sourceReflectionId: "reflection_1",
+        speaker: "speaker_1",
+        speakerDisplayName: "讲述者"
+      }]
+    });
+    const response = await getCard(new Request("http://localhost"), {
+      params: Promise.resolve({ cardId: "card_1" })
+    });
+    expect(response?.status).toBe(200);
+    expect(await response?.json()).toMatchObject({
+      card: { evidence: [{ sourceReflectionId: "reflection_1", speaker: "speaker_1", speakerDisplayName: "讲述者" }] }
+    });
+    expect(state.repository.getWorkingCardWithEvidence).toHaveBeenCalledWith(
+      "account_1", "card_1", { includeSourceMetadata: true }
+    );
+  });
+
   it("keeps save, update, archive, restore, and remove strictly versioned", async () => {
     const saved = await saveCard(
       new Request("http://localhost", {
@@ -184,6 +230,19 @@ describe("Daily Reflection Working Card routes", () => {
       cardId: "card_1",
       expectedVersion: 1
     });
+  });
+
+  it("returns the current version when an edit's expected version is stale", async () => {
+    state.repository.updateWorkingCard.mockImplementationOnce(() => {
+      throw new DailyReflectionVersionConflictError(3);
+    });
+    const updated = await updateCard(new Request("http://localhost", {
+      method: "PATCH",
+      body: JSON.stringify({ expectedVersion: 1, title: "更新标题" })
+    }), { params: Promise.resolve({ cardId: "card_1" }) });
+    expect(updated?.status).toBe(409);
+    expect(await updated?.json()).toEqual({ error: "version_conflict", currentVersion: 3 });
+    expect(state.repository.getWorkingCardWithEvidence).not.toHaveBeenCalled();
   });
 
   it("returns 404 for cross-account list/get/update/archive/restore/remove targets", async () => {

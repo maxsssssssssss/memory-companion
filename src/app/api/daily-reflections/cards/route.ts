@@ -32,6 +32,7 @@ export async function GET(request: Request) {
     ...(search.get("type") || search.get("cardKind")
       ? { cardKind: search.get("type") ?? search.get("cardKind") }
       : {}),
+    ...(search.has("typeGroup") ? { cardKindGroup: search.get("typeGroup") } : {}),
     ...(search.get("status") ? { status: search.get("status") } : {}),
     ...(search.get("q") || search.get("query")
       ? { query: search.get("q") ?? search.get("query") }

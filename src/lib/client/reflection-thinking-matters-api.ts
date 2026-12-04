@@ -14,7 +14,7 @@ export type ThinkingMattersApi = {
   list(signal?: AbortSignal): Promise<ThinkingMatter[]>;
   get(id: string, signal?: AbortSignal): Promise<ThinkingMatterView>;
   create(input: Omit<ThinkingMatterCreate, "source"> & { sourceCardId?: string; sourceCardVersion?: number }, signal?: AbortSignal): Promise<ThinkingMatterView>;
-  turn(id: string, input: Omit<ThinkingMatterBeginTurn, "taskId">, signal?: AbortSignal): Promise<ThinkingMatterView>;
+  turn(id: string, input: Omit<ThinkingMatterBeginTurn, "taskId" | "arrangementStatus" | "choice">, signal?: AbortSignal): Promise<ThinkingMatterView>;
   mutate(id: string, input: ThinkingMatterMutation, signal?: AbortSignal): Promise<ThinkingMatterView>;
   recover(id: string, input: { operationKey: string }, signal?: AbortSignal): Promise<ThinkingMatterView>;
   linkCard(id: string, input: { operationKey: string; expectedVersion: number; cardId: string; cardVersion: number }, signal?: AbortSignal): Promise<ThinkingMatterView>;
@@ -63,6 +63,7 @@ export function createThinkingMattersApi(fetcher: typeof fetch = fetch): Thinkin
       throw new ThinkingMattersApiError(response.status, code.success ? code.data.error : "unavailable",
         response.status === 401 ? "登录已失效，请重新登录。"
           : response.status === 404 ? "这件事不存在或当前账号无权查看。"
+            : response.status === 409 && code.success && code.data.error === "thinking_feedback_arrangement_changed" ? "这项安排已变化。请重新读取进展并选择要反馈的安排。"
             : response.status === 409 ? "进展已经变化，请重新读取后继续。"
               : "这次回复未完成，已保存的进展仍可查看。请先重新读取进展。");
     }

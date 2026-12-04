@@ -484,9 +484,28 @@ export const DailyReflectionMemoryProposalClientViewSchema = z.object({
   }
 });
 
+const DailyReflectionWorkingCardMemoryEligibilitySchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("eligible") }).strict(),
+  z.object({
+    status: z.literal("blocked"),
+    reason: z.enum([
+      "card_not_saved", "source_unavailable", "mixed_sources", "source_review_pending",
+      "source_review_in_progress", "source_review_excluded", "source_confirmation_incompatible",
+      "source_contract_invalid", "source_snapshot_changed", "action_not_claimed"
+    ]),
+    reflectionId: DailyReflectionIdSchema.optional(),
+    sourceSaveIntent: z.literal("recap_only").optional()
+  }).strict()
+]);
+
+export type DailyReflectionWorkingCardMemoryEligibility = z.infer<
+  typeof DailyReflectionWorkingCardMemoryEligibilitySchema
+>;
+
 export const DailyReflectionWorkingCardMemoryLookupResponseSchema = z.object({
   proposal: DailyReflectionMemoryProposalClientViewSchema.nullable(),
   publicationStatus: z.enum(["unpublished", "published", "deleted"]).nullable(),
   revoked: z.boolean(),
-  actionClaimed: z.boolean()
+  actionClaimed: z.boolean(),
+  eligibility: DailyReflectionWorkingCardMemoryEligibilitySchema.optional()
 }).strict();

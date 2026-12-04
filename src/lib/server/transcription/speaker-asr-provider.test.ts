@@ -393,6 +393,55 @@ describe("speaker-asr transcription provider", () => {
     });
   });
 
+  it("keeps an unmatched Daily Reflection sentence unassigned without changing its timestamps", async () => {
+    process.env.SPEAKER_ASR_BASE_URL = "http://speaker-asr.test:8300";
+    process.env.SPEAKER_ASR_AUDIO_BASE_URL = "https://daydiary.example.com";
+    process.env.DAILY_REFLECTION_AUDIO_CAPABILITY_SECRET = capabilitySecret;
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      code: 0,
+      data: {
+        asr_result: {
+          sentences: [
+            { text: "先核对顺序。", timestamp: [{ start: 1_000, end: 3_000 }] },
+            { text: "我来登记。工具由我准备。", timestamp: [{ start: 3_200, end: 8_400 }] },
+            { text: "明早确认。", timestamp: [{ start: 8_600, end: 10_000 }] }
+          ]
+        },
+        speaker_result: [
+          { speaker: "speaker_1", text: "先核对顺序。我来登记。" },
+          { speaker: "speaker_2", text: "工具由我准备。明早确认。" }
+        ]
+      }
+    })));
+    const chunk: AudioChunk = {
+      id: buildAudioChunkId("upload_1", 1),
+      uploadId: "upload_1",
+      index: 1,
+      startSeconds: 300,
+      endSeconds: 600,
+      durationSeconds: 300,
+      source: { type: "generated_chunk", path: "C:/data/users/user_1/uploads/chunk_00001.wav" },
+      status: "processing",
+      retryCount: 0,
+      createdAt: "2026-07-14T08:00:00.000Z",
+      updatedAt: "2026-07-14T08:00:00.000Z",
+      metadata: { mimeType: "audio/wav" }
+    };
+
+    const transcript = await speakerAsrChunkTranscriptionAdapter.transcribeChunk({
+      chunk, userId: "user_1", audioAccessPolicy: "daily_reflection_capability",
+      signal: new AbortController().signal
+    });
+
+    expect(transcript.segments.map(({ text, speaker, startSeconds, endSeconds }) =>
+      [text, speaker, startSeconds, endSeconds]
+    )).toEqual([
+      ["先核对顺序。", "speaker_1", 301, 303],
+      ["我来登记。工具由我准备。", undefined, 303.2, 308.4],
+      ["明早确认。", "speaker_2", 308.6, 310]
+    ]);
+  });
+
   it("keeps legacy bearer access for standard and Date Companion chunks without a DR secret", async () => {
     process.env.SPEAKER_ASR_BASE_URL = "http://speaker-asr.test:8300";
     process.env.SPEAKER_ASR_AUDIO_BASE_URL = "https://daydiary.example.com";

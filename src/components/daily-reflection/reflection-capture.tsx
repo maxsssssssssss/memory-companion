@@ -1,83 +1,36 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-
-import { DailyReflectionShellContent } from "./daily-reflection-shell";
-import styles from "./daily-reflection.module.css";
-import { consumeCaptureContextIntent, consumeVoiceAutostartIntent } from "./reflection-capture-intent";
-import { reflectionSessionPath } from "./reflection-product";
+import { useEffect, useRef } from "react";
 import { useReflectionApp } from "./reflection-app-shell";
-import { ReflectionRecordingRecovery } from "./reflection-recording-recovery";
+import { reflectionSessionPath, REFLECTION_ROUTES } from "./reflection-product";
 
-type ReflectionCaptureProps = Readonly<{
-  forceNew?: boolean;
-  method?: "record" | "upload" | "toy" | null;
-}>;
-
-export function ReflectionCapture({ forceNew = false, method = null }: ReflectionCaptureProps) {
+// Resolve bookmarks only after this account’s local recording and pending task are known.
+export function ReflectionCapture({ query }: { query: string }) {
+  const { session } = useReflectionApp();
+  const { recordingRecoveryReady, recordingRecovery, reflectionId, startNew } = session;
   const router = useRouter();
-  const { browserRecordingEnabled, session, toySyncEnabled } = useReflectionApp();
-  const resetApplied = useRef(false);
-  const continuedRecording = useRef(false);
-  const autostartChecked = useRef(false);
-  const captureContextChecked = useRef(false);
-  const [autoStartVoice, setAutoStartVoice] = useState(false);
-  const [capturePrompt, setCapturePrompt] = useState<string | null>(null);
-  const hasPendingRecording = Boolean(session.recordingRecovery && session.recordingRecovery.phase !== "saved");
-
+  const redirected = useRef<string | null>(null);
   useEffect(() => {
-    if (session.auth.status !== "authenticated") return;
-    if (hasPendingRecording) { continuedRecording.current = true; return; }
-    if (continuedRecording.current && session.recordingRecovery?.reflectionId) {
-      router.replace(reflectionSessionPath(session.recordingRecovery.reflectionId));
-      return;
+    if (!recordingRecoveryReady || redirected.current === query) return;
+    redirected.current = query;
+    const params = new URLSearchParams(query);
+    const method = params.get("method");
+    const fresh = params.get("new") === "1";
+    const resume = params.get("resume") === "1";
+    params.delete("method");
+    params.delete("new");
+    params.delete("resume");
+    const pending = recordingRecovery && recordingRecovery.phase !== "saved";
+    let target: string = REFLECTION_ROUTES.home;
+    if (!fresh && !pending && reflectionId) target = reflectionSessionPath(reflectionId);
+    else {
+      if (pending || resume) params.set("capture", "resume");
+      else if (method === "record" || method === "upload" || method === "toy") params.set("capture", method);
+      else if (fresh) params.set("capture", "continue");
+      if (fresh && !pending) startNew();
     }
-    if (forceNew && !resetApplied.current) {
-      resetApplied.current = true;
-      session.startNew();
-      return;
-    }
-    if (!forceNew && session.reflectionId) {
-      router.replace(reflectionSessionPath(session.reflectionId));
-    }
-  }, [forceNew, hasPendingRecording, router, session]);
-
-  useEffect(() => {
-    if (autostartChecked.current) return;
-    autostartChecked.current = true;
-    const armed = consumeVoiceAutostartIntent();
-    setAutoStartVoice(method === "record" && armed);
-  }, [method]);
-
-  useEffect(() => {
-    if (captureContextChecked.current) return;
-    captureContextChecked.current = true;
-    const storedPrompt = consumeCaptureContextIntent();
-    if (storedPrompt) setCapturePrompt(storedPrompt);
-  }, []);
-
-  return (
-    <>
-      {hasPendingRecording ? <div className={styles.productPage}>
-        <h1>继续这次复盘</h1>
-        <ReflectionRecordingRecovery session={session} />
-      </div> : null}
-      {capturePrompt ? (
-        <aside className={styles.captureContext} aria-label="继续思考的提示">
-          <b>继续想：</b> {capturePrompt}
-          <br />这只是这次页面里的提示，不会自动建立新的长期关联。
-        </aside>
-      ) : null}
-      {!hasPendingRecording ? <DailyReflectionShellContent
-        autoStartVoice={autoStartVoice}
-        browserRecordingEnabled={browserRecordingEnabled}
-        embedded
-        initialCaptureMethod={method}
-        session={session}
-        surface="capture"
-        toySyncEnabled={toySyncEnabled}
-      /> : null}
-    </>
-  );
+    router.replace(target + (params.size ? "?" + params : "") + window.location.hash);
+  }, [query, router, recordingRecoveryReady, recordingRecovery, reflectionId, startNew]);
+  return <p role="status">正在打开复盘…</p>;
 }

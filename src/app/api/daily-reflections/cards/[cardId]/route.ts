@@ -46,7 +46,8 @@ export async function GET(
   try {
     const result = getDailyReflectionRepository().getWorkingCardWithEvidence(
       resolved.accountId,
-      resolved.cardId
+      resolved.cardId,
+      { includeSourceMetadata: true }
     );
     return NextResponse.json(workingCardDetailResponse(result));
   } catch (error) {
@@ -74,7 +75,7 @@ export async function PATCH(
       ...payload.data
     });
     return NextResponse.json(workingCardDetailResponse(
-      repository.getWorkingCardWithEvidence(resolved.accountId, resolved.cardId)
+      repository.getWorkingCardWithEvidence(resolved.accountId, resolved.cardId, { includeSourceMetadata: true })
     ));
   } catch (error) {
     return workingCardRouteError(error);
@@ -101,7 +102,7 @@ export async function DELETE(
       ...payload.data
     });
     return NextResponse.json(workingCardDetailResponse(
-      repository.getWorkingCardWithEvidence(resolved.accountId, resolved.cardId)
+      repository.getWorkingCardWithEvidence(resolved.accountId, resolved.cardId, { includeSourceMetadata: true })
     ));
   } catch (error) {
     return workingCardRouteError(error);

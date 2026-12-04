@@ -18,6 +18,7 @@ import {
   DailyReflectionNotFoundError,
   DailyReflectionService,
   DailyReflectionVersionConflictError,
+  getDailyReflectionMemoryProposalService,
   getDailyReflectionRepository,
   isDailyReflectionUploadRecord,
   isDailyReflectionUploadEnabled,
@@ -175,9 +176,22 @@ export async function GET(
   )
     .filter((receipt) => receipt.outcome === "revoked")
     .map((receipt) => receipt.candidateId);
+  // Finalize requires the owned reflection's original operation key. The review
+  // can be opened on a device that did not keep the upload receipt.
+  const reviewOperationKey = view.reflection.status === "review_pending"
+    ? repository.getReflectionV2Input(resolved.authContext.user.id, resolved.reflectionId)?.operationKey
+    : undefined;
+  const admissionResults = view.admissionResults.map((entry) => {
+    if (view.reflection.status !== "admission_failed" || entry.status !== "retryable_error") return entry;
+    const proposal = getDailyReflectionMemoryProposalService().getByCard(resolved.authContext.user.id, entry.candidateId);
+    return proposal?.reflectionId === resolved.reflectionId && proposal.status === "pending"
+      && proposal.reasons.includes("confirmation_required:verify_fact_owner")
+      ? { ...entry, errorCode: "verify_fact_owner" } : entry;
+  });
   return NextResponse.json(DailyReflectionDetailResponseSchema.parse({
     ...repository.getUploadRecovery(resolved.authContext.user.id, resolved.reflectionId),
     reflection: view.reflection,
+    reviewOperationKey,
     processingPlan: plan,
     job,
     upload,
@@ -185,7 +199,7 @@ export async function GET(
     effectiveOrigin: plan?.sourceOrigin ?? null,
     confirmation: view.confirmation,
     admissionOperation: view.admissionOperation,
-    admissionResults: view.admissionResults,
+    admissionResults,
     rememberedCount: repository.getRememberedCandidateCount(
       resolved.authContext.user.id,
       resolved.reflectionId

@@ -10,6 +10,9 @@ import {
 class FakeMediaRecorder {
   readonly mimeType: string;
   state: RecordingState = "inactive";
+  onstart: ((event: Event) => void) | null = null;
+  onpause: (() => void) | null = null;
+  onresume: (() => void) | null = null;
   ondataavailable: ((event: BlobEvent) => void) | null = null;
   onerror: ((event: Event) => void) | null = null;
   onstop: ((event: Event) => void) | null = null;
@@ -176,6 +179,30 @@ describe("BrowserAudioRecorder", () => {
     recorder.cancel();
   });
 
+  it("exposes the active stream only from the native start event and fences a cancelled event", async () => {
+    const microphone = microphoneStream();
+    const media = recorderFactory();
+    const onRecordingStarted = vi.fn();
+    const recorder = new BrowserAudioRecorder({
+      getUserMedia: vi.fn().mockResolvedValue(microphone.stream),
+      mediaRecorderFactory: media.factory,
+      onRecordingStarted
+    });
+
+    await recorder.start();
+    const lateStart = media.instances[0]?.onstart;
+    expect(lateStart).toBeTypeOf("function");
+    expect(onRecordingStarted).not.toHaveBeenCalled();
+    recorder.cancel();
+    lateStart?.(new Event("start"));
+    expect(onRecordingStarted).not.toHaveBeenCalled();
+
+    await recorder.start();
+    media.instances[1]?.onstart?.(new Event("start"));
+    expect(onRecordingStarted).toHaveBeenCalledExactlyOnceWith(microphone.stream);
+    recorder.cancel();
+  });
+
   it("uses the browser default when no explicit MIME type is supported", async () => {
     const microphone = microphoneStream(1);
     const media = recorderFactory();
@@ -191,6 +218,28 @@ describe("BrowserAudioRecorder", () => {
     expect(media.factory.mock.calls[0]?.[1]).toBeUndefined();
     expect(media.instances[0]?.mimeType).toBe("audio/browser-default");
     recorder.cancel();
+  });
+
+  it("reports native pauses only for the active recording and detaches the visual observer", async () => {
+    const media = recorderFactory();
+    const onNativePauseChange = vi.fn();
+    const recorder = new BrowserAudioRecorder({
+      getUserMedia: vi.fn().mockResolvedValue(microphoneStream().stream),
+      mediaRecorderFactory: media.factory,
+      onNativePauseChange
+    });
+    await recorder.start();
+    const native = media.instances[0]!;
+    native.state = "paused";
+    const latePause = native.onpause;
+    native.onpause?.();
+    native.state = "recording";
+    native.onresume?.();
+    recorder.cancel();
+    expect(native.onpause).toBeNull();
+    expect(native.onresume).toBeNull();
+    latePause?.();
+    expect(onNativePauseChange.mock.calls).toEqual([[true], [false]]);
   });
 
   it("stops acquired tracks if every codec and browser-default constructor fails", async () => {

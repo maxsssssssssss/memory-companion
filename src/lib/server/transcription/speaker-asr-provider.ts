@@ -475,7 +475,10 @@ function timestampRange(sentence: SpeakerAsrSentence, fallbackIndex: number) {
   return { startSeconds, endSeconds };
 }
 
-function speakerMatcher(speakerResult: NonNullable<SpeakerAsrResultData["speaker_result"]>) {
+function speakerMatcher(
+  speakerResult: NonNullable<SpeakerAsrResultData["speaker_result"]>,
+  keepUnmatchedLabel: boolean
+) {
   const spans = speakerResult
     .map((item) => ({
       speaker: item.speaker?.trim() || undefined,
@@ -487,7 +490,7 @@ function speakerMatcher(speakerResult: NonNullable<SpeakerAsrResultData["speaker
   return (text: string) => {
     const normalized = normalizeText(text);
     if (!normalized) {
-      return spans[cursor]?.speaker;
+      return keepUnmatchedLabel ? spans[cursor]?.speaker : undefined;
     }
 
     while (cursor < spans.length && spans[cursor].remainingText.length === 0) {
@@ -512,7 +515,8 @@ function speakerMatcher(speakerResult: NonNullable<SpeakerAsrResultData["speaker
       return spans[cursor].speaker;
     }
 
-    return current.speaker;
+    // A sentence crossing speaker spans cannot be attributed to either speaker.
+    return keepUnmatchedLabel ? current.speaker : undefined;
   };
 }
 
@@ -534,10 +538,14 @@ function segmentsFromSpeakerResult(uploadId: string, speakerResult: NonNullable<
     );
 }
 
-function buildSegmentsFromSpeakerAsr(uploadId: string, data: SpeakerAsrResultData): TranscriptSegment[] {
+function buildSegmentsFromSpeakerAsr(
+  uploadId: string,
+  data: SpeakerAsrResultData,
+  audioAccessPolicy: AudioAccessPolicy | undefined
+): TranscriptSegment[] {
   const sentences = data.asr_result?.sentences?.filter((sentence) => sentence.text?.trim()) ?? [];
   const speakerResult = data.speaker_result ?? [];
-  const matchSpeaker = speakerMatcher(speakerResult);
+  const matchSpeaker = speakerMatcher(speakerResult, audioAccessPolicy !== "daily_reflection_capability");
 
   if (sentences.length === 0) {
     return segmentsFromSpeakerResult(uploadId, speakerResult);
@@ -601,7 +609,7 @@ export const speakerAsrTranscriptionProvider: TranscriptionProvider = {
       userId: parseUserIdFromUploadPath(input.filePath),
       reqId
     });
-    const segments = buildSegmentsFromSpeakerAsr(input.uploadId, data ?? {});
+    const segments = buildSegmentsFromSpeakerAsr(input.uploadId, data ?? {}, input.audioAccessPolicy);
 
     if (segments.length === 0) {
       throw new Error("speaker-asr provider returned no transcript segments");
@@ -629,7 +637,7 @@ export const speakerAsrChunkTranscriptionAdapter: ChunkTranscriptionAdapter = {
       reqId,
       signal
     });
-    const localSegments = buildSegmentsFromSpeakerAsr(chunk.uploadId, data ?? {});
+    const localSegments = buildSegmentsFromSpeakerAsr(chunk.uploadId, data ?? {}, audioAccessPolicy);
     if (localSegments.length === 0) {
       throw new ChunkTranscriptionError(
         "speaker_asr_empty_transcript",

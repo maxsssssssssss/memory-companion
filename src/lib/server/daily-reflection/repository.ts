@@ -1,9 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import type {
-  DailyReflectionOperationLookupResponse,
-  DailyReflectionOperationUploadState
+import {
+  DailyReflectionWorkingCardListQuerySchema,
+  type DailyReflectionOperationLookupResponse,
+  type DailyReflectionOperationUploadState,
+  type DailyReflectionWorkingCardDetailView,
+  type DailyReflectionWorkingCardListQuery
 } from "@/lib/domain/daily-reflection-api";
 import { AudioUploadSchema } from "@/lib/domain/types";
 import { dailyReflectionUploadFailure, DailyReflectionUploadFailureSchema, type DailyReflectionUploadFailure } from "@/lib/domain/daily-reflection-upload-failure";
@@ -537,28 +540,6 @@ const UpdateReflectionCardsInputSchema = z.object({
   const ids = input.cards.map((card) => card.cardId);
   if (new Set(ids).size !== ids.length) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["cards"], message: "card ids must be unique" });
-  }
-});
-
-const WorkingCardListInputSchema = z.object({
-  accountId: DailyReflectionIdSchema,
-  reflectionId: DailyReflectionIdSchema.optional(),
-  cardKind: DailyReflectionWorkingCardKindSchema.optional(),
-  status: DailyReflectionWorkingCardStatusSchema.optional(),
-  query: z.string().trim().max(200).optional(),
-  createdFrom: z.string().datetime().optional(),
-  createdTo: z.string().datetime().optional(),
-  sort: z.enum(["updated_desc", "created_desc", "created_asc", "title_asc"])
-    .default("updated_desc"),
-  limit: z.number().int().min(1).max(100).default(24),
-  offset: z.number().int().nonnegative().default(0)
-}).strict().superRefine((input, context) => {
-  if (input.createdFrom && input.createdTo && input.createdFrom > input.createdTo) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["createdTo"],
-      message: "createdTo must not precede createdFrom"
-    });
   }
 });
 
@@ -1429,21 +1410,10 @@ export class DailyReflectionRepository {
     return this.workingCardFromRow(this.requireWorkingCardRow(parsedAccountId, parsedCardId));
   }
 
-  listWorkingCards(rawInput: {
-    accountId: string;
-    reflectionId?: string;
-    cardKind?: DailyReflectionWorkingCardKind;
-    status?: DailyReflectionWorkingCardStatus;
-    query?: string;
-    createdFrom?: string;
-    createdTo?: string;
-    sort?: "updated_desc" | "created_desc" | "created_asc" | "title_asc";
-    limit?: number;
-    offset?: number;
-  }) {
-    const input = WorkingCardListInputSchema.parse(rawInput);
+  listWorkingCards({ accountId, ...query }: Partial<DailyReflectionWorkingCardListQuery> & { accountId: string }) {
+    const input = DailyReflectionWorkingCardListQuerySchema.parse(query);
     const clauses = ["account_id = ?"];
-    const values: Array<string | number> = [input.accountId];
+    const values: Array<string | number> = [DailyReflectionIdSchema.parse(accountId)];
     if (input.reflectionId) {
       clauses.push(`EXISTS (
         SELECT 1 FROM json_each(dr_working_cards.source_reflection_ids_json)
@@ -1459,9 +1429,12 @@ export class DailyReflectionRepository {
     } else {
       clauses.push("saved_at IS NOT NULL AND status <> 'removed'");
     }
-    if (input.cardKind) {
+    const kind = input.cardKindGroup ?? input.cardKind;
+    if (input.cardKindGroup === "insight") {
+      clauses.push("card_kind IN ('insight', 'idea', 'event')");
+    } else if (kind) {
       clauses.push("card_kind = ?");
-      values.push(input.cardKind);
+      values.push(kind);
     }
     if (input.query) {
       clauses.push("instr(lower(title || char(10) || content || char(10) || tags_json), lower(?)) > 0");
@@ -1482,22 +1455,26 @@ export class DailyReflectionRepository {
       created_asc: "created_at ASC, id ASC",
       title_asc: "lower(title) ASC, created_at DESC, id ASC"
     }[input.sort];
-    const total = (this.database.prepare(`
-      SELECT count(*) AS count
-      FROM dr_working_cards
-      WHERE ${where}
-    `).get(...values) as { count: number }).count;
-    const rows = this.database.prepare(`
-      SELECT id, account_id, source_reflection_ids_json, title, content,
-             card_kind, evidence_ids_json, status, importance, novelty,
-             related_card_ids_json, tags_json, visibility, source_unavailable,
-             memory_lifecycle_status, memory_lifecycle_version,
-             memory_lifecycle_updated_at, saved_at, version, created_at, updated_at
-      FROM dr_working_cards
-      WHERE ${where}
-      ORDER BY ${orderBy}
-      LIMIT ? OFFSET ?
-    `).all(...values, input.limit, input.offset) as WorkingCardRow[];
+    const readPage = this.database.transaction(() => {
+      const total = (this.database.prepare(`
+        SELECT count(*) AS count
+        FROM dr_working_cards
+        WHERE ${where}
+      `).get(...values) as { count: number }).count;
+      const rows = this.database.prepare(`
+        SELECT id, account_id, source_reflection_ids_json, title, content,
+               card_kind, evidence_ids_json, status, importance, novelty,
+               related_card_ids_json, tags_json, visibility, source_unavailable,
+               memory_lifecycle_status, memory_lifecycle_version,
+               memory_lifecycle_updated_at, saved_at, version, created_at, updated_at
+        FROM dr_working_cards
+        WHERE ${where}
+        ORDER BY ${orderBy}
+        LIMIT ? OFFSET ?
+      `).all(...values, input.limit, input.offset) as WorkingCardRow[];
+      return { total, rows };
+    });
+    const { total, rows } = readPage();
     return {
       cards: rows.map((row) => this.workingCardFromRow(row)),
       total,
@@ -1535,16 +1512,9 @@ export class DailyReflectionRepository {
     }));
   }
 
-  private resolveWorkingCardEvidence(card: DailyReflectionWorkingCard) {
+  private resolveWorkingCardEvidence(card: DailyReflectionWorkingCard, includeSourceMetadata = false) {
     if (card.sourceUnavailable) return null;
-    const evidenceById = new Map<string, {
-      sourceSegmentId: string;
-      uploadId: string;
-      effectiveOrigin: ReflectionRow["source_origin"];
-      startSeconds: number;
-      endSeconds: number;
-      text: string;
-    }>();
+    const evidenceById = new Map<string, DailyReflectionWorkingCardDetailView["evidence"][number]>();
     for (const reflectionId of card.sourceReflectionIds) {
       const plan = this.findPlanRow(card.accountId, reflectionId);
       if (!plan) return null;
@@ -1561,13 +1531,22 @@ export class DailyReflectionRepository {
       if (!segments) return null;
       for (const segment of segments) {
         if (evidenceById.has(segment.id)) return null;
+        const speaker = segment.speaker?.trim();
+        const speakerDisplayName = segment.identity?.source === "manual_mapping"
+          ? segment.identity.displayName?.trim()
+          : undefined;
         evidenceById.set(segment.id, {
           sourceSegmentId: segment.id,
           uploadId: plan.upload_id,
           effectiveOrigin: plan.source_origin,
           startSeconds: segment.startSeconds,
           endSeconds: segment.endSeconds,
-          text: segment.text
+          text: segment.text,
+          ...(includeSourceMetadata ? {
+            sourceReflectionId: reflectionId,
+            ...(speaker ? { speaker } : {}),
+            ...(speakerDisplayName ? { speakerDisplayName } : {})
+          } : {})
         });
       }
     }
@@ -1583,9 +1562,13 @@ export class DailyReflectionRepository {
     };
   }
 
-  getWorkingCardWithEvidence(accountId: string, cardId: string) {
+  getWorkingCardWithEvidence(
+    accountId: string,
+    cardId: string,
+    { includeSourceMetadata = false }: { includeSourceMetadata?: boolean } = {}
+  ) {
     let card = this.getWorkingCard(accountId, cardId);
-    const evidence = this.resolveWorkingCardEvidence(card);
+    const evidence = this.resolveWorkingCardEvidence(card, includeSourceMetadata);
     if (!evidence) {
       if (!card.sourceUnavailable) {
         const mark = this.database.transaction(() => {

@@ -14,10 +14,24 @@ export type TranscriptChapterPresentation = {
   segmentIds: string[];
 };
 
+export type CompanionTranscriptLine = Omit<TranscriptLineVM, "startSeconds" | "endSeconds"> & {
+  startSeconds?: number;
+  endSeconds?: number;
+  speakerSearchAlias?: string;
+};
+
+type VisibleChapter = Omit<TranscriptChapterPresentation, "segmentIds" | "startSeconds" | "endSeconds"> & {
+  startSeconds?: number;
+  endSeconds?: number;
+  lines: CompanionTranscriptLine[];
+};
+
 type CompanionTranscriptProps = {
   chapters?: TranscriptChapterPresentation[];
+  countUnit?: "条" | "段";
+  fullSearchPrompt?: string;
   highlightedSegmentId?: string | null;
-  lines: TranscriptLineVM[];
+  lines: CompanionTranscriptLine[];
   readerTitle?: string;
   scope?: "full" | "saved";
   /** A reading insert owns its scroll port; locating evidence must not scroll its dialog or page. */
@@ -34,25 +48,30 @@ export function formatTimestamp(seconds: number) {
     : `${minutes}:${String(remainder).padStart(2, "0")}`;
 }
 
-function normalizedSpeakerLabel(line: TranscriptLineVM, speakerOrder: Map<string, number>) {
+function hasTimestamp(seconds: number | undefined): seconds is number {
+  return typeof seconds === "number" && Number.isFinite(seconds);
+}
+
+function normalizedSpeakerLabel(line: CompanionTranscriptLine, speakerOrder: Map<string, number>) {
   if (line.speakerLabel?.trim()) return line.speakerLabel.trim();
   if (!line.speakerId) return "说话人";
   return `说话人 ${speakerOrder.get(line.speakerId) ?? 1}`;
 }
 
-export function CompanionTranscript({ chapters = [], highlightedSegmentId, lines, readerTitle, scope = "full", readingScrollRef }: CompanionTranscriptProps) {
+export function CompanionTranscript({ chapters = [], countUnit = "条", fullSearchPrompt, highlightedSegmentId, lines, readerTitle, scope = "full", readingScrollRef }: CompanionTranscriptProps) {
   const saved = scope === "saved";
-  const searchLabel = saved ? "搜索已保存的片段" : "搜索完整文字稿";
+  const searchLabel = saved ? "搜索已保存的片段" : fullSearchPrompt ?? "搜索完整文字稿";
   const [expanded, setExpanded] = useState(() => Boolean(readerTitle || highlightedSegmentId));
   const [query, setQuery] = useState("");
   const lineElements = useRef(new Map<string, HTMLLIElement>());
   const focusedReaderTarget = useRef<string | null>(null);
   const normalizedQuery = query.trim().toLocaleLowerCase("zh-CN");
 
-  const sortedLines = useMemo(
-    () => [...lines].sort((left, right) => left.startSeconds - right.startSeconds || left.id.localeCompare(right.id)),
-    [lines]
-  );
+  const sortedLines = useMemo(() => [...lines].sort((left, right) => {
+    const leftTime = hasTimestamp(left.startSeconds) ? left.startSeconds : Infinity;
+    const rightTime = hasTimestamp(right.startSeconds) ? right.startSeconds : Infinity;
+    return leftTime - rightTime || left.id.localeCompare(right.id);
+  }), [lines]);
   const speakerOrder = useMemo(() => {
     const result = new Map<string, number>();
     for (const line of sortedLines) {
@@ -62,18 +81,27 @@ export function CompanionTranscript({ chapters = [], highlightedSegmentId, lines
   }, [sortedLines]);
   const visibleLines = useMemo(
     () => normalizedQuery
-      ? sortedLines.filter((line) => `${normalizedSpeakerLabel(line, speakerOrder)} ${line.text}`.toLocaleLowerCase("zh-CN").includes(normalizedQuery))
+      ? sortedLines.filter((line) => (
+        `${normalizedSpeakerLabel(line, speakerOrder)} ${line.text}`.toLocaleLowerCase("zh-CN").includes(normalizedQuery)
+        || (line.speakerSearchAlias && `${line.speakerSearchAlias} ${line.text}`.toLocaleLowerCase("zh-CN").includes(normalizedQuery))
+      ))
       : sortedLines,
     [normalizedQuery, sortedLines, speakerOrder]
   );
 
-  const visibleChapters = useMemo(() => {
+  let countLabel = `${visibleLines.length} / ${sortedLines.length} ${countUnit}`;
+  if (saved) {
+    countLabel = normalizedQuery ? `匹配 ${visibleLines.length} / 已存 ${sortedLines.length} 段` : `已存 ${sortedLines.length} 段`;
+  } else if (countUnit === "段" && !normalizedQuery) {
+    countLabel = `共 ${sortedLines.length} 段`;
+  }
+  const visibleChapters = useMemo<VisibleChapter[]>(() => {
     if (chapters.length === 0) {
       return [{
         id: "full-transcript",
         title: saved ? "已存片段" : "完整记录",
-        startSeconds: sortedLines[0]?.startSeconds ?? 0,
-        endSeconds: sortedLines.at(-1)?.endSeconds ?? 0,
+        startSeconds: sortedLines[0]?.startSeconds,
+        endSeconds: sortedLines.at(-1)?.endSeconds,
         lines: visibleLines
       }];
     }
@@ -82,8 +110,8 @@ export function CompanionTranscript({ chapters = [], highlightedSegmentId, lines
     for (const chapter of chapters) {
       for (const segmentId of chapter.segmentIds) chapterByLineId.set(segmentId, chapter.id);
     }
-    const fallbackLines: TranscriptLineVM[] = [];
-    const result = chapters.map((chapter) => ({
+    const fallbackLines: CompanionTranscriptLine[] = [];
+    const result: VisibleChapter[] = chapters.map((chapter) => ({
       ...chapter,
       lines: visibleLines.filter((line) => chapterByLineId.get(line.id) === chapter.id)
     }));
@@ -94,9 +122,8 @@ export function CompanionTranscript({ chapters = [], highlightedSegmentId, lines
       result.push({
         id: "other-transcript",
         title: "其他片段",
-        startSeconds: fallbackLines[0]?.startSeconds ?? 0,
-        endSeconds: fallbackLines.at(-1)?.endSeconds ?? 0,
-        segmentIds: fallbackLines.map((line) => line.id),
+        startSeconds: fallbackLines[0]?.startSeconds,
+        endSeconds: fallbackLines.at(-1)?.endSeconds,
         lines: fallbackLines
       });
     }
@@ -157,19 +184,20 @@ export function CompanionTranscript({ chapters = [], highlightedSegmentId, lines
                   aria-label={searchLabel}
                   className={styles.transcriptSearch}
                   onChange={(event) => setQuery(event.target.value)}
-                  placeholder={saved ? searchLabel : "在这次相处的文字稿里搜索"}
+                  placeholder={saved ? searchLabel : fullSearchPrompt ?? "在这次相处的文字稿里搜索"}
                   type="search"
                   value={query}
                 />
-                <span className={styles.transcriptCount}>{saved ? normalizedQuery ? `匹配 ${visibleLines.length} / 已存 ${sortedLines.length} 段` : `已存 ${sortedLines.length} 段` : `${visibleLines.length} / ${sortedLines.length} 条`}</span>
+                <span className={styles.transcriptCount}>{countLabel}</span>
               </div>
-              <div className={styles.transcriptScroll} tabIndex={0} aria-label={saved ? "已保存的来源片段内容" : "完整文字稿内容"}>
+              <div className={styles.transcriptScroll} data-transcript-scroll tabIndex={0} aria-label={saved ? "已保存的来源片段内容" : "完整文字稿内容"}>
                 {visibleLines.length === 0 ? <p className={styles.transcriptNoResult}>没有找到匹配的片段</p> : null}
                 {visibleChapters.map((chapter) => chapter.lines.length > 0 ? (
                   <section className={styles.chapter} key={chapter.id}>
                     <header className={styles.chapterHeader}>
                       <h3>{chapter.title}</h3>
-                      <span>{formatTimestamp(chapter.startSeconds)} – {formatTimestamp(chapter.endSeconds)}</span>
+                      {hasTimestamp(chapter.startSeconds) && hasTimestamp(chapter.endSeconds) &&
+                        <span>{formatTimestamp(chapter.startSeconds)} – {formatTimestamp(chapter.endSeconds)}</span>}
                     </header>
                     <ol className={styles.transcriptList}>
                       {chapter.lines.map((line) => {
@@ -187,7 +215,7 @@ export function CompanionTranscript({ chapters = [], highlightedSegmentId, lines
                             }}
                             tabIndex={highlighted ? 0 : -1}
                           >
-                            <time>{formatTimestamp(line.startSeconds)}</time>
+                            {hasTimestamp(line.startSeconds) && <time>{formatTimestamp(line.startSeconds)}</time>}
                             <b title={normalizedSpeakerLabel(line, speakerOrder)}>{normalizedSpeakerLabel(line, speakerOrder)}</b>
                             <p>{line.text}</p>
                           </li>

@@ -80,6 +80,31 @@ async function mutate(view: View, body: Record<string, unknown>) {
 }
 
 describe("Thinking matter HTTP API with formal SQLite services and synthetic decisions", () => {
+  it("binds explicit feedback to the selected arrangement and its version, including feedback without a status transition", async () => {
+    let view = await newMatter("准备两项记录");
+    for (const question of ["先做什么？", "技术其实没问题，再考虑一项。"]) {
+      view = await turn(view, question);
+      view = await mutate(view, { kind: "adopt", suggestionId: view.matter.suggestions.at(-1)!.id });
+    }
+    const [first, second] = view.matter.arrangements;
+    const send = (id: string, version: number, key: string, text: string) => update(request("POST", {
+      action: "turn", feedback: true, operationKey: key, expectedVersion: view.matter.version,
+      arrangementId: id, arrangementVersion: version, text,
+    }), context(view.matter.id));
+    const neutral = await json<View>(await send(second.id, second.version, "observe", "我记录了一个需要核对的问题。"));
+    expect(neutral.events.filter(e => e.kind === "feedback").at(-1)?.data).toMatchObject({ arrangementId: second.id, arrangementStatus: null });
+    expect(neutral.matter.arrangements).toEqual([first, second]);
+    expect(await json<View>(await send(second.id, second.version, "observe", "我记录了一个需要核对的问题。"))).toEqual(neutral);
+    await json(await send(first.id, first.version, "observe", "我记录了一个需要核对的问题。"), 409);
+    view = neutral;
+    view = await json<View>(await send(second.id, second.version, "actual", "我试过了，已经看到了差异。"));
+    expect(view.matter.arrangements[0]).toEqual(first);
+    expect(view.matter.arrangements[1]).toMatchObject({ id: second.id, status: "tried", version: second.version + 1 });
+    for (const id of [second.id, "another_matters_arrangement"]) {
+      expect(await json(await send(id, second.version, "stale_" + id, "我试过了。"), 409)).toEqual({ error: "thinking_feedback_arrangement_changed" });
+    }
+    expect(await readMatter(view.matter.id)).toEqual(view);
+  });
   it("executes create, clarify, suggest, adopt, reopen and real feedback through the API", async () => {
     expect((await json<{ matters: unknown[] }>(await list(request("GET")))).matters).toEqual([]);
     let view = await newMatter();

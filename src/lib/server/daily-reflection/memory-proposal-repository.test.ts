@@ -62,7 +62,8 @@ function createHarness() {
   let cardDurability = 0.9;
   let segment = canonicalSegment();
   let saveIntent = "recap_only" as "recap_only" | "retain_selected";
-  let reflectionStatus = "completed" as "completed" | "admitting";
+  let reflectionStatus = "completed" as "completed" | "admitting" | "review_pending";
+  let hasConfirmation = true;
   let snapshotStatus = "excluded" as "excluded" | "kept";
   let sourceReviewStatus = "pending" as "pending" | "kept" | "excluded";
   let executionMethod = null as null | "memory_proposal_v1";
@@ -97,6 +98,7 @@ function createHarness() {
   });
   const sourceRepository = {
     getWorkingCardWithEvidence: () => detail(),
+    readWorkingCardWithEvidence: () => detail(),
     getWorkingCard: () => detail().card,
     getReflection: () => ({
       id: "reflection_1",
@@ -105,7 +107,7 @@ function createHarness() {
       status: reflectionStatus,
       version: 5
     }),
-    getConfirmation: () => ({
+    getConfirmation: () => hasConfirmation ? ({
       contractVersion: 2,
       id: "confirmation_1",
       reflectionId: "reflection_1",
@@ -146,7 +148,7 @@ function createHarness() {
         subjectPersonId: null
       }],
       createdAt: NOW
-    }),
+    }) : null,
     getAdmissionOperation: () => executionMethod ? ({ status: "admitting" }) : null,
     getAdmissionExecutionMethod: () => executionMethod,
     getProcessingPlan: () => ({
@@ -218,6 +220,10 @@ function createHarness() {
     },
     setCardDurability(value: number) {
       cardDurability = value;
+    },
+    usePendingReview() {
+      reflectionStatus = "review_pending";
+      hasConfirmation = false;
     },
     useRetainSelected() {
       saveIntent = "retain_selected";
@@ -292,6 +298,7 @@ describe("Daily Reflection Memory Proposal repository", () => {
 
   it("accepts only an exact kept Card from an authoritative retain_selected operation", () => {
     fixture.useRetainSelected();
+    expect(fixture.repository.getCardEligibility("account_1", "card_1")).toEqual({ status: "eligible" });
     const created = fixture.repository.create({
       accountId: "account_1",
       cardId: "card_1",
@@ -310,9 +317,30 @@ describe("Daily Reflection Memory Proposal repository", () => {
     `).get()).toEqual({ memory_type: "decision", memory_type_v2: "summary" });
   });
 
+  it("separates pending review and completed source exclusion without writing a proposal or event", () => {
+    expect(fixture.repository.getCardEligibility("account_1", "card_1")).toEqual({ status: "eligible" });
+    fixture.setSourceReviewStatus("excluded");
+    expect(fixture.repository.getCardEligibility("account_1", "card_1")).toEqual({
+      status: "blocked", reason: "source_review_excluded", reflectionId: "reflection_1", sourceSaveIntent: "recap_only"
+    });
+    fixture.usePendingReview();
+    fixture.setSourceReviewStatus("kept");
+    expect(fixture.repository.getCardEligibility("account_1", "card_1")).toEqual({
+      status: "blocked", reason: "source_review_pending", reflectionId: "reflection_1"
+    });
+    expect(() => fixture.repository.create({
+      accountId: "account_1", cardId: "card_1", expectedCardVersion: 1, memoryType: "summary"
+    })).toThrowError(expect.objectContaining({ code: "daily_reflection_memory_proposal_confirmation_ineligible" }));
+    expect(fixture.database.prepare("SELECT COUNT(*) AS count FROM dr_memory_proposals").get()).toEqual({ count: 0 });
+    expect(fixture.database.prepare("SELECT COUNT(*) AS count FROM dr_memory_proposal_events").get()).toEqual({ count: 0 });
+  });
+
   it("rejects an excluded Card from retain_selected before creating a Proposal", () => {
     fixture.useRetainSelected();
     fixture.excludeRetainedSnapshot();
+    expect(fixture.repository.getCardEligibility("account_1", "card_1")).toEqual({
+      status: "blocked", reason: "source_review_excluded", reflectionId: "reflection_1"
+    });
     expect(() => fixture.repository.create({
       accountId: "account_1",
       cardId: "card_1",

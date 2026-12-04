@@ -6,7 +6,8 @@ import {
   DailyReflectionMemoryProposalSchema,
   DailyReflectionMemoryProposalStatusSchema,
   DailyReflectionMemoryProposalTypeSchema,
-  type DailyReflectionMemoryProposal
+  type DailyReflectionMemoryProposal,
+  type DailyReflectionWorkingCardMemoryEligibility
 } from "@/lib/domain/daily-reflection-memory-proposal";
 import {
   DailyReflectionIdSchema,
@@ -263,6 +264,19 @@ export class DailyReflectionMemoryProposalLeaseLostError extends Error {
   }
 }
 
+type BlockedCardEligibility = Extract<DailyReflectionWorkingCardMemoryEligibility, { status: "blocked" }>;
+
+class DailyReflectionMemoryProposalCardIneligibleError extends DailyReflectionConflictError {
+  constructor(
+    code: string,
+    readonly reason: BlockedCardEligibility["reason"],
+    readonly reflectionId?: string,
+    readonly sourceSaveIntent?: BlockedCardEligibility["sourceSaveIntent"]
+  ) {
+    super(code);
+  }
+}
+
 export type DailyReflectionMemoryProposalRepositoryOptions =
   DailyReflectionRepositoryOptions & {
     sourceRepository?: DailyReflectionRepository;
@@ -373,61 +387,42 @@ export class DailyReflectionMemoryProposalRepository {
     };
   }
 
-  create(rawInput: {
-    accountId: string;
-    cardId: string;
-    expectedCardVersion: number;
-    memoryType: DailyReflectionMemoryProposal["memoryType"];
-  }) {
-    const input = CreateProposalInputSchema.parse(rawInput);
-    const existing = this.findRowByCard(input.accountId, input.cardId);
-    if (existing) {
-      if (
-        existing.card_version !== input.expectedCardVersion
-        || (existing.memory_type_v2 ?? existing.memory_type) !== input.memoryType
-      ) {
-        throw new DailyReflectionConflictError(
-          "daily_reflection_memory_proposal_idempotency_conflict"
-        );
-      }
-      return { proposal: proposalFromRow(existing), reused: true };
-    }
-
-    const detail = this.sourceRepository.getWorkingCardWithEvidence(
-      input.accountId,
-      input.cardId
-    );
+  private requireCreationSource(
+    accountId: string,
+    detail: ReturnType<DailyReflectionRepository["readWorkingCardWithEvidence"]>
+  ) {
     const card = detail.card;
-    if (card.version !== input.expectedCardVersion) {
-      throw new DailyReflectionVersionConflictError(card.version);
-    }
     if (card.status !== "saved") {
-      throw new DailyReflectionConflictError("daily_reflection_memory_proposal_card_ineligible");
+      throw new DailyReflectionMemoryProposalCardIneligibleError(
+        "daily_reflection_memory_proposal_card_ineligible", "card_not_saved"
+      );
     }
     if (card.sourceUnavailable || detail.evidence.length === 0) {
-      throw new DailyReflectionConflictError(
-        "daily_reflection_memory_proposal_evidence_unavailable"
+      throw new DailyReflectionMemoryProposalCardIneligibleError(
+        "daily_reflection_memory_proposal_evidence_unavailable", "source_unavailable"
       );
     }
     if (card.sourceReflectionIds.length !== 1) {
-      throw new DailyReflectionConflictError(
-        "daily_reflection_memory_proposal_mixed_source_unsupported"
+      throw new DailyReflectionMemoryProposalCardIneligibleError(
+        "daily_reflection_memory_proposal_mixed_source_unsupported", "mixed_sources"
       );
     }
     const reflectionId = card.sourceReflectionIds[0]!;
-    const reflection = this.sourceRepository.getReflection(input.accountId, reflectionId);
+    const reflection = this.sourceRepository.getReflection(accountId, reflectionId);
+    const findSourceCard = () => this.sourceRepository.listReflectionCards(accountId, reflectionId)
+      .find((item) => item.id === card.id);
     const confirmation = ReflectionConfirmationV2Schema.safeParse(
-      this.sourceRepository.getConfirmation(input.accountId, reflectionId)
+      this.sourceRepository.getConfirmation(accountId, reflectionId)
     );
     const retainedConfirmation = confirmation.success
       && confirmation.data.saveIntent === "retain_selected";
     const operation = retainedConfirmation
-      ? this.sourceRepository.getAdmissionOperation(input.accountId, reflectionId)
+      ? this.sourceRepository.getAdmissionOperation(accountId, reflectionId)
       : null;
     const executionMethod = retainedConfirmation
-      ? this.sourceRepository.getAdmissionExecutionMethod(input.accountId, reflectionId)
+      ? this.sourceRepository.getAdmissionExecutionMethod(accountId, reflectionId)
       : null;
-    const retainedSnapshot = confirmation.success
+    const confirmationSnapshot = confirmation.success
       ? confirmation.data.candidateSnapshots.find(
         (snapshot) => snapshot.candidateId === card.id
       )
@@ -440,24 +435,41 @@ export class DailyReflectionMemoryProposalRepository {
       && reflection.status === "admitting"
       && operation?.status === "admitting"
       && executionMethod === "memory_proposal_v1"
-      && retainedSnapshot?.status === "kept"
-      && retainedSnapshot.finalText === card.content
-      && JSON.stringify(retainedSnapshot.evidenceIds) === JSON.stringify(card.evidenceIds)
-      && workingCardKindForReflectionCard(retainedSnapshot.candidateKind) === card.cardKind;
+      && confirmationSnapshot?.status === "kept"
+      && confirmationSnapshot.finalText === card.content
+      && JSON.stringify(confirmationSnapshot.evidenceIds) === JSON.stringify(card.evidenceIds)
+      && workingCardKindForReflectionCard(confirmationSnapshot.candidateKind) === card.cardKind;
     if (!recapOnlyEligible && !retainedEligible) {
-      throw new DailyReflectionConflictError(
-        "daily_reflection_memory_proposal_confirmation_ineligible"
+      let reason: BlockedCardEligibility["reason"] = "source_confirmation_incompatible";
+      if (reflection.status === "review_pending" && findSourceCard()) {
+        reason = "source_review_pending";
+      } else if (
+        retainedConfirmation && executionMethod === "memory_proposal_v1"
+        && (reflection.status === "confirmation_ready" || reflection.status === "admitting"
+          || reflection.status === "admission_failed")
+      ) {
+        if (!confirmationSnapshot || confirmationSnapshot.status === "excluded") {
+          reason = "source_review_excluded";
+        } else {
+          reason = operation?.status === "admitting" ? "source_snapshot_changed" : "source_review_in_progress";
+        }
+      } else if (confirmation.success && (confirmationSnapshot?.status === "excluded"
+        || findSourceCard()?.reviewStatus === "excluded")) {
+        reason = "source_review_excluded";
+      }
+      throw new DailyReflectionMemoryProposalCardIneligibleError(
+        "daily_reflection_memory_proposal_confirmation_ineligible", reason, reflectionId
       );
     }
     const plan = ProcessingPlanV2Schema.safeParse(
-      this.sourceRepository.getProcessingPlan(input.accountId, reflectionId)
+      this.sourceRepository.getProcessingPlan(accountId, reflectionId)
     );
     const reflectionInput = this.sourceRepository.getReflectionV2Input(
-      input.accountId,
+      accountId,
       reflectionId
     );
     const upload = AudioUploadSchema.safeParse(this.sourceRepository.readPublishedAsset({
-      accountId: input.accountId,
+      accountId,
       reflectionId,
       assetKind: "upload"
     }));
@@ -472,13 +484,13 @@ export class DailyReflectionMemoryProposalRepository {
       || reflectionInput.capturePurpose !== plan.data.capturePurpose
       || reflectionInput.recordingDate !== upload.data.recordingDate
     ) {
-      throw new DailyReflectionConflictError(
-        "daily_reflection_memory_proposal_source_contract_invalid"
+      throw new DailyReflectionMemoryProposalCardIneligibleError(
+        "daily_reflection_memory_proposal_source_contract_invalid", "source_contract_invalid", reflectionId
       );
     }
     const canonical = parseDailyReflectionCanonicalTranscript(
       this.sourceRepository.readPublishedAsset({
-        accountId: input.accountId,
+        accountId,
         reflectionId,
         assetKind: "segments"
       }),
@@ -500,43 +512,92 @@ export class DailyReflectionMemoryProposalRepository {
           || detailEvidence.text !== segment.text;
       })
     ) {
-      throw new DailyReflectionConflictError(
-        "daily_reflection_memory_proposal_evidence_unavailable"
+      throw new DailyReflectionMemoryProposalCardIneligibleError(
+        "daily_reflection_memory_proposal_evidence_unavailable", "source_unavailable", reflectionId
       );
     }
-    const reflectionCard = this.sourceRepository
-      .listReflectionCards(input.accountId, reflectionId)
-      .find((item) => item.id === card.id);
+    const reflectionCard = findSourceCard();
     if (!reflectionCard || reflectionCard.reviewStatus === "excluded") {
-      throw new DailyReflectionConflictError(
+      throw new DailyReflectionMemoryProposalCardIneligibleError(
         reflectionCard
           ? "daily_reflection_memory_proposal_confirmation_ineligible"
-          : "daily_reflection_memory_proposal_card_snapshot_missing"
+          : "daily_reflection_memory_proposal_card_snapshot_missing",
+        reflectionCard ? "source_review_excluded" : "source_contract_invalid",
+        reflectionId,
+        reflectionCard && recapOnlyEligible && confirmationSnapshot?.status === "excluded" ? "recap_only" : undefined
       );
     }
-    const candidate = this.sourceRepository
-      .listCandidates(input.accountId, reflectionId)
-      .find((item) => item.id === card.id);
-    const subjectPersonId = candidate?.subjectConfirmed ? candidate.subjectPersonId : null;
     const actionClaimed = card.cardKind === "action"
       && reflectionCard.cardKind === "user_action"
       && reflectionCard.actionClaimed;
-    const retainSelected = confirmation.success
-      && confirmation.data.saveIntent === "retain_selected";
     if (
-      retainSelected
+      retainedConfirmation
       && (
         (reflectionCard.userText ?? reflectionCard.proposedText) !== card.content
         || (reflectionCard.userTitle ?? reflectionCard.proposedTitle) !== card.title
         || workingCardKindForReflectionCard(reflectionCard.cardKind) !== card.cardKind
         || JSON.stringify(reflectionCard.evidenceIds) !== JSON.stringify(card.evidenceIds)
-        || retainedSnapshot?.actionClaimed !== actionClaimed
+        || confirmationSnapshot?.actionClaimed !== actionClaimed
       )
     ) {
-      throw new DailyReflectionConflictError(
-        "daily_reflection_memory_proposal_card_snapshot_changed"
+      throw new DailyReflectionMemoryProposalCardIneligibleError(
+        "daily_reflection_memory_proposal_card_snapshot_changed", "source_snapshot_changed", reflectionId
       );
     }
+    return { reflectionId, reflectionCard, actionClaimed, evidenceSegments, plan: plan.data, upload: upload.data };
+  }
+
+  getCardEligibility(accountId: string, cardId: string): DailyReflectionWorkingCardMemoryEligibility {
+    const detail = this.sourceRepository.readWorkingCardWithEvidence(accountId, cardId);
+    try {
+      const { actionClaimed, reflectionId } = this.requireCreationSource(accountId, detail);
+      return detail.card.cardKind === "action" && !actionClaimed
+        ? { status: "blocked", reason: "action_not_claimed", reflectionId }
+        : { status: "eligible" };
+    } catch (error) {
+      if (error instanceof DailyReflectionMemoryProposalCardIneligibleError) {
+        return {
+          status: "blocked",
+          reason: error.reason,
+          ...(error.reflectionId ? { reflectionId: error.reflectionId } : {}),
+          ...(error.sourceSaveIntent ? { sourceSaveIntent: error.sourceSaveIntent } : {})
+        };
+      }
+      if (error instanceof DailyReflectionNotFoundError) return { status: "blocked", reason: "source_unavailable" };
+      throw error;
+    }
+  }
+
+  create(rawInput: {
+    accountId: string;
+    cardId: string;
+    expectedCardVersion: number;
+    memoryType: DailyReflectionMemoryProposal["memoryType"];
+  }) {
+    const input = CreateProposalInputSchema.parse(rawInput);
+    const existing = this.findRowByCard(input.accountId, input.cardId);
+    if (existing) {
+      if (
+        existing.card_version !== input.expectedCardVersion
+        || (existing.memory_type_v2 ?? existing.memory_type) !== input.memoryType
+      ) {
+        throw new DailyReflectionConflictError(
+          "daily_reflection_memory_proposal_idempotency_conflict"
+        );
+      }
+      return { proposal: proposalFromRow(existing), reused: true };
+    }
+
+    const detail = this.sourceRepository.getWorkingCardWithEvidence(input.accountId, input.cardId);
+    const card = detail.card;
+    if (card.version !== input.expectedCardVersion) {
+      throw new DailyReflectionVersionConflictError(card.version);
+    }
+    const { reflectionId, reflectionCard, actionClaimed, evidenceSegments, plan, upload }
+      = this.requireCreationSource(input.accountId, detail);
+    const candidate = this.sourceRepository.listCandidates(input.accountId, reflectionId)
+      .find((item) => item.id === card.id);
+    const subjectPersonId = candidate?.subjectConfirmed ? candidate.subjectPersonId : null;
     const epistemicCaution = reflectionCard.epistemicStatus === "reported_event"
       && reflectionCard.riskFlags.includes("attribution_uncertain")
       ? "reported_inference" as const
@@ -546,7 +607,7 @@ export class DailyReflectionMemoryProposalRepository {
       uploadId: segment!.uploadId,
       startSeconds: segment!.startSeconds,
       endSeconds: segment!.endSeconds,
-      effectiveOrigin: plan.data.sourceOrigin,
+      effectiveOrigin: plan.sourceOrigin,
       contentDigest: fingerprint({
         id: segment!.id,
         uploadId: segment!.uploadId,
@@ -580,10 +641,10 @@ export class DailyReflectionMemoryProposalRepository {
       subjectPersonId,
       epistemicStatus: reflectionCard.epistemicStatus,
       epistemicCaution,
-      sourceOrigin: plan.data.sourceOrigin,
-      inputAdapter: plan.data.inputAdapter,
-      capturePurpose: plan.data.capturePurpose,
-      recordingDate: upload.data.recordingDate
+      sourceOrigin: plan.sourceOrigin,
+      inputAdapter: plan.inputAdapter,
+      capturePurpose: plan.capturePurpose,
+      recordingDate: upload.recordingDate
     });
     const now = this.now();
     const proposalId = stableProposalId(input.accountId, input.cardId);
@@ -638,10 +699,10 @@ export class DailyReflectionMemoryProposalRepository {
         UNASSESSED_POLICY_VERSION,
         operationKey,
         requestFingerprint,
-        plan.data.sourceOrigin,
-        plan.data.inputAdapter,
-        plan.data.capturePurpose,
-        upload.data.recordingDate,
+        plan.sourceOrigin,
+        plan.inputAdapter,
+        plan.capturePurpose,
+        upload.recordingDate,
         card.version,
         now,
         now
