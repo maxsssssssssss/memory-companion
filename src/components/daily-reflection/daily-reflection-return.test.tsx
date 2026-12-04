@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   DailyReflectionDailyReturnResponse,
@@ -145,163 +145,256 @@ function renderReturn(element: ReactElement) {
   );
 }
 
+
+beforeEach(() => {
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/reflection/reflect");
+  window.scrollTo = vi.fn();
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+});
+afterEach(() => vi.unstubAllGlobals());
+
 describe("DailyReflectionReturn", () => {
-  it("presents one deterministic Today focus without claiming importance and switches focus locally", async () => {
-    window.sessionStorage.clear();
-    const returnApi = api();
-    const { container } = renderReturn(<DailyReflectionReturn api={returnApi} embedded />);
+  it("restores an existing history entry without replaying the heading and animates a new visit", async () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
+    try {
+      window.history.replaceState({ otherState: "preserved" }, "");
+      const first = renderReturn(<DailyReflectionReturn api={api()} />);
+      await screen.findByText("2026 年 8 月 24 日");
+      expect(animate).toHaveBeenCalledTimes(1);
+      expect(window.history.state.otherState).toBe("preserved");
+      first.unmount();
 
-    expect(await screen.findByText("今天有 3 件过去的内容值得重新看看。")).toBeVisible();
-    expect(screen.getByText("2026 年 8 月 24 日")).toBeVisible();
-    expect(screen.getByText("今天先看")).toBeVisible();
-    expect(screen.getByRole("button", { name: /^继续完成复盘$/ })).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByText("另外 2 条值得回看")).toBeVisible();
-    expect(screen.queryByText(/最重要|最高优先级|为什么今天值得再看/)).not.toBeInTheDocument();
+      const restored = renderReturn(<DailyReflectionReturn api={api()} />);
+      await screen.findByText("2026 年 8 月 24 日");
+      expect(animate).toHaveBeenCalledTimes(1);
+      restored.unmount();
 
-    const secondary = screen.getByRole("button", { name: /^现在是否有变化.*确认最近变化/ });
-    fireEvent.click(secondary);
-    expect(screen.getByRole("button", { name: /^确认最近变化$/ })).toBeVisible();
-    expect(screen.getByRole("button", { name: /^仍值得继续.*继续完成复盘/ })).toBeVisible();
-    expect(screen.getAllByText("确认最近变化")).toHaveLength(1);
-    const continueLink = screen.getByRole("link", { name: "继续想" });
-    expect(continueLink).toHaveAttribute("href", "/reflection/capture?new=1");
-    expect(continueLink.getAttribute("href")).not.toContain("确认最近变化");
-    continueLink.addEventListener("click", (event) => event.preventDefault(), { once: true });
-    fireEvent.click(continueLink);
-    expect(consumeCaptureContextIntent()).toBe("确认最近变化：你之前提到这件事，现在情况有变化吗？");
-    expect(screen.getByRole("link", { name: "打开原卡片" }))
-      .toHaveAttribute("href", "/reflection/cards/card_prompt");
-    expect(returnApi.getDailyReturn).toHaveBeenCalledWith({}, expect.any(AbortSignal));
-    expect(returnApi.getWeeklyReflection).toHaveBeenCalledWith({}, expect.any(AbortSignal));
-
-    for (const forbidden of ["Provider", "Candidate", "Admission", "Pipeline", "Evidence ID", "Memory ID", "confidence"]) {
-      expect(container.textContent).not.toContain(forbidden);
+      window.history.pushState({}, "");
+      renderReturn(<DailyReflectionReturn api={api()} />);
+      await screen.findByText("2026 年 8 月 24 日");
+      expect(animate).toHaveBeenCalledTimes(2);
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, "animate", original);
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
     }
   });
 
-  it("supports Home and End keyboard navigation between Today and Week", async () => {
-    renderReturn(<DailyReflectionReturn api={api()} embedded />);
-    await screen.findByText("今天有 3 件过去的内容值得重新看看。");
-    const today = screen.getByRole("tab", { name: "今天" });
-    const week = screen.getByRole("tab", { name: "本周" });
+  it("uses the service date and shows separate groups, continuing through the existing capture and Card paths", async () => {
+    const client = api();
+    renderReturn(<DailyReflectionReturn api={client} />);
+    expect(await screen.findByText("2026 年 8 月 24 日")).toBeVisible();
+    const opening = screen.getByRole("region", { name: "仍值得继续" });
+    const prompt = screen.getByRole("region", { name: "现在是否有变化" });
+    expect(within(opening).getByRole("heading", { name: "继续完成复盘" })).toBeVisible();
+    expect(within(prompt).getByText("回看提问")).toBeVisible();
+    expect(within(prompt).queryByRole("blockquote")).not.toBeInTheDocument();
+    const discuss = within(prompt).getByRole("link", { name: "一起想" });
+    const handoff = new URL(discuss.getAttribute("href")!, "http://localhost");
+    expect(handoff.pathname).toBe("/reflection/think");
+    expect(handoff.searchParams.get("returnDate")).toBe("2026-08-24");
+    expect(handoff.searchParams.get("returnScope")).toBe("daily");
+    expect(handoff.searchParams.get("returnEntry")).toBeTruthy();
+    const continueLink = within(prompt).getByRole("link", { name: "继续记录" });
+    expect(continueLink).toHaveAttribute("href", "/reflection?capture=continue");
+    continueLink.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    fireEvent.click(continueLink);
+    expect(consumeCaptureContextIntent("local")).toBe("确认最近变化：你之前提到这件事，现在情况有变化吗？");
+    expect(within(prompt).getByRole("link", { name: "打开原卡片" })).toHaveAttribute("href", "/reflection/cards/card_prompt");
+    expect(client.getDailyReturn).toHaveBeenCalledWith({}, expect.any(AbortSignal));
+    expect(client.getWeeklyReflection).not.toHaveBeenCalled();
+  });
 
+  it("supports Home and End without using the previous scope body or date", async () => {
+    renderReturn(<DailyReflectionReturn api={api()} />);
+    await screen.findByText("2026 年 8 月 24 日");
+    const today = screen.getByRole("tab", { name: "今天" });
+    const week = screen.getByRole("tab", { name: "近七天" });
     fireEvent.keyDown(today, { key: "End" });
     expect(week).toHaveAttribute("aria-selected", "true");
     expect(week).toHaveFocus();
-
+    expect(screen.queryByRole("heading", { name: "继续完成复盘" })).not.toBeInTheDocument();
+    expect(await screen.findByText("2026 年 8 月 18 日")).toBeVisible();
     fireEvent.keyDown(week, { key: "Home" });
     expect(today).toHaveAttribute("aria-selected", "true");
     expect(today).toHaveFocus();
+    expect(await screen.findByRole("heading", { name: "继续完成复盘" })).toBeVisible();
   });
 
-  it("opens an evidence-grounded accessible Quick View and restores scroll and focus", async () => {
-    renderReturn(<DailyReflectionReturn api={api()} embedded />);
-    const trigger = await screen.findByRole("button", { name: /^继续完成复盘$/ });
-    trigger.focus();
-    fireEvent.click(trigger);
-
-    const dialog = screen.getByRole("dialog", { name: "继续完成复盘" });
-    expect(trigger).toHaveAttribute("aria-controls", "return-quick-view");
-    expect(trigger).toHaveAttribute("aria-expanded", "true");
-    expect(dialog).toHaveAttribute("aria-modal", "true");
-    expect(within(dialog).getByRole("button", { name: "继续完成复盘" })).toHaveAttribute("aria-expanded", "true");
-    expect(within(dialog).getByText("我决定先把这件事做完，再开始下一项。")).toBeVisible();
-    expect(within(dialog).getByText("你在 8 月 23 日 的复盘中提到")).toBeVisible();
-    expect(within(dialog).getByText("1:05")).toBeVisible();
-    expect(within(dialog).getByRole("link", { name: "查看原话" }))
-      .toHaveAttribute("href", "/reflection/sessions/reflection_1?segment=segment_card_open");
-    expect(document.body.style.overflow).toBe("hidden");
-    expect(within(dialog).getByRole("button", { name: "关闭回看详情" })).toHaveFocus();
-
-    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
-    expect(within(dialog).getByRole("link", { name: "打开原卡片" })).toHaveFocus();
-    fireEvent.keyDown(document, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await waitFor(() => expect(trigger).toHaveFocus());
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
-    expect(document.body.style.overflow).toBe("");
+  it("renders the fixed prompt's related record verbatim, including questions inside its title and body", async () => {
+    const relatedRecord = { title: "要问“情况有变化吗？”吗？", body: "你之前记录过“待确认”，现在情况是否有变化？\n请保留这段引语。" };
+    const prompt = { ...dailyItem("prompt", "reflection_prompt", "规则模板标题"), relatedRecord };
+    const previousPrompt = dailyItem("old", "reflection_prompt", "旧条目，情况有变化吗？");
+    renderReturn(<DailyReflectionReturn api={api(Promise.resolve(dailyResponse({ reflectionPrompts: [prompt, previousPrompt] })))} />);
+    const group = within(await screen.findByRole("region", { name: "现在是否有变化" }));
+    expect(group.getByRole("heading", { name: relatedRecord.title })).toBeVisible();
+    expect(group.getByText(relatedRecord.body, { normalizer: text => text })).toBeVisible();
+    expect(group.queryByText(prompt.title)).not.toBeInTheDocument();
+    expect(group.getByRole("heading", { name: previousPrompt.title })).toBeVisible();
+    expect(group.getByText(previousPrompt.body)).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "今日回顾" })).not.toBeInTheDocument();
   });
 
-  it("keeps all eligible Daily items and folds only the items beyond the current three", async () => {
-    renderReturn(<DailyReflectionReturn api={api(Promise.resolve(dailyResponse({
-      openLoops: [
-        dailyItem("open", "open_loop", "继续完成复盘"),
-        dailyItem("open_two", "open_loop", "第二条未完成")
-      ],
-      reflectionPrompts: [
-        dailyItem("prompt", "reflection_prompt", "确认最近变化"),
-        dailyItem("prompt_two", "reflection_prompt", "第二个变化问题")
-      ]
-    })))} embedded />);
-
-    expect(await screen.findByText("今天有 5 件过去的内容值得重新看看。")).toBeVisible();
-    const more = screen.getByText(/更多值得回看/);
-    expect(more).toBeVisible();
-    expect(screen.getByText("第二条未完成")).not.toBeVisible();
-    fireEvent.click(more);
-    expect(screen.getByText("第二条未完成")).toBeVisible();
-    expect(screen.getByText("第二个变化问题")).toBeVisible();
+  it("persists the tab in the address and forwards only that scope's explicit date to its projection", async () => {
+    window.history.replaceState(null, "", "/reflection/reflect?scope=weekly&date=2026-08-21&endDate=2026-08-24");
+    const client = api();
+    renderReturn(<DailyReflectionReturn initialScope="weekly" date="2026-08-21" endDate="2026-08-24" api={client} />);
+    const row = within(await screen.findByRole("region", { name: "反复出现的主题" }));
+    fireEvent.click(row.getByRole("button", { name: /查看来源/u }));
+    expect(row.getByRole("link", { name: "查看录音文字" })).toHaveAttribute("href",
+      "/reflection/sessions/reflection_1?segment=segment_card_theme&fromReturn=weekly&date=2026-08-21&endDate=2026-08-24");
+    expect(client.getWeeklyReflection).toHaveBeenCalledWith({ endDate: "2026-08-24" }, expect.any(AbortSignal));
+    fireEvent.click(screen.getByRole("tab", { name: "今天" }));
+    await screen.findByRole("heading", { name: "继续完成复盘" });
+    expect(window.location.search).toBe("?scope=daily&date=2026-08-21&endDate=2026-08-24");
+    expect(client.getDailyReturn).toHaveBeenCalledWith({ date: "2026-08-21" }, expect.any(AbortSignal));
   });
 
-  it("renders Weekly as real non-empty categories without inventing a weekly mainline", async () => {
-    renderReturn(<DailyReflectionReturn api={api(
-      Promise.resolve(dailyResponse()),
-      Promise.resolve(weeklyResponse({ changedDecisions: [] }))
-    )} embedded />);
+  it("reads the active projection again when visible and ignores a delayed, pre-withdrawal response", async () => {
+    const empty = dailyResponse({ openLoops: [], reflectionPrompts: [], resurfacedMemories: [] });
+    let release!: (response: DailyReflectionDailyReturnResponse) => void;
+    const delayed = new Promise<DailyReflectionDailyReturnResponse>(resolve => { release = resolve; });
+    const read = vi.fn().mockResolvedValueOnce(dailyResponse()).mockReturnValueOnce(delayed).mockResolvedValueOnce(empty);
+    renderReturn(<DailyReflectionReturn api={{ ...api(), getDailyReturn: read }} />);
+    await screen.findByRole("heading", { name: "继续完成复盘" });
+    const hidden = vi.spyOn(document, "hidden", "get");
+    try {
+      for (let i = 0; i < 2; i++) {
+        hidden.mockReturnValue(true); fireEvent(document, new Event("visibilitychange"));
+        hidden.mockReturnValue(false); fireEvent(document, new Event("visibilitychange"));
+      }
+      await screen.findByText("今天暂无回看内容");
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(read.mock.calls[1]?.[1].aborted).toBe(true);
+      await act(async () => { release(dailyResponse()); await delayed; });
+      expect(screen.queryByRole("heading", { name: "继续完成复盘" })).not.toBeInTheDocument();
+    } finally { hidden.mockRestore(); }
+  });
 
-    await screen.findByText("今天有 3 件过去的内容值得重新看看。");
-    fireEvent.click(screen.getByRole("tab", { name: "本周" }));
-    expect(await screen.findByText("本周有 3 个线索值得重新整理。")).toBeVisible();
-    expect(screen.getByRole("heading", { name: "反复出现的主题" })).toBeVisible();
-    expect(screen.queryByRole("heading", { name: "发生变化的决定" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "仍在继续的承诺" })).toBeVisible();
-    expect(screen.getByRole("heading", { name: "正在形成的想法" })).toBeVisible();
-    expect(screen.queryByText(/本周主线|本周最重要/)).not.toBeInTheDocument();
-    expect(within(screen.getByRole("heading", { name: "反复出现的主题" }).closest("section") as HTMLElement)
-      .getByText("2 条来源")).toBeVisible();
+  it("keeps the reading state of two explicitly dated daily links separate", async () => {
+    const client = { ...api(), getDailyReturn: vi.fn(async (input?: { date?: string }) =>
+      dailyResponse({ referenceDate: input?.date ?? "2026-08-24" })) };
+    const surface = (date: string) => <ReflectionAiReviewProvider accountId="account_1" api={quietAiReviewApi}>
+      <DailyReflectionReturn date={date} api={client} />
+    </ReflectionAiReviewProvider>;
+    const view = render(surface("2026-08-21"));
+    await screen.findByText("2026 年 8 月 21 日");
+    const disclosure = () => within(screen.getByRole("region", { name: "仍值得继续" })).getByRole("button", { name: /查看来源/u });
+    fireEvent.click(disclosure());
+    view.rerender(surface("2026-08-22"));
+    await screen.findByText("2026 年 8 月 22 日");
+    expect(disclosure()).toHaveAttribute("aria-expanded", "false");
+    view.rerender(surface("2026-08-21"));
+    await screen.findByText("2026 年 8 月 21 日");
+    expect(disclosure()).toHaveAttribute("aria-expanded", "true");
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "重复提到留出专注时间" }));
-    const dialog = screen.getByRole("dialog", { name: "重复提到留出专注时间" });
-    expect(within(dialog).getByText("反复出现的主题")).toBeVisible();
-    expect(within(dialog).getByRole("link", { name: "查看原话" })).toBeVisible();
+  it("opens each real source inline and never uses the aggregate content as a quotation", async () => {
+    const theme = weeklyItem("theme", "repeated_theme", "重复提到留出专注时间");
+    const another = { ...evidence("card_other", "2026-08-22")[0]!, reflectionId: "reflection_2", startSeconds: 9 };
+    theme.sourceCardIds.push(another.cardId);
+    theme.evidenceIds.push(another.sourceSegmentId);
+    theme.evidence.push(another);
+    renderReturn(<DailyReflectionReturn initialScope="weekly" api={api(undefined, Promise.resolve(weeklyResponse({ repeatedThemes: [theme] })))} />);
+    const group = await screen.findByRole("region", { name: "反复出现的主题" });
+    const row = within(group);
+    expect(row.getByText("规则归纳")).toBeVisible();
+    expect(row.queryByRole("link", { name: "打开原卡片" })).not.toBeInTheDocument();
+    const trigger = row.getByRole("button", { name: "查看来源 · 2 段" });
+    for (let cycle = 0; cycle < 3; cycle++) {
+      fireEvent.click(trigger);
+      expect(trigger).toHaveAttribute("aria-expanded", "true");
+      expect(row.getAllByRole("link", { name: "查看录音文字" }).map((a) => a.getAttribute("href"))).toEqual([
+        "/reflection/sessions/reflection_1?segment=segment_card_theme&fromReturn=weekly",
+        "/reflection/sessions/reflection_2?segment=segment_card_other&fromReturn=weekly"
+      ]);
+      expect(row.getAllByRole("blockquote")).toHaveLength(2);
+      fireEvent.click(trigger);
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+      expect(row.queryByRole("link", { name: "查看录音文字" })).not.toBeInTheDocument();
+    }
+  });
+
+  it("ignores a late Week result after switching back to Today", async () => {
+    let release!: (response: DailyReflectionWeeklyReflectionResponse) => void;
+    const slow = new Promise<DailyReflectionWeeklyReflectionResponse>((resolve) => { release = resolve; });
+    const getWeeklyReflection = vi.fn((_input: unknown, _signal: AbortSignal) => slow);
+    renderReturn(<DailyReflectionReturn api={{ ...api(), getWeeklyReflection }} />);
+    await screen.findByRole("heading", { name: "继续完成复盘" });
+    fireEvent.click(screen.getByRole("tab", { name: "近七天" }));
+    expect(await screen.findByText("正在读取近七天回顾")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "今天" }));
+    await screen.findByRole("heading", { name: "继续完成复盘" });
+    expect(getWeeklyReflection.mock.calls[0]?.[1].aborted).toBe(true);
+    await act(async () => { release(weeklyResponse()); await slow; });
+    expect(screen.queryByText("重复提到留出专注时间")).not.toBeInTheDocument();
+  });
+
+  it("restores same-scope open state, reading point and source focus for the correct account", async () => {
+    sessionStorage.setItem("daily-brief.reflection.return-reading.v1:owner", JSON.stringify({
+      scope: "weekly", fromSource: true, ensuring: [],
+      panels: { weekly: {
+        stamp: "2026-08-24", expanded: { "rules:theme": true }, scroll: 175,
+        focus: "rules:theme:card_theme:segment_card_theme"
+      } }
+    }));
+    const view = renderReturn(<DailyReflectionReturn accountId="owner" api={api()} />);
+    expect(await screen.findByRole("region", { name: "反复出现的主题" })).toBeVisible();
+    const group = within(screen.getByRole("region", { name: "反复出现的主题" }));
+    expect(group.getByRole("button", { name: "查看来源 · 1 段" })).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(group.getByRole("link", { name: "查看录音文字" })).toHaveFocus());
+    expect(window.scrollTo).toHaveBeenCalledWith({ top: 175, behavior: "instant" });
+    view.unmount();
+    renderReturn(<DailyReflectionReturn accountId="someone-else" api={api()} />);
+    expect(await screen.findByRole("heading", { name: "继续完成复盘" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "今天" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("keeps empty states honest and hides unsafe or source-free items", async () => {
-    const unsafe = {
-      ...dailyItem("unsafe", "open_loop", "不应展示"),
-      epistemicStatuses: ["unknown"],
-      evidenceIds: [],
-      evidence: []
-    } as unknown as DailyReflectionReturnItem;
+    const unsafe = { ...dailyItem("unsafe", "open_loop", "不应展示"), epistemicStatuses: ["unknown"],
+      evidenceIds: [], evidence: [] } satisfies DailyReflectionReturnItem;
     renderReturn(<DailyReflectionReturn api={api(
       Promise.resolve(dailyResponse({ openLoops: [unsafe], resurfacedMemories: [], reflectionPrompts: [] })),
       Promise.resolve(weeklyResponse({ repeatedThemes: [], changedDecisions: [], openCommitments: [], emergingIdeas: [] }))
-    )} embedded />);
-
-    expect(await screen.findByText("今天暂时没有需要重新出现的内容。")).toBeVisible();
+    )} />);
+    expect(await screen.findByText("今天暂无回看内容")).toBeVisible();
     expect(screen.queryByText("不应展示")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "本周" }));
-    expect(await screen.findByText("本周还没有形成足够清晰的回看线索。")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "近七天" }));
+    expect(await screen.findByText("这段时间暂无回看线索")).toBeVisible();
   });
 
-  it("keeps Daily and Weekly failures independent and retries only the failed scope", async () => {
-    const getDailyReturn = vi.fn()
-      .mockRejectedValueOnce(new Error("daily unavailable"))
-      .mockResolvedValueOnce(dailyResponse());
-    const returnApi = {
-      getDailyReturn,
-      getWeeklyReflection: vi.fn(() => Promise.resolve(weeklyResponse()))
-    };
-    renderReturn(<DailyReflectionReturn api={returnApi} embedded />);
-
+  it("retries only the failed scope and restores focus to the same scope heading", async () => {
+    const getDailyReturn = vi.fn().mockRejectedValueOnce(new Error("daily unavailable")).mockResolvedValueOnce(dailyResponse());
+    const client = { ...api(), getDailyReturn };
+    renderReturn(<DailyReflectionReturn api={client} />);
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("今天的回看暂时无法加载。");
-    fireEvent.click(within(alert).getByRole("button", { name: "重新尝试" }));
-    expect(await screen.findByText("今天有 3 件过去的内容值得重新看看。")).toBeVisible();
+    expect(within(alert).queryByText("可重新读取该范围。")).not.toBeInTheDocument();
+    const retry = within(alert).getByRole("button", { name: "重新读取" });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(await screen.findByRole("heading", { name: "继续完成复盘" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: /回看日期.*2026 年 8 月 24 日/u })).toHaveFocus();
     expect(getDailyReturn).toHaveBeenCalledTimes(2);
-    expect(returnApi.getWeeklyReflection).toHaveBeenCalledTimes(1);
+    expect(client.getWeeklyReflection).not.toHaveBeenCalled();
+  });
 
-    fireEvent.click(screen.getByRole("tab", { name: "本周" }));
-    expect(screen.getByText("重复提到留出专注时间")).toBeVisible();
+  it("labels retained data when the foreground read fails and exposes read-only retry", async () => {
+    const read = vi.fn().mockResolvedValueOnce(dailyResponse()).mockRejectedValueOnce(new Error("temporarily offline"))
+      .mockResolvedValueOnce(dailyResponse({ openLoops: [], reflectionPrompts: [], resurfacedMemories: [] }));
+    renderReturn(<DailyReflectionReturn api={{ ...api(), getDailyReturn: read }} />);
+    await screen.findByRole("heading", { name: "继续完成复盘" });
+    const hidden = vi.spyOn(document, "hidden", "get");
+    try {
+      hidden.mockReturnValue(true); fireEvent(document, new Event("visibilitychange"));
+      hidden.mockReturnValue(false); fireEvent(document, new Event("visibilitychange"));
+      const alert = await screen.findByRole("alert");
+      expect(within(alert).getByText("以下是上次成功读取的同一范围，请按最新来源状态核对。")).toBeVisible();
+      expect(screen.getByRole("heading", { name: "继续完成复盘" })).toBeVisible();
+      fireEvent.click(within(alert).getByRole("button", { name: "重新读取" }));
+      expect(await screen.findByText("今天暂无回看内容")).toBeVisible();
+      expect(read).toHaveBeenCalledTimes(3);
+    } finally { hidden.mockRestore(); }
   });
 });

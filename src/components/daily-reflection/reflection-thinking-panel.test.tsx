@@ -208,6 +208,8 @@ describe("Reflection thinking UI", () => {
     const mode = screen.getByRole("combobox", { name: "一起想的方式" });
     const record = screen.getByRole("combobox", { name: "选择讨论记录" });
     const composer = screen.getByLabelText("想一起推演什么");
+    expect(composer.closest("form")).toContainElement(mode);
+    expect(composer.closest("form")).not.toContainElement(record);
     expect(within(mode).getAllByRole("option")).toHaveLength(5);
     expect(within(record).getAllByRole("option").map(option => option.textContent)).toEqual(["正在想的事", "继续旧对话"]);
     expect(composer).toHaveAttribute("rows", "2");
@@ -217,6 +219,34 @@ describe("Reflection thinking UI", () => {
     expect(composer).toHaveValue("这个草稿还没有发送。");
     expect(client.think).not.toHaveBeenCalled();
     expect(client.getConversation).not.toHaveBeenCalled();
+  });
+
+  it("restores the matter and old-conversation composer modes independently when switching records", async () => {
+    const legacy = api();
+    const reads = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ matters: [] }));
+    try {
+      render(<ReflectionThinkingProvider accountId="account_modes" api={legacy}><ReflectionThinkingWorkspace initialView="legacy" /></ReflectionThinkingProvider>);
+      const mode = () => screen.getByRole("combobox", { name: "一起想的方式" });
+      const show = (value: string) => fireEvent.change(screen.getByRole("combobox", { name: "选择讨论记录" }), { target: { value } });
+      fireEvent.change(screen.getByLabelText("想一起推演什么"), { target: { value: "旧对话中的想法" } });
+      fireEvent.change(mode(), { target: { value: "extend_idea" } });
+      show("matters");
+      const draft = await screen.findByLabelText("你正在想什么");
+      await waitFor(() => expect(draft).toBeEnabled());
+      expect(draft.closest("form")).toContainElement(mode());
+      expect(mode()).toHaveValue("brainstorm");
+      fireEvent.change(draft, { target: { value: "新事项未发送的比较" } });
+      fireEvent.change(mode(), { target: { value: "compare_directions" } });
+      show("legacy");
+      expect(screen.getByLabelText("想一起推演什么")).toHaveValue("旧对话中的想法");
+      expect(mode()).toHaveValue("extend_idea");
+      show("matters");
+      await waitFor(() => expect(screen.getByLabelText("你正在想什么")).toHaveValue("新事项未发送的比较"));
+      expect(mode()).toHaveValue("compare_directions");
+      expect(reads.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+      expect(legacy.think).not.toHaveBeenCalled();
+    } finally { reads.mockRestore(); }
   });
 
   it("does not expose internal retrieval modes in the full workspace", async () => {
@@ -416,6 +446,48 @@ describe("Reflection thinking UI", () => {
     expect(screen.getByText("旧问题")).toBeVisible();
   });
 
+  it("keeps composition, candidate confirmation and Shift+Enter separate from sending", async () => {
+    const client = api();
+    render(<ReflectionThinkingProvider api={client}><Harness /></ReflectionThinkingProvider>);
+    const composer = screen.getByLabelText("想一起推演什么");
+    fireEvent.compositionStart(composer);
+    fireEvent.change(composer, { target: { value: "修伞活动" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    fireEvent.compositionEnd(composer);
+    fireEvent.keyDown(composer, { key: "Enter", keyCode: 229 });
+    fireEvent.keyDown(composer, { key: "Enter", shiftKey: true });
+    expect(client.think).not.toHaveBeenCalled();
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await screen.findByText("回应：修伞活动");
+    expect(client.think).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks a missing reply by conversation and operation before any further POST", async () => {
+    const client = api();
+    render(<ReflectionThinkingProvider api={client}><Harness /></ReflectionThinkingProvider>);
+    const composer = screen.getByLabelText("想一起推演什么");
+    fireEvent.change(composer, { target: { value: "第一句" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await screen.findByText("回应：第一句");
+    client.think.mockImplementationOnce(async input => {
+      const response = responseFor(input);
+      client.getConversation.mockResolvedValue({ schemaVersion: 1, conversationId: response.conversationId,
+        createdAt: response.assistantMessage.createdAt, updatedAt: response.assistantMessage.createdAt,
+        messages: [{ ...response.assistantMessage, role: "user", model: null, id: "user_missing_receipt",
+          content: input.message, personalContextClaims: [], interpretations: [], hypotheses: [] }, response.assistantMessage] });
+      throw new TypeError("lost after service commit");
+    });
+    fireEvent.change(composer, { target: { value: "核对这一句" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await screen.findByText("回复待核对");
+    fireEvent.change(composer, { target: { value: "下一句未发送" } });
+    fireEvent.click(screen.getByRole("button", { name: "核对回复" }));
+    await screen.findByText("回应：核对这一句");
+    expect(client.think).toHaveBeenCalledTimes(2);
+    expect(client.getConversation).toHaveBeenCalledTimes(1);
+    expect(composer).toHaveValue("下一句未发送");
+  });
+
   it("hides scope controls and forces personal retrieval for past clues", async () => {
     const client = api();
     render(
@@ -513,6 +585,42 @@ describe("Reflection thinking P3 legacy restoration", () => {
     expect(client.think).toHaveBeenCalledWith(expect.objectContaining({ conversationId: "thinking_legacy", mode: "clarify_decision" }), expect.any(AbortSignal));
     expect(new URL(window.location.href).searchParams.get("conversation")).toBe("thinking_legacy");
     expect(new URL(window.location.href).searchParams.has("matter")).toBe(false);
+  });
+
+  it("keeps a saved draft across a failed read and only retries the original GET", async () => {
+    window.history.replaceState({}, "", "/reflection/think?conversation=thinking_legacy");
+    window.sessionStorage.setItem("daily-brief.thinking-reading.v1:account_a:thinking_legacy", JSON.stringify({ draft: "我的下一句" }));
+    const client = api();
+    client.getConversation.mockRejectedValueOnce(new TypeError("offline")).mockResolvedValue(historicalConversation());
+    render(<ReflectionThinkingProvider accountId="account_a" api={client}><ReflectionThinkingWorkspace /></ReflectionThinkingProvider>);
+    const readAgain = await screen.findByRole("button", { name: "重新读取对话" });
+    expect(screen.getByLabelText("想一起推演什么")).toHaveValue("我的下一句");
+    expect(screen.getByRole("button", { name: "一起想" })).toBeDisabled();
+    fireEvent.click(readAgain);
+    await screen.findByText("以前保留的回答");
+    expect(client.getConversation).toHaveBeenCalledTimes(2);
+    expect(client.think).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("想一起推演什么")).toHaveValue("我的下一句");
+  });
+
+  it("rechecks sources after returning to the page and suppresses unverified replies on failure", async () => {
+    window.history.replaceState({}, "", "/reflection/think?conversation=thinking_legacy");
+    const client = api();
+    client.getConversation.mockResolvedValueOnce(historicalConversation())
+      .mockRejectedValueOnce(new TypeError("unavailable"))
+      .mockResolvedValueOnce(historicalConversation());
+    render(<ReflectionThinkingProvider accountId="account_a" api={client}><ReflectionThinkingWorkspace /></ReflectionThinkingProvider>);
+    await screen.findByText("以前保留的回答");
+    fireEvent.change(screen.getByLabelText("想一起推演什么"), { target: { value: "正在起草下一轮" } });
+    fireEvent.blur(window);
+    fireEvent.focus(window);
+    await screen.findByText("暂时无法核对本次对话和资料。");
+    expect(screen.queryByText("以前保留的回答")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("想一起推演什么")).toHaveValue("正在起草下一轮");
+    fireEvent.click(screen.getByRole("button", { name: "重新读取对话" }));
+    await screen.findByText("以前保留的回答");
+    expect(client.getConversation).toHaveBeenCalledTimes(3);
+    expect(client.think).not.toHaveBeenCalled();
   });
 
   it("writes a full-workspace conversation URL while Quick Panel keeps its draft out of URLs", async () => {

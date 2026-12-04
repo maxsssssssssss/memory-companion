@@ -389,13 +389,17 @@ describe("DateCompanionShell", () => {
     await waitFor(() => expect(routerMocks.replace).toHaveBeenCalledWith("/"));
   });
 
-  it("returns to a local business deep link after authentication", async () => {
+  it.each([
+    "/date-companion/a/recap?interaction=saved&segment=source#full-transcript",
+    "/reflection/sessions/saved?segment=source&scope=weekly#full-transcript",
+    "/reflection/cards/card-1?from=reflect"
+  ])("returns to the requested product deep link after authentication: %s", async (returnTo) => {
     mockedUseDateCompanionSession.mockReturnValue(makeSession({
       auth: { status: "authenticated", user: { id: "user-1", email: "user@example.com" } }
     }));
-    routerMocks.searchParams = new URLSearchParams({ returnTo: "/date-companion/a/recap?interaction=saved&segment=source#full-transcript" });
+    routerMocks.searchParams = new URLSearchParams({ returnTo });
     render(<DateCompanionShell entry="login" />);
-    await waitFor(() => expect(routerMocks.replace).toHaveBeenCalledWith("/date-companion/a/recap?interaction=saved&segment=source#full-transcript"));
+    await waitFor(() => expect(routerMocks.replace).toHaveBeenCalledWith(returnTo));
   });
 
   it("does not follow an external sign-in return address", async () => {

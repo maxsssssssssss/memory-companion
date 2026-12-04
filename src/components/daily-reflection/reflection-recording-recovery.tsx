@@ -9,9 +9,10 @@ import { activeUploadFailure, reflectionUploadLabel } from "./reflection-upload-
 import styles from "./daily-reflection.module.css";
 import { reflectionSessionPath, REFLECTION_ROUTES } from "./reflection-product";
 
-export function ReflectionRecordingRecovery({ session, compact = false }: {
+export function ReflectionRecordingRecovery({ session, compact = false, onContinueUpload }: {
   session: DailyReflectionSessionValue;
   compact?: boolean;
+  onContinueUpload?: () => void;
 }) {
   const recovery = session.recordingRecovery;
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
@@ -30,7 +31,7 @@ export function ReflectionRecordingRecovery({ session, compact = false }: {
   const failure = activeUploadFailure(recovery.uploadState, recovery.uploadFailure);
   const failedRecord = session.detail?.reflection.id === recovery.reflectionId && session.detail.reflection.status === "failed"
     || failure?.retryable === false;
-  const href = recovery.reflectionId ? reflectionSessionPath(recovery.reflectionId) : `${REFLECTION_ROUTES.capture}?resume=1`;
+  const href = recovery.reflectionId ? reflectionSessionPath(recovery.reflectionId) : `${REFLECTION_ROUTES.home}?capture=resume`;
   return <aside className={styles.recordingRecovery} aria-label="这次录音的保存状态">
     <div aria-live="polite">
       <strong>{uploading ? "正在上传 · 尚未确认保存" : saved ? "录音已接收" : recovery.phase === "checking" ? "正在核对保存状态"
@@ -64,7 +65,7 @@ export function ReflectionRecordingRecovery({ session, compact = false }: {
     <div className={styles.recordingRecoveryActions}>
       {compact ? <Link href={href} onClick={() => void session.resumeRecording()}>继续这次复盘</Link> : null}
       {!compact && !saved && !uploading && failure?.retryable !== false ? <button className={styles.secondaryButton} type="button" disabled={!recovery.sourceOrigin || recovery.phase === "checking"}
-        onClick={() => void session.retryRecordingUpload()}>{!file ? "核对保存状态" : recovery.uploadState === "reupload_allowed" ? "重试上传" : "核对进度并继续上传"}</button> : null}
+        onClick={onContinueUpload ?? (() => void session.retryRecordingUpload())}>{!file ? "核对保存状态" : recovery.uploadState === "reupload_allowed" ? "重试上传" : "核对进度并继续上传"}</button> : null}
       {!compact && !saved && !file && failure?.retryable !== false ? <label>重新选择原文件
         <input type="file" accept="audio/*,.webm,.m4a,.mp3,.wav,.ogg" disabled={recovery.phase === "checking" || uploading}
           onChange={(event) => { const selected = event.target.files?.[0]; if (selected) void session.setRecordingRecoveryFile(selected); event.target.value = ""; }} />

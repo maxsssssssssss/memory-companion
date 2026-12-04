@@ -62,6 +62,8 @@ describe("CompanionTranscript", () => {
     render(<CompanionTranscript lines={lines} />);
 
     fireEvent.click(screen.getByRole("button", { name: "展开完整文字稿" }));
+    expect(screen.getByRole("searchbox", { name: "搜索完整文字稿" }))
+      .toHaveAttribute("placeholder", "在这次相处的文字稿里搜索");
     fireEvent.change(screen.getByRole("searchbox", { name: "搜索完整文字稿" }), {
       target: { value: "电影" }
     });
@@ -69,6 +71,25 @@ describe("CompanionTranscript", () => {
     expect(screen.getByText("下次可以一起看那部电影。")).toBeInTheDocument();
     expect(screen.queryByText("我记得你喜欢手冲咖啡。")).not.toBeInTheDocument();
     expect(screen.getByText("1 / 2 条")).toBeInTheDocument();
+  });
+
+  it("supports recording search copy and a speaker alias without inventing missing times", () => {
+    const prompt = "搜索这段录音的文字";
+    render(<CompanionTranscript readerTitle="这段录音的文字" fullSearchPrompt={prompt} countUnit="段" lines={[
+      { ...lines[1], startSeconds: 0, speakerLabel: "说话人 1", speakerSearchAlias: "Speaker 1" },
+      { id: "missing-time", uploadId: "upload-1", text: "没有时间资料的原话。" }
+    ]} />);
+
+    const search = screen.getByRole("searchbox", { name: prompt });
+    expect(search).toHaveAttribute("placeholder", prompt);
+    expect(screen.getByText("共 2 段")).toBeVisible();
+    expect(screen.getAllByText("0:00")).toHaveLength(1);
+    expect(screen.getByText("没有时间资料的原话。").closest("li")?.querySelector("time")).toBeNull();
+    expect(screen.queryByText(/ – /)).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "Speaker 1" } });
+    expect(screen.getByText("1 / 2 段")).toBeVisible();
+    expect(screen.getByText("说话人 1")).toBeVisible();
+    expect(screen.queryByText("没有时间资料的原话。")).not.toBeInTheDocument();
   });
 
   it("keeps the full transcript collapsed by default and lets the user expand or collapse it", () => {

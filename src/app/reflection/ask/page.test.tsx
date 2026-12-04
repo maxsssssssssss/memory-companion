@@ -11,9 +11,9 @@ const navigation = vi.hoisted(() => ({
 vi.mock("next/navigation", () => navigation);
 
 describe("legacy Reflection Ask route", () => {
-  it("redirects to the single Together Think workspace in past-clues mode", () => {
-    expect(() => ReflectionAskPage()).toThrow(
-      "NEXT_REDIRECT:/reflection/think?mode=past_clues"
+  it("redirects to the single Together Think workspace in past-clues mode", async () => {
+    await expect(ReflectionAskPage({ searchParams: Promise.resolve({ card: "card-1", mode: "other" }) })).rejects.toThrow(
+      "NEXT_REDIRECT:/reflection/think?card=card-1&mode=past_clues"
     );
     expect(navigation.redirect).toHaveBeenCalledTimes(1);
   });

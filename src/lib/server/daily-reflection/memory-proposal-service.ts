@@ -59,6 +59,7 @@ type ProposalRepository = Pick<
   | "create"
   | "get"
   | "getByCard"
+  | "getCardEligibility"
   | "list"
   | "evaluate"
   | "startAdmission"
@@ -400,6 +401,10 @@ export function createDailyReflectionMemoryProposalService(
     return dependencies.proposalRepository.getByCard(accountId, cardId);
   }
 
+  function getCardEligibility(accountId: string, cardId: string) {
+    return dependencies.proposalRepository.getCardEligibility(accountId, cardId);
+  }
+
   function list(input: {
     accountId: string;
     status?: DailyReflectionMemoryProposal["status"];
@@ -705,7 +710,7 @@ export function createDailyReflectionMemoryProposalService(
     });
   }
 
-  return { create, get, getByCard, list, evaluate, admit, publish, provenance };
+  return { create, get, getByCard, getCardEligibility, list, evaluate, admit, publish, provenance };
 }
 
 export function getDailyReflectionMemoryProposalService() {

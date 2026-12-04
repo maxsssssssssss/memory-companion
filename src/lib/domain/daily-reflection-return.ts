@@ -95,6 +95,10 @@ export const DailyReflectionReturnItemSchema = z.object({
   type: DailyReflectionReturnItemTypeSchema,
   title: z.string().trim().min(1).max(240),
   body: z.string().trim().min(1).max(2_000),
+  relatedRecord: z.object({
+    title: z.string().min(1).max(240),
+    body: z.string().min(1).max(2_000)
+  }).strict().optional(),
   ...SourceFields,
   createdAt: z.string().datetime()
 }).strict().superRefine((item, context) => {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { DailyReflectionMemoryProposal } from
+import { DailyReflectionWorkingCardMemoryLookupResponseSchema, type DailyReflectionMemoryProposal } from
   "@/lib/domain/daily-reflection-memory-proposal";
 import {
   requireAuthContext,
@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   repository: { getWorkingCard: vi.fn(), listReflectionCards: vi.fn() },
   service: {
     getByCard: vi.fn(),
+    getCardEligibility: vi.fn(),
     create: vi.fn(),
     get: vi.fn(),
     list: vi.fn(),
@@ -131,6 +132,7 @@ beforeEach(() => {
   state.repository.getWorkingCard.mockReturnValue({ id: "card_1", cardKind: "insight", sourceReflectionIds: ["reflection_1"], sourceUnavailable: false });
   state.repository.listReflectionCards.mockReturnValue([]);
   state.service.getByCard.mockReturnValue(null);
+  state.service.getCardEligibility.mockReturnValue({ status: "eligible" });
   state.service.create.mockReturnValue({ proposal: pending, reused: false });
   state.service.get.mockReturnValue(pending);
   state.service.list.mockReturnValue({ proposals: [pending], total: 1, limit: 24, offset: 0 });
@@ -390,16 +392,63 @@ describe("Card Library read-only Memory lookup", () => {
     const request = () => lookupProposal(new Request("http://localhost/api/daily-reflections/cards/card_1/memory-proposals"), {
       params: Promise.resolve({ cardId: "card_1" })
     });
-    expect(await (await request()).json()).toEqual({ proposal: null, publicationStatus: null, revoked: false, actionClaimed: false });
+    expect(await (await request()).json()).toEqual({
+      proposal: null, publicationStatus: null, revoked: false, actionClaimed: false,
+      eligibility: { status: "eligible" }
+    });
     state.service.getByCard.mockReturnValue(proposal({ status: "rejected", reasons: ["canonical_evidence_invalid"] }));
     const payload = await (await request()).json();
     expect(payload.proposal).toMatchObject({ status: "rejected", reasons: ["canonical_evidence_invalid"] });
     expectPublicProposal(payload.proposal);
     expect(state.repository.getWorkingCard).toHaveBeenCalledWith("account_1", "card_1");
     expect(state.service.getByCard).toHaveBeenCalledWith("account_1", "card_1");
+    expect(state.service.getCardEligibility).toHaveBeenCalledWith("account_1", "card_1");
     expect(state.service.create).not.toHaveBeenCalled();
     expect(state.service.evaluate).not.toHaveBeenCalled();
     expect(state.service.admit).not.toHaveBeenCalled();
+  });
+
+  it("reports the owned pending reflection instead of creating a proposal", async () => {
+    state.service.getCardEligibility.mockReturnValue({
+      status: "blocked", reason: "source_review_pending", reflectionId: "reflection_1"
+    });
+    const response = await lookupProposal(new Request("http://localhost/api/daily-reflections/cards/card_1/memory-proposals"), {
+      params: Promise.resolve({ cardId: "card_1" })
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      proposal: null, eligibility: { status: "blocked", reason: "source_review_pending", reflectionId: "reflection_1" }
+    });
+    expect(state.service.create).not.toHaveBeenCalled();
+  });
+
+  it("reads the verified recap-only exclusion with the public client schema", async () => {
+    const eligibility = {
+      status: "blocked", reason: "source_review_excluded", reflectionId: "reflection_1", sourceSaveIntent: "recap_only"
+    } as const;
+    state.service.getCardEligibility.mockReturnValue(eligibility);
+    const response = await lookupProposal(new Request("http://localhost/api/daily-reflections/cards/card_1/memory-proposals"), {
+      params: Promise.resolve({ cardId: "card_1" })
+    });
+    expect(response.status).toBe(200);
+    expect(DailyReflectionWorkingCardMemoryLookupResponseSchema.parse(await response.json())).toMatchObject({
+      proposal: null, eligibility
+    });
+    expect(state.service.create).not.toHaveBeenCalled();
+  });
+
+  it("reads existing publication without rechecking eligibility for a new proposal", async () => {
+    const admitted = proposal({
+      status: "admitted", memoryId: "memory_1", admittedAt: "2026-08-24T08:01:00.000Z"
+    });
+    state.service.getByCard.mockReturnValue(admitted);
+    const response = await lookupProposal(new Request("http://localhost/api/daily-reflections/cards/card_1/memory-proposals"), {
+      params: Promise.resolve({ cardId: "card_1" })
+    });
+    expect(await response.json()).toMatchObject({
+      proposal: { id: "proposal_1", status: "admitted" }, publicationStatus: "published"
+    });
+    expect(state.service.getCardEligibility).not.toHaveBeenCalled();
   });
 
   it("does not disclose another account's Card", async () => {
@@ -409,6 +458,7 @@ describe("Card Library read-only Memory lookup", () => {
     });
     expect(response.status).toBe(404);
     expect(state.service.getByCard).not.toHaveBeenCalled();
+    expect(state.service.getCardEligibility).not.toHaveBeenCalled();
   });
 
   it.each([true, false])("projects only the user's stored action claim: %s", async (claimed) => {

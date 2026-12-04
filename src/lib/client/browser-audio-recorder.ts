@@ -51,6 +51,8 @@ export type BrowserAudioRecorderOptions = {
   timesliceMs?: number;
   hintAfterMs?: number;
   onSnapshot?: (snapshot: BrowserAudioRecorderSnapshot) => void;
+  onRecordingStarted?: (stream: MediaStream) => void;
+  onNativePauseChange?: (paused: boolean) => void;
 };
 
 type RecorderSession = {
@@ -150,6 +152,8 @@ export class BrowserAudioRecorder {
   private readonly timesliceMs: number;
   private readonly hintAfterMs: number;
   private readonly onSnapshot?: BrowserAudioRecorderOptions["onSnapshot"];
+  private readonly onRecordingStarted?: BrowserAudioRecorderOptions["onRecordingStarted"];
+  private readonly onNativePauseChange?: BrowserAudioRecorderOptions["onNativePauseChange"];
 
   private recorderState: BrowserAudioRecorderState = "idle";
   private durationHint: BrowserAudioRecorderDurationHint = "none";
@@ -171,6 +175,8 @@ export class BrowserAudioRecorder {
       "hintAfterMs"
     );
     this.onSnapshot = options.onSnapshot;
+    this.onRecordingStarted = options.onRecordingStarted;
+    this.onNativePauseChange = options.onNativePauseChange;
   }
 
   getSnapshot(): BrowserAudioRecorderSnapshot {
@@ -378,6 +384,24 @@ export class BrowserAudioRecorder {
   }
 
   private attachRecorderEvents(session: RecorderSession) {
+    if (this.onNativePauseChange) {
+      const updatePause = () => {
+        if (!this.isCurrentSession(session) || this.recorderState !== "recording") return;
+        this.onNativePauseChange?.(session.recorder.state === "paused");
+      };
+      session.recorder.onpause = updatePause;
+      session.recorder.onresume = updatePause;
+    }
+    if (this.onRecordingStarted) {
+      session.recorder.onstart = () => {
+        if (!this.isCurrentSession(session) || this.recorderState !== "recording") return;
+        try {
+          this.onRecordingStarted?.(session.stream);
+        } catch {
+          // Visual observers cannot interrupt recording.
+        }
+      };
+    }
     session.recorder.ondataavailable = (event) => {
       if (!this.isCurrentSession(session) || event.data.size === 0) return;
       session.chunks.push(event.data);
@@ -492,6 +516,11 @@ export class BrowserAudioRecorder {
   }
 
   private detachRecorderEvents(session: RecorderSession) {
+    if (this.onRecordingStarted) session.recorder.onstart = null;
+    if (this.onNativePauseChange) {
+      session.recorder.onpause = null;
+      session.recorder.onresume = null;
+    }
     session.recorder.ondataavailable = null;
     session.recorder.onerror = null;
     session.recorder.onstop = null;

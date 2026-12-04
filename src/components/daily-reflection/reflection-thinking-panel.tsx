@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   createContext,
+  Fragment,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -11,6 +12,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -34,7 +36,9 @@ import {
 } from "@/lib/client/daily-reflection-thinking-api";
 
 import styles from "./daily-reflection.module.css";
+import look from "./reflection-thinking-conversation.module.css";
 import { reflectionSessionPath } from "./reflection-product";
+import { conversationReadingKey, readConversationReading, updateConversationReading } from "./thinking-conversation-reading";
 
 type ThinkingTurn = Readonly<{
   contextMode: ContextMode;
@@ -42,7 +46,7 @@ type ThinkingTurn = Readonly<{
   mode: ThinkingMode;
   operationKey: string;
   response: DailyReflectionThinkingResponse | null;
-  status: "pending" | "completed" | "failed" | "cancelled";
+  status: "pending" | "completed" | "failed" | "cancelled" | "unconfirmed";
   userText: string;
 }>;
 
@@ -53,6 +57,7 @@ type RetryRequest = Readonly<{
 }>;
 
 type ReflectionThinkingContextValue = Readonly<{
+  accountId?: string;
   abort(): void;
   busy: boolean;
   changeMode(mode: ThinkingMode): void;
@@ -60,11 +65,15 @@ type ReflectionThinkingContextValue = Readonly<{
   conversationId?: string;
   draft: string;
   error: string | null;
+  reading: boolean;
+  readBlocked: boolean;
+  recoveryLabel: string | null;
   initializeWorkspace(initialMode?: ThinkingMode, legacyConversationId?: string): boolean;
   mode: ThinkingMode;
   openPanel(trigger?: HTMLElement): void;
   panelOpen: boolean;
   prepareWorkspaceHandoff(): void;
+  recheckVisibleConversation(): void;
   retry(): Promise<void>;
   send(): Promise<void>;
   setDraft(value: string): void;
@@ -101,13 +110,12 @@ const DEFAULT_THINKING_CONTEXT_MODE: ContextMode = "personal";
 
 function readThinkingHandoff(accountId?: string): ThinkingHandoff | null {
   if (typeof window === "undefined") return null;
-  const raw = window.sessionStorage.getItem(THINKING_HANDOFF_KEY);
-  window.sessionStorage.removeItem(THINKING_HANDOFF_KEY);
-  // Unbound historical drafts cannot be assigned to whichever account signs in
-  // next. This does not change or migrate any saved JsonStore conversation.
-  window.sessionStorage.removeItem(LEGACY_THINKING_HANDOFF_KEY);
-  if (!raw || !accountId) return null;
   try {
+    const raw = window.sessionStorage.getItem(THINKING_HANDOFF_KEY);
+    window.sessionStorage.removeItem(THINKING_HANDOFF_KEY);
+    // Unbound drafts cannot be assigned to whichever account signs in next.
+    window.sessionStorage.removeItem(LEGACY_THINKING_HANDOFF_KEY);
+    if (!raw || !accountId) return null;
     const candidate = JSON.parse(raw) as Partial<ThinkingHandoff>;
     const mode = ThinkingModeSchema.safeParse(candidate.mode);
     const contextMode = ContextModeSchema.safeParse(candidate.contextMode);
@@ -187,7 +195,8 @@ function turnsFromConversation(
   return conversation.messages.filter(message => message.role === "user").map(user => {
     const assistant = assistantByOperation.get(user.operationKey);
     const base = { contextMode: user.contextMode, id: user.operationKey, mode: user.mode, operationKey: user.operationKey, userText: user.content };
-    if (!assistant || !assistant.model || user.mode !== assistant.mode || user.contextMode !== assistant.contextMode
+    if (!assistant) return { ...base, response: null, status: "unconfirmed" as const };
+    if (!assistant.model || user.mode !== assistant.mode || user.contextMode !== assistant.contextMode
       || !["completed", "no_result"].includes(assistant.completionStatus)) {
       return { ...base, response: null, status: assistant?.completionStatus === "cancelled" ? "cancelled" as const : "failed" as const };
     }
@@ -221,11 +230,17 @@ export function ReflectionThinkingProvider({
   const [mode, setMode] = useState<ThinkingMode>("brainstorm");
   const [conversationId, setConversationId] = useState<string>();
   const [draft, setDraftState] = useState("");
+  const currentDraft = useRef(draft);
+  currentDraft.current = draft;
   const [turns, setTurns] = useState<ThinkingTurn[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const [readBlocked, setReadBlocked] = useState(false);
+  const [recoveryLabel, setRecoveryLabel] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const activeRequest = useRef<AbortController | null>(null);
+  const backgroundRead = useRef<AbortController | null>(null);
   const retryRequest = useRef<RetryRequest | null>(null);
   const submitting = useRef(false);
   const conversationIdRef = useRef(conversationId);
@@ -236,6 +251,7 @@ export function ReflectionThinkingProvider({
   conversationIdRef.current = conversationId;
 
   const abort = useCallback(() => {
+    backgroundRead.current?.abort();
     if (activeRequest.current && conversationIdRef.current) {
       refreshBeforeNextRequest.current = true;
     }
@@ -245,28 +261,23 @@ export function ReflectionThinkingProvider({
     setTurns((current) => current.map((turn) => turn.status === "pending"
       ? { ...turn, status: "cancelled" } : turn));
     setBusy(false);
+    setReading(false);
   }, []);
 
-  useEffect(() => () => activeRequest.current?.abort(), []);
+  useEffect(() => () => { activeRequest.current?.abort(); backgroundRead.current?.abort(); }, []);
 
   const changeMode = useCallback((nextMode: ThinkingMode) => {
     if (nextMode === mode) return;
-    abort();
-    setError(null);
-    retryRequest.current = null;
+    if (reading) restoringMode.current = nextMode;
+    else if (!readBlocked) {
+      abort();
+      setError(null);
+      setRecoveryLabel(null);
+      retryRequest.current = null;
+    }
     setMode(nextMode);
-  }, [abort, mode]);
-
-  const openPanel = useCallback((trigger?: HTMLElement) => {
-    abort();
-    setError(null);
-    retryRequest.current = null;
-    setMode("brainstorm");
-    panelTrigger.current = trigger ?? (document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null);
-    setPanelOpen(true);
-  }, [abort]);
+    updateConversationReading(conversationReadingKey(accountId, conversationIdRef.current), { mode: nextMode });
+  }, [abort, mode, accountId, reading, readBlocked]);
 
   const closePanel = useCallback((restoreFocus = true) => {
     setPanelOpen(false);
@@ -277,12 +288,14 @@ export function ReflectionThinkingProvider({
 
   const run = useCallback(async (request: RetryRequest) => {
     if (submitting.current) return;
+    backgroundRead.current?.abort();
     submitting.current = true;
     const controller = new AbortController();
     activeRequest.current = controller;
     retryRequest.current = request;
     setBusy(true);
     setError(null);
+    setRecoveryLabel(null);
     const pendingTurn: ThinkingTurn = {
       contextMode: request.input.contextMode,
       id: request.turnId,
@@ -331,6 +344,7 @@ export function ReflectionThinkingProvider({
       setConversationId(response.conversationId);
       conversationIdRef.current = response.conversationId;
       loadedConversationId.current = response.conversationId;
+      updateConversationReading(conversationReadingKey(accountId, response.conversationId), { draft: currentDraft.current, mode: request.input.mode });
       const completionStatus = response.assistantMessage.completionStatus;
       if (completionStatus === "provider_error") {
         retryRequest.current = {
@@ -343,21 +357,34 @@ export function ReflectionThinkingProvider({
           userText: request.userText
         };
         updateTurn("failed");
-        setError("这次没有继续下去。原问题仍然保留，你可以再试一次。");
+        setError(response.assistantMessage.content);
+        setRecoveryLabel("重试");
         return;
       }
       if (completionStatus === "cancelled") {
-        retryRequest.current = request;
+        retryRequest.current = {
+          ...request,
+          input: { ...request.input, conversationId: response.conversationId, operationKey: createOperationKey() }
+        };
         updateTurn("cancelled");
         setError("这次已停止，原问题仍然保留。");
+        setRecoveryLabel("重试");
         return;
       }
       updateTurn("completed", response);
       retryRequest.current = null;
     } catch (caught) {
       if (!controller.signal.aborted) {
-        updateTurn("failed");
-        setError(errorMessage(caught));
+        const unconfirmed = !(caught instanceof DailyReflectionThinkingApiError)
+          || caught.status === 0 || caught.status >= 500 || caught.code === "invalid_response";
+        updateTurn(unconfirmed ? "unconfirmed" : "failed");
+        if (unconfirmed) {
+          setError("尚未收到这次回复的结果，原问题已保留。");
+          setRecoveryLabel(request.input.conversationId ? "核对回复" : "重试");
+        } else {
+          setError(errorMessage(caught));
+          retryRequest.current = null;
+        }
       }
     } finally {
       if (activeRequest.current === controller) {
@@ -366,39 +393,42 @@ export function ReflectionThinkingProvider({
         submitting.current = false;
       }
     }
-  }, [api]);
+  }, [accountId, api]);
 
   const send = useCallback(async () => {
-    if (busy || submitting.current) return;
+    if (busy || submitting.current || readBlocked) return;
     const message = normalizeDraft(draft);
     if (!message) {
       setError("先写下你想一起推演的内容。");
       return;
     }
-    const input = DailyReflectionThinkingRequestSchema.parse({
+    const checked = DailyReflectionThinkingRequestSchema.safeParse({
       contextMode: DEFAULT_THINKING_CONTEXT_MODE,
       conversationId,
       message,
       mode,
       operationKey: createOperationKey()
     });
+    if (!checked.success) {
+      setError("这段问题超出了单次发送的长度，请分成两段。");
+      setRecoveryLabel(null);
+      return;
+    }
+    const input = checked.data;
+    currentDraft.current = "";
     setDraftState("");
+    updateConversationReading(conversationReadingKey(accountId, conversationId), { draft: "" });
     await run({ input, turnId: input.operationKey, userText: message });
-  }, [busy, conversationId, draft, mode, run]);
-
-  const retry = useCallback(async () => {
-    if (!retryRequest.current || busy) return;
-    await run(retryRequest.current);
-  }, [busy, run]);
+  }, [accountId, busy, conversationId, draft, mode, readBlocked, run]);
 
   const setDraft = useCallback((value: string) => {
-    setDraftState(Array.from(value).slice(0, MAX_DRAFT_LENGTH).join(""));
-    setError(null);
-  }, []);
+    const limited = value.slice(0, MAX_DRAFT_LENGTH);
+    setDraftState(limited);
+    updateConversationReading(conversationReadingKey(accountId, conversationIdRef.current), { draft: limited });
+  }, [accountId]);
 
   const prepareWorkspaceHandoff = useCallback(() => {
     if (typeof window === "undefined") return;
-    window.sessionStorage.removeItem(LEGACY_THINKING_HANDOFF_KEY);
     // Authenticated shells provide the account. Isolated consumers keep their
     // current in-memory conversation without saving an unowned private draft.
     if (!accountId) return;
@@ -410,45 +440,126 @@ export function ReflectionThinkingProvider({
       draft,
       mode
     };
-    window.sessionStorage.setItem(THINKING_HANDOFF_KEY, JSON.stringify(handoff));
+    try {
+      window.sessionStorage.removeItem(LEGACY_THINKING_HANDOFF_KEY);
+      window.sessionStorage.setItem(THINKING_HANDOFF_KEY, JSON.stringify(handoff));
+    } catch { /* The shared provider keeps the current in-memory conversation. */ }
   }, [accountId, conversationId, draft, mode]);
+
+  const readHistory = useCallback((id: string, selectedMode?: ThinkingMode, pending?: RetryRequest) => {
+    const controller = new AbortController();
+    backgroundRead.current?.abort();
+    activeRequest.current?.abort();
+    activeRequest.current = controller;
+    submitting.current = true;
+    setBusy(true);
+    setReading(true);
+    setReadBlocked(false);
+    setRecoveryLabel(null);
+    setError(null);
+    return api.getConversation(id, controller.signal).then(conversation => {
+      if (controller.signal.aborted) return;
+      if (conversation.conversationId !== id) throw new Error("conversation mismatch");
+      const fresh = turnsFromConversation(conversation);
+      const matching = pending && fresh.find(turn => turn.operationKey === pending.input.operationKey);
+      loadedConversationId.current = id;
+      if (pending && (!matching || !conversation.messages.some(message => message.role === "assistant" && message.operationKey === pending.input.operationKey))) {
+        if (!matching) fresh.push({ id: pending.turnId, operationKey: pending.input.operationKey,
+          contextMode: pending.input.contextMode, mode: pending.input.mode, userText: pending.userText, status: "unconfirmed", response: null });
+        else fresh[fresh.indexOf(matching)] = { ...matching, status: "unconfirmed" };
+        setError(matching ? "问题已收到，回复尚未确认。" : "这次对话还没有返回该问题的记录。");
+        setRecoveryLabel(matching ? "核对回复" : "重试");
+      } else if (pending && matching && matching.status !== "completed") {
+        retryRequest.current = { ...pending, turnId: matching.id, input: { ...pending.input, operationKey: createOperationKey() } };
+        setRecoveryLabel("重试");
+        setError("这次回复未完成，原问题仍然保留。");
+      } else {
+        retryRequest.current = null;
+        if (fresh.some(turn => turn.status === "unconfirmed")) {
+          setError("问题已收到，回复尚未确认。");
+          setRecoveryLabel("核对回复");
+        }
+      }
+      setTurns(fresh);
+      if (!selectedMode && !restoringMode.current && conversation.messages.length) setMode(conversation.messages.at(-1)!.mode);
+    }).catch(caught => {
+      if (controller.signal.aborted) return;
+      setReadBlocked(true);
+      setError(caught instanceof DailyReflectionThinkingApiError ? caught.message : "暂时无法读取这次对话。");
+      setRecoveryLabel(pending ? "核对回复" : "重新读取对话");
+    }).finally(() => {
+      if (activeRequest.current !== controller) return;
+      activeRequest.current = null;
+      submitting.current = false;
+      setReading(false);
+      setBusy(false);
+    });
+  }, [api]);
+
+  const recheckVisibleConversation = useCallback(() => {
+    const id = conversationIdRef.current;
+    if (!id || submitting.current || retryRequest.current || backgroundRead.current && !backgroundRead.current.signal.aborted) return;
+    const controller = new AbortController();
+    backgroundRead.current = controller;
+    void api.getConversation(id, controller.signal).then(conversation => {
+      if (controller.signal.aborted || conversationIdRef.current !== id) return;
+      if (conversation.conversationId !== id) throw new Error("conversation mismatch");
+      setTurns(turnsFromConversation(conversation));
+      setReadBlocked(false);
+      setError(null);
+      setRecoveryLabel(null);
+    }).catch(caught => {
+      if (controller.signal.aborted || conversationIdRef.current !== id) return;
+      setReadBlocked(true);
+      setError(caught instanceof DailyReflectionThinkingApiError ? caught.message : "暂时无法核对本次对话和资料。");
+      setRecoveryLabel("重新读取对话");
+    }).finally(() => { if (backgroundRead.current === controller) backgroundRead.current = null; });
+  }, [api]);
+
+  const openPanel = useCallback((trigger?: HTMLElement) => {
+    if (!submitting.current) {
+      if (mode !== "brainstorm") changeMode("brainstorm");
+      const id = conversationIdRef.current;
+      if (id && !retryRequest.current) void readHistory(id, "brainstorm");
+    }
+    panelTrigger.current = trigger ?? (document.activeElement instanceof HTMLElement
+      ? document.activeElement : null);
+    setPanelOpen(true);
+  }, [changeMode, mode, readHistory]);
+
+  const retry = useCallback(async () => {
+    if (submitting.current) return;
+    const pending = retryRequest.current;
+    const id = conversationIdRef.current;
+    if (id && (readBlocked || recoveryLabel === "核对回复")) {
+      await readHistory(id, mode, pending ?? undefined);
+    } else if (pending) await run(pending);
+  }, [mode, readBlocked, readHistory, recoveryLabel, run]);
 
   const initializeWorkspace = useCallback((initialMode?: ThinkingMode, legacyConversationId?: string) => {
     const savedHandoff = readThinkingHandoff(accountId);
     const handoff = savedHandoff && (!legacyConversationId || savedHandoff.conversationId === legacyConversationId) ? savedHandoff : null;
     const interruptedRead = activeRequest.current?.signal.aborted && loadedConversationId.current !== conversationIdRef.current ? conversationIdRef.current : undefined;
-    const nextMode = handoff?.mode ?? initialMode ?? (interruptedRead ? restoringMode.current : undefined);
+    const saved = readConversationReading(conversationReadingKey(accountId, legacyConversationId ?? handoff?.conversationId));
+    const nextMode = handoff?.mode ?? initialMode ?? saved.mode ?? (interruptedRead ? restoringMode.current : undefined);
     if (nextMode) setMode(current => current === nextMode ? current : nextMode);
     if (handoff) setDraftState(handoff.draft);
     const requestedConversationId = legacyConversationId ?? handoff?.conversationId ?? interruptedRead;
-    if (requestedConversationId && (requestedConversationId !== conversationIdRef.current || loadedConversationId.current !== requestedConversationId)) {
-      if (!handoff && !interruptedRead) setDraftState("");
+    if (requestedConversationId && !(handoff && activeRequest.current && !activeRequest.current.signal.aborted && loadedConversationId.current === requestedConversationId)) {
+      if (!handoff && !interruptedRead) setDraftState(saved.draft ?? "");
       setConversationId(requestedConversationId);
       conversationIdRef.current = requestedConversationId;
       setTurns([]);
-      const controller = new AbortController();
       restoringMode.current = nextMode;
-      activeRequest.current?.abort();
-      activeRequest.current = controller;
-      submitting.current = true;
-      setBusy(true);
-      void api.getConversation(requestedConversationId, controller.signal).then((conversation) => {
-        if (controller.signal.aborted) return;
-        loadedConversationId.current = conversation.conversationId;
-        setTurns(turnsFromConversation(conversation));
-        if (!nextMode && conversation.messages.length) setMode(conversation.messages.at(-1)!.mode);
-      }).catch((caught) => {
-        if (!controller.signal.aborted) setError(errorMessage(caught));
-      }).finally(() => {
-        if (activeRequest.current === controller) { activeRequest.current = null; submitting.current = false; setBusy(false); }
-      });
+      void readHistory(requestedConversationId, nextMode);
     }
     setError(null);
     retryRequest.current = null;
     return Boolean(handoff || legacyConversationId || interruptedRead);
-  }, [accountId, api]);
+  }, [accountId, readHistory]);
 
   const value = useMemo<ReflectionThinkingContextValue>(() => ({
+    accountId,
     abort,
     busy,
     changeMode,
@@ -456,19 +567,23 @@ export function ReflectionThinkingProvider({
     conversationId,
     draft,
     error,
+    reading,
+    readBlocked,
+    recoveryLabel,
     initializeWorkspace,
     mode,
     openPanel,
     panelOpen,
     prepareWorkspaceHandoff,
+    recheckVisibleConversation,
     retry,
     send,
     setDraft,
     turns
   }), [
-    abort, busy, changeMode, closePanel, conversationId, draft, error,
+    abort, accountId, busy, changeMode, closePanel, conversationId, draft, error, reading, readBlocked, recoveryLabel,
     initializeWorkspace, mode, openPanel,
-    panelOpen, prepareWorkspaceHandoff, retry, send, setDraft, turns
+    panelOpen, prepareWorkspaceHandoff, recheckVisibleConversation, retry, send, setDraft, turns
   ]);
 
   return <ThinkingContext.Provider value={value}>{children}</ThinkingContext.Provider>;
@@ -479,12 +594,15 @@ function formatTimestamp(seconds: number) {
   return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, "0")}`;
 }
 
-function ThinkingSourceList({ sources }: Readonly<{ sources: DailyReflectionThinkingSource[] }>) {
+function ThinkingSourceList({ sources, conversationId, operationKey }: Readonly<{
+  sources: DailyReflectionThinkingSource[]; conversationId: string; operationKey: string;
+}>) {
+  const { accountId, closePanel, draft, mode, panelOpen } = useReflectionThinking();
   if (sources.length === 0) return null;
   return (
-    <details className={styles.thinkingSources}>
-      <summary>本轮参考 · {sources.length} 组来源</summary>
-      <ol>
+    <details className={`${styles.thinkingSources} ${look.sources}`} data-thinking-disclosure={operationKey}>
+      <summary data-think-role="source-toggle">本轮参考 · {sources.length} 组来源</summary>
+      <ol data-think-role="source-body">
         {sources.map((source) => (
           <li key={source.sourceId}>
             <p>{source.claim.text}</p>
@@ -493,7 +611,21 @@ function ThinkingSourceList({ sources }: Readonly<{ sources: DailyReflectionThin
                 <p>{evidence.snippet}</p>
                 <footer>
                   <span>{evidence.recordingDate} · {formatTimestamp(evidence.startSeconds)}</span>
-                  <Link href={`${reflectionSessionPath(evidence.reflectionId)}?segment=${encodeURIComponent(evidence.sourceSegmentId)}`}>
+                  <Link prefetch={false}
+                    data-thinking-source={`${operationKey}:${source.sourceId}:${evidence.sourceSegmentId}`}
+                    href={`${reflectionSessionPath(evidence.reflectionId)}?${new URLSearchParams({ segment: evidence.sourceSegmentId, fromThinkConversation: conversationId })}`}
+                    onClick={event => {
+                      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                      const link = event.currentTarget;
+                      const log = link.closest<HTMLElement>('[role="log"]');
+                      updateConversationReading(conversationReadingKey(accountId, conversationId), {
+                        mode, draft,
+                        source: { trigger: link.dataset.thinkingSource!,
+                          expanded: Array.from(log?.querySelectorAll<HTMLElement>("[data-thinking-disclosure][open]") ?? [], el => el.dataset.thinkingDisclosure!),
+                          scrollTop: log?.scrollTop ?? 0, pageTop: window.scrollY }
+                      });
+                      if (panelOpen) closePanel(false);
+                    }}>
                     查看原话
                   </Link>
                 </footer>
@@ -509,13 +641,14 @@ function ThinkingSourceList({ sources }: Readonly<{ sources: DailyReflectionThin
 export function ThinkingResponse({ response }: Readonly<{
   response: DailyReflectionThinkingResponse;
 }>) {
-  const message = response.assistantMessage;
+  const paragraphs = normalizeThinkingPlainText(response.assistantMessage.content).split(/\n{2,}/u);
   return (
-    <article className={styles.thinkingResponse}>
-      <p className={styles.thinkingAnswer} data-testid="thinking-answer">
-        {normalizeThinkingPlainText(message.content)}
-      </p>
-      <ThinkingSourceList sources={response.sources} />
+    <article className={styles.thinkingResponse} data-think-role="answer" aria-label="AI 回复">
+      <p className={look.byline}>AI 回复</p>
+      <div className={`${styles.thinkingAnswer} ${look.body}`} data-testid="thinking-answer">
+        {paragraphs.map((text, index) => <Fragment key={index}>{index > 0 ? "\n\n" : null}<p>{text}</p></Fragment>)}
+      </div>
+      <ThinkingSourceList sources={response.sources} conversationId={response.conversationId} operationKey={response.operationKey} />
     </article>
   );
 }
@@ -524,20 +657,20 @@ export function ThinkingConversation() {
   const { turns } = useReflectionThinking();
   if (turns.length === 0) return null;
   return (
-    <ol className={styles.thinkingConversation} aria-label="本次一起想的内容">
+    <ol className={styles.thinkingConversation} data-think-role="conversation" aria-label="本次一起想的内容">
       {turns.map((turn) => (
-        <li key={turn.id}>
+        <li key={turn.id} data-think-role="turn">
           <p className={styles.thinkingTurnContext}>
-            {THINKING_MODE_COPY[turn.mode].label}
+            我 · {THINKING_MODE_COPY[turn.mode].label}
           </p>
-          <p className={styles.thinkingUserMessage}>{turn.userText}</p>
+          <p className={styles.thinkingUserMessage} data-think-role="question">{turn.userText}</p>
           {turn.response ? <ThinkingResponse response={turn.response} /> : turn.status === "pending" ? (
             <div className={styles.thinkingPending} role="status">
               <span aria-hidden="true" />
               <p>AI 正在思考回复…</p>
             </div>
           ) : <p className={styles.thinkingTurnContext}>
-            {turn.status === "cancelled" ? "已停止回复" : "这次回复未完成，原问题已保留。"}
+            {turn.status === "cancelled" ? "已停止回复" : turn.status === "unconfirmed" ? "回复待核对" : "这次回复未完成，原问题已保留。"}
           </p>}
         </li>
       ))}
@@ -548,12 +681,55 @@ export function ThinkingConversation() {
 const FOLLOW_LATEST_THRESHOLD_PX = 96;
 
 export function ThinkingMessageViewport({ empty }: Readonly<{ empty?: ReactNode }>) {
-  const { busy, conversationId, turns } = useReflectionThinking();
+  const { accountId, busy, reading, readBlocked, conversationId, recheckVisibleConversation, turns } = useReflectionThinking();
   const viewport = useRef<HTMLDivElement | null>(null);
   const followsLatest = useRef(true);
   const previousConversation = useRef(conversationId);
   const [hasNewMessages, setHasNewMessages] = useState(false);
   const latestReplyId = turns.at(-1)?.response?.assistantMessage.id;
+  useEffect(() => {
+    let away = false;
+    const markAway = () => { away = true; };
+    const resume = () => {
+      if (!away || document.visibilityState === "hidden") return;
+      away = false;
+      recheckVisibleConversation();
+    };
+    const visibility = () => document.visibilityState === "hidden" ? markAway() : resume();
+    const pageshow = (event: PageTransitionEvent) => { if (event.persisted) { markAway(); resume(); } };
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("blur", markAway);
+    window.addEventListener("focus", resume);
+    window.addEventListener("pageshow", pageshow);
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("blur", markAway);
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("pageshow", pageshow);
+    };
+  }, [recheckVisibleConversation]);
+  const restoredLayout = useRef(false);
+  const readingKey = conversationReadingKey(accountId, conversationId);
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!element || !readingKey || reading || readBlocked || !turns.length) return;
+    const saved = readConversationReading(readingKey).source;
+    if (!saved) return;
+    element.dataset.restoring = "true";
+    for (const detail of element.querySelectorAll<HTMLDetailsElement>("[data-thinking-disclosure]")) {
+      detail.open = saved.expanded.includes(detail.dataset.thinkingDisclosure!);
+    }
+    const trigger = Array.from(element.querySelectorAll<HTMLElement>("[data-thinking-source]"))
+      .find(link => link.dataset.thinkingSource === saved.trigger);
+    element.scrollTop = saved.scrollTop;
+    if (window.scrollY !== saved.pageTop) window.scrollTo(0, saved.pageTop);
+    (trigger ?? element).focus({ preventScroll: true });
+    restoredLayout.current = true;
+    followsLatest.current = element.scrollHeight - element.scrollTop - element.clientHeight <= FOLLOW_LATEST_THRESHOLD_PX;
+    updateConversationReading(readingKey, { source: undefined });
+    const frame = requestAnimationFrame(() => { delete element.dataset.restoring; });
+    return () => { cancelAnimationFrame(frame); delete element.dataset.restoring; };
+  }, [readBlocked, reading, readingKey, turns]);
 
   const updateFollowState = useCallback(() => {
     const element = viewport.current;
@@ -563,7 +739,7 @@ export function ThinkingMessageViewport({ empty }: Readonly<{ empty?: ReactNode 
     if (followsLatest.current) setHasNewMessages(false);
   }, []);
 
-  const scrollToLatest = useCallback(() => {
+  const scrollToLatest = useCallback((animate = false) => {
     const element = viewport.current;
     if (!element) return;
     followsLatest.current = true;
@@ -571,15 +747,34 @@ export function ThinkingMessageViewport({ empty }: Readonly<{ empty?: ReactNode 
     const reduceMotion = typeof window.matchMedia === "function"
       && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (typeof element.scrollTo === "function") {
-      element.scrollTo({ behavior: reduceMotion ? "auto" : "smooth", top: element.scrollHeight });
+      element.scrollTo({ behavior: animate && !reduceMotion ? "smooth" : "auto", top: element.scrollHeight });
     } else element.scrollTop = element.scrollHeight;
   }, []);
 
   useEffect(() => {
-    if (previousConversation.current !== conversationId) {
+    if (typeof window.matchMedia !== "function") return;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const stopSmoothScroll = () => {
+      if (!motion.matches || !viewport.current) return;
+      const log = viewport.current;
+      log.scrollTop = followsLatest.current ? log.scrollHeight : log.scrollTop;
+    };
+    motion.addEventListener?.("change", stopSmoothScroll);
+    return () => motion.removeEventListener?.("change", stopSmoothScroll);
+  }, []);
+
+  useEffect(() => {
+    if (restoredLayout.current) {
+      restoredLayout.current = false;
       previousConversation.current = conversationId;
-      followsLatest.current = true;
-      setHasNewMessages(false);
+      return;
+    }
+    if (previousConversation.current !== conversationId) {
+      if (previousConversation.current) {
+        followsLatest.current = true;
+        setHasNewMessages(false);
+      }
+      previousConversation.current = conversationId;
     }
     if (!followsLatest.current) {
       if (turns.length) setHasNewMessages(true);
@@ -589,7 +784,7 @@ export function ThinkingMessageViewport({ empty }: Readonly<{ empty?: ReactNode 
       if (followsLatest.current) scrollToLatest();
     });
     return () => cancelAnimationFrame(frame);
-  }, [busy, conversationId, latestReplyId, scrollToLatest, turns.length]);
+  }, [conversationId, latestReplyId, scrollToLatest, turns.length]);
 
   return (
     <div className={styles.thinkingMessageArea}>
@@ -603,49 +798,57 @@ export function ThinkingMessageViewport({ empty }: Readonly<{ empty?: ReactNode 
         role="log"
         tabIndex={0}
       >
-        {turns.length === 0 && !busy ? empty : <ThinkingConversation />}
+        {reading ? <p className={look.status} role="status">正在读取对话…</p>
+          : readBlocked ? <p className={look.status}>对话暂时无法核对。</p>
+          : turns.length === 0 && !busy ? empty : <ThinkingConversation />}
       </div>
-      {hasNewMessages ? <button className={styles.thinkingLatestMessage} onClick={scrollToLatest} type="button">回到最新消息</button> : null}
+      {hasNewMessages ? <button className={styles.thinkingLatestMessage} onClick={() => scrollToLatest(true)} type="button">回到最新消息</button> : null}
     </div>
   );
 }
 
-export function ThinkingComposer({ compact = false, rows = 5 }: Readonly<{ compact?: boolean; rows?: number }>) {
-  const { abort, busy, draft, error, retry, send, setDraft } = useReflectionThinking();
+export function ThinkingComposer({ compact = false, rows = 5, modePicker }: Readonly<{ compact?: boolean; rows?: number; modePicker?: ReactNode }>) {
+  const { abort, busy, draft, error, readBlocked, reading, recoveryLabel, retry, send, setDraft } = useReflectionThinking();
   const draftId = useId();
+  const composing = useRef(false);
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey && !composing.current && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
       event.preventDefault();
       void send();
     }
   };
   return (
-    <form className={`${styles.thinkingComposer} ${compact ? styles.thinkingComposerCompact : ""}`} onSubmit={(event: FormEvent) => {
+    <form data-think-role="composer" className={`${styles.thinkingComposer} ${look.composer} ${compact ? styles.thinkingComposerCompact : ""}`} onSubmit={(event: FormEvent) => {
       event.preventDefault();
-      void send();
+      if (!composing.current) void send();
     }}>
       <label className={styles.visuallyHidden} htmlFor={draftId}>
         想一起推演什么
       </label>
+      {modePicker ? <details className={look.scope}><summary data-think-role="scope">本轮可参考相关工作卡与已生效的记忆</summary><p>这里的推演不会自动保存为卡片或长期记忆；是否留下，由你决定。</p></details>
+        : <p className={look.scope} data-think-role="scope">本轮可参考相关工作卡与已生效的记忆</p>}
       <textarea
         id={draftId}
         maxLength={MAX_DRAFT_LENGTH}
         onChange={(event) => setDraft(event.target.value)}
+        onCompositionStart={() => { composing.current = true; }}
+        onCompositionEnd={() => { composing.current = false; }}
         onKeyDown={onKeyDown}
         placeholder="把还没想清楚的部分写在这里…"
         rows={rows}
         value={draft}
       />
       <div>
-        <small>Enter 发送 · Shift + Enter 换行</small>
-        {busy ? <button className={styles.textButton} onClick={abort} type="button">停止</button> : null}
-        <button className={styles.primaryButton} disabled={busy || normalizeDraft(draft).length === 0} type="submit">
-          {busy ? "正在一起想" : "一起想"}
+        {modePicker}
+        <small className={modePicker ? styles.visuallyHidden : undefined} id={`${draftId}-keys`}>Enter 发送 · Shift + Enter 换行</small>
+        {busy && !reading ? <button className={styles.textButton} onClick={abort} type="button">停止</button> : null}
+        <button className={styles.primaryButton} aria-describedby={modePicker ? `${draftId}-keys` : undefined} title={modePicker ? "Enter 发送 · Shift + Enter 换行" : undefined} disabled={busy || readBlocked || normalizeDraft(draft).length === 0} type="submit">
+          {busy && !reading ? "正在一起想" : "一起想"}
         </button>
       </div>
       {error ? <div className={styles.thinkingError} role="alert">
         <p>{error}</p>
-        <button className={styles.textButton} onClick={() => void retry()} type="button">重试</button>
+        {recoveryLabel && <button className={styles.textButton} disabled={busy} onClick={() => void retry()} type="button">{recoveryLabel}</button>}
       </div> : null}
     </form>
   );
@@ -708,13 +911,12 @@ export function ReflectionThinkingQuickPanel() {
       <section
         aria-labelledby={titleId}
         aria-modal="true"
-        className={styles.thinkingPanel}
+        className={`${styles.thinkingPanel} ${look.panel}`}
         ref={panel}
         role="dialog"
       >
         <header className={styles.thinkingPanelHeader}>
           <div>
-            <p>轻量头脑风暴</p>
             <h2 id={titleId}>先把这个念头打开</h2>
           </div>
           <button aria-label="关闭头脑风暴" className={styles.iconButton} onClick={() => closePanel()} type="button">×</button>

@@ -78,14 +78,19 @@ export const DailyReflectionJobViewSchema = z.object({
   errorMessage: z.string().min(1).max(4_000).optional()
 }).strict();
 
-export const DailyReflectionCandidateEvidenceSchema = z.object({
+const DailyReflectionEvidenceFieldsSchema = z.object({
   sourceSegmentId: DailyReflectionIdSchema,
   uploadId: DailyReflectionIdSchema,
   effectiveOrigin: SourceOriginSchema,
   startSeconds: z.number().nonnegative(),
   endSeconds: z.number().positive(),
   text: z.string().min(1)
-}).strict().refine((evidence) => evidence.endSeconds > evidence.startSeconds, {
+}).strict();
+
+const evidenceTimeRange = (evidence: { startSeconds: number; endSeconds: number }) =>
+  evidence.endSeconds > evidence.startSeconds;
+
+export const DailyReflectionCandidateEvidenceSchema = DailyReflectionEvidenceFieldsSchema.refine(evidenceTimeRange, {
   message: "evidence endSeconds must be greater than startSeconds"
 });
 
@@ -229,9 +234,15 @@ export const DailyReflectionWorkingCardViewSchema = DailyReflectionWorkingCardBa
   .omit({ accountId: true })
   .strict();
 
+const DailyReflectionWorkingCardEvidenceSchema = DailyReflectionEvidenceFieldsSchema.extend({
+  sourceReflectionId: DailyReflectionIdSchema.optional(),
+  speaker: z.string().min(1).optional(),
+  speakerDisplayName: z.string().min(1).optional()
+}).refine(evidenceTimeRange, { message: "evidence endSeconds must be greater than startSeconds" });
+
 export const DailyReflectionWorkingCardDetailViewSchema = DailyReflectionWorkingCardViewSchema
   .extend({
-    evidence: z.array(DailyReflectionCandidateEvidenceSchema).max(64)
+    evidence: z.array(DailyReflectionWorkingCardEvidenceSchema).max(64)
   })
   .strict()
   .superRefine((card, context) => {
@@ -249,11 +260,17 @@ export const DailyReflectionWorkingCardDetailViewSchema = DailyReflectionWorking
     ) {
       addIssue(context, ["evidence"], "Working Card Evidence must exactly cover evidenceIds");
     }
+    if (card.evidence.some((evidence) =>
+      evidence.sourceReflectionId && !card.sourceReflectionIds.includes(evidence.sourceReflectionId)
+    )) {
+      addIssue(context, ["evidence"], "Working Card Evidence must refer to a Card source reflection");
+    }
   });
 
 export const DailyReflectionWorkingCardListQuerySchema = z.object({
   reflectionId: DailyReflectionIdSchema.optional(),
   cardKind: DailyReflectionWorkingCardKindSchema.optional(),
+  cardKindGroup: DailyReflectionWorkingCardKindSchema.exclude(["idea", "event"]).optional(),
   status: DailyReflectionWorkingCardStatusSchema.optional(),
   query: z.string().trim().max(200).optional(),
   createdFrom: z.string().datetime().optional(),
@@ -263,6 +280,9 @@ export const DailyReflectionWorkingCardListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(24),
   offset: z.coerce.number().int().nonnegative().default(0)
 }).strict().superRefine((input, context) => {
+  if (input.cardKind && input.cardKindGroup) {
+    addIssue(context, ["cardKindGroup"], "cardKind and cardKindGroup cannot be combined");
+  }
   if (input.createdFrom && input.createdTo && input.createdFrom > input.createdTo) {
     addIssue(context, ["createdTo"], "createdTo must not precede createdFrom");
   }
@@ -417,7 +437,8 @@ export const DailyReflectionOperationLookupResponseSchema = z.discriminatedUnion
 export const DailyReflectionV2FinalizeRequestSchema = z.object({
   expectedVersion: DailyReflectionVersionSchema,
   operationKey: z.string().trim().min(1).max(512),
-  saveIntent: DailyReflectionSaveIntentSchema
+  saveIntent: DailyReflectionSaveIntentSchema,
+  retryConfirmationId: DailyReflectionIdSchema.optional()
 }).strict();
 
 export const DailyReflectionCandidateRevocationRequestSchema = z.object({
@@ -444,6 +465,8 @@ export const DailyReflectionHistoryItemSchema = z.object({
   inputMethod: z.enum(["file_upload", "browser_recording"]),
   sourceOrigin: DailyReflectionUploadSourceSchema,
   recordingDate: z.string().date().nullable(),
+  recordingName: z.string().trim().min(1).optional(),
+  durationSeconds: z.number().finite().nonnegative().optional(),
   sourceStatement: z.string().trim().min(1).max(200),
   candidateCount: z.number().int().nonnegative(),
   pendingCount: z.number().int().nonnegative(),
@@ -464,6 +487,8 @@ export const DailyReflectionHistoryItemSchema = z.object({
   }
 });
 
+export const DAILY_REFLECTION_INPUT_ACCOUNT_HEADER = "x-daily-reflection-input-account";
+
 export const DailyReflectionHistoryResponseSchema = z.object({
   reflections: z.array(DailyReflectionHistoryItemSchema).max(24)
 }).strict();
@@ -479,6 +504,7 @@ function addIssue(
 export const DailyReflectionDetailResponseSchema = z.object({
   uploadState: DailyReflectionOperationUploadStateSchema.nullable().optional(),
   uploadFailure: DailyReflectionUploadFailureSchema.nullable().optional(),
+  reviewOperationKey: DailyReflectionV2FinalizeRequestSchema.shape.operationKey.optional(),
   reflection: DailyReflectionSchema,
   processingPlan: ProcessingPlanSchema.nullable(),
   job: DailyReflectionJobViewSchema.nullable(),
@@ -496,6 +522,10 @@ export const DailyReflectionDetailResponseSchema = z.object({
 }).strict().superRefine((detail, context) => {
   const plan = detail.processingPlan;
   const segmentById = new Map(detail.segments.map((segment) => [segment.id, segment]));
+
+  if (detail.reviewOperationKey !== undefined && detail.reflection.status !== "review_pending") {
+    addIssue(context, ["reviewOperationKey"], "review operation key requires a pending review");
+  }
 
   if (
     detail.workingCards

@@ -164,6 +164,7 @@ export const ThinkingMatterBeginTurnSchema = z.object({
   contextMode: ContextModeSchema.optional(),
   feedback: z.boolean().optional(),
   arrangementId: Id.optional(),
+  arrangementVersion: Version.optional(),
   arrangementStatus: z.enum(["tried", "not_started", "changed"]).optional(),
   taskId: z.string().min(1).max(256).optional(),
   choice: ThinkingMatterChoiceInputSchema.optional(),

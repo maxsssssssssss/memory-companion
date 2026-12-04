@@ -11,5 +11,6 @@ export default async function ReflectionThinkPage({
   const query = await searchParams;
   const rawMode = Array.isArray(query?.mode) ? query?.mode[0] : query?.mode;
   const parsedMode = ThinkingModeSchema.safeParse(rawMode);
-  return <ReflectionThinkingWorkspace initialMode={parsedMode.success ? parsedMode.data : undefined} />;
+  const entryKey = JSON.stringify([query?.matter, query?.conversation, query?.card, query?.returnEntry, query?.returnScope, query?.returnDate, rawMode]);
+  return <ReflectionThinkingWorkspace key={entryKey} initialMode={parsedMode.success ? parsedMode.data : undefined} />;
 }

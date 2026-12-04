@@ -382,12 +382,16 @@ export class ThinkingMatterRepository {
       matter.contextMode = input.contextMode ?? matter.contextMode;
       if (input.choice) this.recordChoice(matter, input.choice);
       if (input.arrangementId !== undefined || input.arrangementStatus !== undefined) {
-        if (!input.feedback || !input.arrangementId || !input.arrangementStatus) throw new ThinkingMatterConflictError("thinking_feedback_arrangement_invalid");
+        if (!input.feedback || !input.arrangementId) throw new ThinkingMatterConflictError("thinking_feedback_arrangement_invalid");
         const arrangement = matter.arrangements.find(item => item.id === input.arrangementId);
-        if (!arrangement) throw new ThinkingMatterNotFoundError();
-        arrangement.status = input.arrangementStatus;
-        arrangement.version += 1;
-        arrangement.updatedAt = matter.updatedAt;
+        if (!arrangement || (input.arrangementVersion !== undefined && input.arrangementVersion !== arrangement.version)) {
+          throw new ThinkingMatterConflictError("thinking_feedback_arrangement_changed");
+        }
+        if (input.arrangementStatus) {
+          arrangement.status = input.arrangementStatus;
+          arrangement.version += 1;
+          arrangement.updatedAt = matter.updatedAt;
+        }
       }
       const generationId = this.id("think_generation");
       matter.activeGeneration = { id: generationId, version: matter.version, taskId: input.taskId ?? null, status: "running" };

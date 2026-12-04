@@ -1,0 +1,352 @@
+:global([data-reflection-surface="return-a"]):has(.page) {
+  background: radial-gradient(ellipse at 36% 12%, #f7faf4 0%, transparent 64%), #edf5ed;
+}
+
+.page {
+  --return-ink: #193d27;
+  --return-body: #253d2d;
+  --return-muted: #486651;
+  --return-rule: #c7dbc9;
+  --return-edge: #adc9b0;
+  --return-accent: #336a46;
+  --return-ease: cubic-bezier(.23, 1, .32, 1);
+  --return-song: var(--reading-song, "Noto Serif CJK SC", "Songti SC", STSong, SimSun, serif);
+  --return-measure: 45rem;
+  width: min(calc(100% - 3rem), 60rem);
+  min-width: 0;
+  margin-inline: auto;
+  padding-block: clamp(2.125rem, 5.25vw, 4.25rem) 3.5rem;
+  color: var(--return-ink);
+  font: 400 1rem/1.65 var(--db-font-ui, system-ui, sans-serif);
+  line-break: strict;
+}
+
+.page :where(button, select) { color: inherit; font: inherit; }
+.page :focus-visible { outline: 2px solid var(--return-accent); outline-offset: 3px; }
+.page ::selection { color: var(--return-ink); background: #d3ead3; }
+
+.header, .reading { width: min(100%, var(--return-measure)); margin-inline: auto; }
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1.25rem;
+  margin-block-end: 1.5rem;
+}
+
+.heading {
+  margin: 0;
+  color: var(--return-ink);
+  font: 600 clamp(2.15rem, 3.5vw, 3.25rem)/1.19 var(--return-song);
+  letter-spacing: .025em;
+}
+
+.tabs {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(4.75rem, 1fr));
+  gap: .25rem;
+  width: fit-content;
+  max-width: 100%;
+  padding: .1875rem;
+  border: 1px solid var(--return-edge);
+  border-radius: 999px;
+  background: #e8f1e6;
+}
+.tabs::before {
+  content: "";
+  position: absolute;
+  grid-area: 1 / 1 / 2 / 2;
+  inset: 0;
+  z-index: -1;
+  border: 1px solid #b5d1b7;
+  border-radius: inherit;
+  background: linear-gradient(155deg, #f8fcf5, #e0efde);
+  box-shadow: inset 0 1px 1px #fff, 0 1px 2px #486c4a14;
+  pointer-events: none;
+}
+.tabs[data-scope="weekly"]::before { transform: translateX(calc(100% + .25rem)); }
+
+.tab, .tabs > button {
+  display: inline-grid;
+  place-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: .25rem .75rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--return-muted);
+  font: 600 .9375rem/1.4 var(--return-song);
+  white-space: nowrap;
+}
+
+.tabs > [aria-selected="true"] {
+  color: var(--return-ink);
+}
+
+.tabs > button:active { background: #d8ead7; }
+
+/* The range changes what is on this sheet without moving its reading axis. */
+.sheet {
+  min-width: 0;
+  min-height: 15.5rem;
+  padding: clamp(1.25rem, 4vw, 3.25rem) clamp(1rem, 5vw, 4rem) clamp(1.75rem, 4.5vw, 3.5rem);
+  border: 1px solid var(--return-edge);
+  border-radius: clamp(1.125rem, 2.25vw, 1.875rem);
+  background: linear-gradient(140deg, #f7faf5 8%, #f0f7ef 78%, #e9f3e8);
+  box-shadow: inset 0 2px 2px #ffffffeb, inset 0 -2px 3px #bcdbb977,
+    0 3px 6px -5px #44684665, 0 14px 30px -25px #355d457d;
+}
+
+.reading { position: relative; }
+.period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .35rem 1rem;
+  align-content: flex-start;
+  min-height: 1.875rem;
+  margin: 0 0 1rem;
+  color: var(--return-muted);
+  font-size: .9375rem;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.period :where(time, p) { margin: 0; }
+.period h2 {
+  margin: 0;
+  color: var(--return-ink);
+  font: 500 clamp(1.0625rem, 1.6vw, 1.25rem)/1.5 var(--return-song);
+}
+.period time { display: inline-block; }
+.dateLabel { margin-inline-end: .25rem; color: var(--return-muted); font: 400 .875rem/1.55 var(--db-font-ui, system-ui, sans-serif); }
+.scopeRefreshing { font-size: .8125rem; }
+.scopeRefreshing:empty { display: none; }
+
+.outline {
+  margin-block: .875rem .25rem;
+}
+.rulesTitle {
+  margin: 0 0 .875rem;
+  color: var(--return-muted);
+  font-size: .875rem;
+  font-weight: 500;
+}
+/* In a rules-only reading the two metadata labels share a line. AI headings
+   and notices keep their own position before the rules they qualify. */
+.reading:has(.outline):not(:has(.aiHeader, .aiStatus, .readNotice)) .period { padding-inline-end: 4.75rem; }
+.reading:has(.outline):not(:has(.aiHeader, .aiStatus, .readNotice)) .rulesTitle {
+  position: absolute;
+  inset-block-start: .15rem;
+  inset-inline-end: 0;
+  margin: 0;
+}
+
+.sourceLink, .textAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: .4rem;
+  min-height: 44px;
+  max-width: 100%;
+  padding: .3rem .1rem;
+  border: 0;
+  border-radius: .25rem;
+  background: transparent;
+  color: var(--return-accent);
+  font: 500 .875rem/1.4 var(--db-font-ui, system-ui, sans-serif);
+  text-decoration: none;
+  text-underline-offset: .2em;
+  overflow-wrap: anywhere;
+}
+
+.sourceLink svg, .textAction svg { flex: 0 0 auto; width: 1rem; height: 1rem; }
+.sourceLink:active, .textAction:active, .sourceTrigger:active { color: var(--return-ink); background: #dcebd9; }
+
+.chapter { min-width: 0; scroll-margin-block-start: 1rem; }
+.chapter + .chapter { margin-block-start: 2rem; }
+.chapterHeading {
+  margin: 0;
+  padding-block-end: .7rem;
+  border-bottom: 1px solid var(--return-rule);
+  color: var(--return-accent);
+  font: 600 clamp(1.125rem, 2vw, 1.5rem)/1.4 var(--return-song);
+  letter-spacing: .035em;
+}
+
+.entries, .sourceList { margin: 0; padding: 0; list-style: none; }
+.entry { min-width: 0; padding-block: 1.125rem .875rem; }
+.entry + .entry { border-top: 1px solid var(--return-rule); }
+.entryTitle {
+  margin: 0 0 .4rem;
+  color: var(--return-ink);
+  font: 600 clamp(1.2rem, 2.4vw, 1.8125rem)/1.36 var(--return-song);
+  letter-spacing: .007em;
+  overflow-wrap: anywhere;
+}
+
+.entryBody, .sourceQuote {
+  margin: 0;
+  color: var(--return-body);
+  font-size: clamp(1rem, 1.5vw, 1.09375rem);
+  line-height: 1.83;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.entryMeta, .sourceMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .125rem .75rem;
+  margin: .55rem 0 0;
+  color: var(--return-muted);
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+}
+.entry > .entryMeta { margin: 0 0 .3rem; }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 clamp(.4rem, 1.65vw, 1.375rem);
+  margin-block-start: .375rem;
+}
+.actions .textAction { padding-inline: .25rem; font-size: .96875rem; }
+
+.sources { min-width: 0; margin-block-start: 0; }
+.sourceTrigger {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  max-width: 100%;
+  min-height: 44px;
+  padding: .3rem .125rem;
+  border: 0;
+  border-radius: .25rem;
+  background: transparent;
+  color: var(--return-accent);
+  font-size: .875rem;
+  font-weight: 600;
+  line-height: 1.45;
+  text-align: start;
+}
+
+.sourceTrigger svg { flex: 0 0 auto; width: 1rem; height: 1rem; }
+.sourceTrigger[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.sourceRows { display: grid; grid-template-rows: 0fr; opacity: 0; }
+.sources[data-open="true"] > .sourceRows { grid-template-rows: 1fr; opacity: 1; }
+.sourceClip { min-block-size: 0; overflow: hidden; }
+.sourceList { display: grid; gap: .75rem; padding-block: .15rem .75rem; }
+.sourceItem {
+  min-width: 0;
+  padding: .4rem .75rem .2rem;
+  border-inline-start: 2px solid var(--return-edge);
+  background: #e4efe396;
+  overflow-wrap: anywhere;
+}
+
+.sourceMeta { margin-block-start: 0; }
+.sourceQuote { margin-block-start: .2rem; font-size: 1rem; line-height: 1.72; }
+.sourceLink { width: fit-content; }
+
+.aiReview, .aiRules, .aiObservation { min-width: 0; }
+.aiHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .25rem 1rem;
+  margin-block-end: .875rem;
+}
+
+.aiHeader :where(h3) {
+  margin: 0;
+  color: var(--return-ink);
+  font: 600 clamp(1.4rem, 2.75vw, 2.125rem)/1.38 var(--return-song);
+  overflow-wrap: anywhere;
+}
+
+.aiHeader :where(time), .aiStatus { color: var(--return-muted); font-size: .875rem; }
+.aiHeader :where(time) { font-variant-numeric: tabular-nums; }
+.aiStatus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 .75rem;
+  padding: .55rem 0;
+  border-bottom: 1px solid var(--return-rule);
+  margin-block-end: 1rem;
+  line-height: 1.65;
+}
+
+.aiStatus p { margin: 0; }
+.aiObservations { margin: 0; padding: 0; list-style: none; }
+.aiObservation { padding-block: 1.125rem; border-top: 1px solid var(--return-rule); }
+.aiQuestion {
+  margin: .875rem 0 .375rem;
+  padding: .125rem .75rem;
+  border-inline-start: 2px solid var(--return-edge);
+  color: var(--return-muted);
+  font-size: .9375rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.aiQuestion :where(p) { margin: 0; }
+.aiRules > .sources { border-top: 1px solid var(--return-rule); margin-top: .5rem; padding-top: .375rem; }
+
+.state {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: .4rem;
+  min-height: 9rem;
+  padding-block: .5rem 1rem;
+  color: var(--return-muted);
+}
+
+.state :where(h2, h3, p) { margin: 0; }
+.state :where(h2, h3) { color: var(--return-ink); font: 600 1.25rem/1.4 var(--return-song); }
+.readNotice { padding-block: .375rem; border-bottom: 1px solid var(--return-rule); color: var(--return-muted); }
+.readNotice :where(h3, p) { margin: 0; font-size: .875rem; }
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :is(.sourceLink, .textAction):hover { text-decoration: underline; }
+  .tabs > button:hover { color: var(--return-ink); }
+  .sourceTrigger:hover { color: var(--return-ink); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tabs[data-animate="true"]::before { transition: transform 180ms var(--return-ease); }
+  .sources[data-animate="true"] > .sourceRows { transition: grid-template-rows 200ms var(--return-ease), opacity 160ms ease; }
+  .sources[data-animate="true"] > .sourceTrigger svg:last-child { transition: transform 200ms var(--return-ease); }
+}
+
+@media (max-width: 40rem) {
+  .page { width: calc(100% - 1.5rem); padding-block: 1.5rem 2rem; }
+  .header { margin-block-end: .875rem; padding-inline: .45rem; }
+  .tabs { grid-template-columns: repeat(2, minmax(3.25rem, 1fr)); }
+  .tabs > button { padding-inline: .5rem; }
+  .sheet { padding-inline: 1rem; }
+  .period { margin-block-end: .75rem; }
+  .outline { margin-block-start: .875rem; }
+  .chapter + .chapter { margin-block-start: 1.45rem; }
+  .entry { padding-block: 1rem .75rem; }
+  .aiObservation { padding-block: .9rem; }
+}

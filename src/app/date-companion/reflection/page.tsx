@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 
 import { isDailyReflectionUploadEnabled } from "@/lib/server/daily-reflection/runtime-config";
+import { reflectionRouteQuery, withReflectionQuery } from "@/lib/domain/reflection-route-query";
 
 type DailyReflectionPageProps = {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
@@ -9,15 +10,12 @@ type DailyReflectionPageProps = {
 export default async function DailyReflectionPage({ searchParams }: DailyReflectionPageProps) {
   if (!isDailyReflectionUploadEnabled()) notFound();
 
-  const query = await searchParams;
-  const rawReflectionId = Array.isArray(query?.reflectionId)
-    ? query?.reflectionId[0]
-    : query?.reflectionId;
-  const reflectionId = rawReflectionId?.trim();
-  if (!reflectionId) redirect("/reflection");
-  const rawSegment = Array.isArray(query?.segmentId) ? query?.segmentId[0] : query?.segmentId;
-  const segment = rawSegment?.trim();
-  redirect(`/reflection/sessions/${encodeURIComponent(reflectionId)}${segment
-    ? `?segment=${encodeURIComponent(segment)}`
-    : ""}`);
+  const query = reflectionRouteQuery(await searchParams);
+  const reflectionId = query.get("reflectionId")?.trim();
+  query.delete("reflectionId");
+  if (!reflectionId) redirect(withReflectionQuery("/reflection", query));
+  const oldSegment = query.get("segmentId")?.trim();
+  query.delete("segmentId");
+  if (oldSegment && !query.has("segment")) query.set("segment", oldSegment);
+  redirect(withReflectionQuery(`/reflection/sessions/${encodeURIComponent(reflectionId)}`, query));
 }

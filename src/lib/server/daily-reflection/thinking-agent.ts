@@ -29,7 +29,9 @@ export const ThinkingMatterPublicCreateSchema = ThinkingMatterCreateSchema.omit(
 }).strict().refine(input => (input.sourceCardId === undefined) === (input.sourceCardVersion === undefined), "卡片和版本必须同时提供。");
 export const ThinkingMatterLinkCardSchema = z.object({ operationKey: z.string().trim().min(1).max(512), expectedVersion: z.number().int().nonnegative(), cardId: CardId, cardVersion: z.number().int().nonnegative() }).strict();
 export const ThinkingMatterUnlinkCardSchema = ThinkingMatterLinkCardSchema.omit({ cardVersion: true });
-export const ThinkingMatterPublicTurnSchema = ThinkingMatterBeginTurnSchema.omit({ taskId: true, arrangementId: true, arrangementStatus: true, choice: true });
+export const ThinkingMatterPublicTurnSchema = ThinkingMatterBeginTurnSchema.omit({ taskId: true, arrangementStatus: true, choice: true })
+  .refine(input => (input.arrangementId === undefined && input.arrangementVersion === undefined)
+    || (input.feedback === true && input.arrangementId !== undefined && input.arrangementVersion !== undefined));
 export const ThinkingMatterPublicMutationSchema = ThinkingMatterMutationSchema.refine(input => input.kind !== "link_source" && input.kind !== "unlink_source", "请通过卡片关联接口核对资料。 ");
 const Query = z.object({ query: z.string().trim().min(1).max(512) }).strict();
 const ReadSource = z.object({ sourceId: z.string().min(1).max(200), version: z.string().length(64), kind: z.enum(["card", "memory", "record"]) }).strict();
@@ -416,7 +418,7 @@ export class ThinkingAgentService {
     const choice = explicitThinkingChoice(input.text);
     const previousTurn = before.events.find(event => event.data.taskId === taskId && ["user_message", "feedback"].includes(event.kind));
     const retitle = requestedComparisonQuestion(input.text);
-    if (retitle?.standalone && !previousTurn) {
+    if (retitle?.standalone && !input.arrangementId && !previousTurn) {
       return this.mutate(accountId, matterId, { kind: "retitle", operationKey: input.operationKey,
         expectedVersion: input.expectedVersion, question: retitle.question, message: input.text });
     }
@@ -427,11 +429,13 @@ export class ThinkingAgentService {
       : explicitComparisonChoice(input.text, before);
     if (comparisonChoice && !previousTurn) this.validateChoice(accountId, before, comparisonChoice);
     const feedback = input.feedback === true || /试过|还没|尚未|不适合我|换个?方向|发现/u.test(input.text);
-    const arrangement = before.matter.arrangements.length === 1 ? before.matter.arrangements[0] : undefined;
     const status = feedbackStatus(input.text);
-    const progress = previousTurn ? (previousTurn.data.arrangementId ? { arrangementId: previousTurn.data.arrangementId as string,
-      arrangementStatus: previousTurn.data.arrangementStatus as "tried" | "not_started" | "changed" } : {})
-      : (feedback && arrangement && status ? { arrangementId: arrangement.id, arrangementStatus: status } : {});
+    // Keep the original implicit target when an older client replays a receipt.
+    // An explicitly selected arrangement is always part of the request fingerprint.
+    const implicitTarget = previousTurn ? previousTurn.data.arrangementId as string | undefined
+      : before.matter.arrangements.length === 1 ? before.matter.arrangements[0].id : undefined;
+    const target = input.arrangementId ?? (feedback && status ? implicitTarget : undefined);
+    const progress = target ? { arrangementId: target, ...(status ? { arrangementStatus: status } : {}) } : {};
     const started = this.repository.beginTurn(accountId, matterId, { ...input, feedback, taskId,
       ...progress, ...(comparisonChoice ? { choice: comparisonChoice } : {}) });
     const current = this.repository.get(accountId, matterId);

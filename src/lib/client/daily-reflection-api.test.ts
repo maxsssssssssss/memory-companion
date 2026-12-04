@@ -313,7 +313,7 @@ describe("createDailyReflectionApi", () => {
     }, 201));
     const input = browserRecordingInput();
 
-    await expect(createDailyReflectionApi(fetcher).uploadBrowserRecording(input))
+    await expect(createDailyReflectionApi(fetcher, () => "account-a").uploadBrowserRecording(input))
       .resolves.toMatchObject({ reflectionId: "reflection_browser_1" });
 
     const [url, init] = fetcher.mock.calls[0];
@@ -321,6 +321,7 @@ describe("createDailyReflectionApi", () => {
     expect(init).toMatchObject({ method: "POST", credentials: "same-origin" });
     expect(init?.body).toBeInstanceOf(FormData);
     expect(new Headers(init?.headers).has("Content-Type")).toBe(false);
+    expect(new Headers(init?.headers).get("x-daily-reflection-input-account")).toBe("account-a");
     const body = init?.body as FormData;
     expect(body.get("file")).toBe(input.file);
     expect(body.get("inputMethod")).toBe("browser_recording");
@@ -1002,6 +1003,19 @@ describe("createDailyReflectionApi", () => {
       ["/api/daily-reflections/cards/card_1/restore", "POST"],
       ["/api/daily-reflections/cards/card_1", "DELETE"]
     ]);
+  });
+
+  it("sends a presentation kind group without broadening the exact kind filter", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ cards: [], total: 11, limit: 4, offset: 12 }));
+    const api = createDailyReflectionApi(fetcher);
+    await expect(api.listWorkingCards({ cardKindGroup: "insight", status: "saved", limit: 4, offset: 12 }))
+      .resolves.toMatchObject({ total: 11, offset: 12 });
+    expect(String(fetcher.mock.calls[0][0])).toBe(
+      "/api/daily-reflections/cards?typeGroup=insight&status=saved&sort=updated_desc&limit=4&offset=12"
+    );
+    await expect(api.listWorkingCards({ cardKindGroup: "insight", cardKind: "idea" }))
+      .rejects.toMatchObject({ status: 400, code: "invalid_working_card_query" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
   it("creates then admits one Working Card Memory Proposal with returned versions", async () => {

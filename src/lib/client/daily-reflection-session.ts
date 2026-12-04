@@ -101,7 +101,11 @@ export type DailyReflectionSessionSnapshot = {
     version: number;
   }>>>;
   errorMessage: string | null;
+  sourceReadFailure?: "missing" | "unavailable";
+  /** The submitted choice needs a fresh detail read before another write. */
+  finalizeReceiptPending?: DailyReflectionSaveIntent;
   recordingRecovery: ReflectionRecordingRecovery | null;
+  recordingRecoveryReady: boolean;
 };
 
 export type DailyReflectionSessionOptions = {
@@ -121,6 +125,7 @@ export type UseDailyReflectionSessionOptions = DailyReflectionSessionOptions & {
 
 export type DailyReflectionSessionValue = DailyReflectionSessionSnapshot & {
   initialize(initialReflectionId?: string | null): Promise<void>;
+  recheckAccount(signal: AbortSignal): Promise<void>;
   setSelectedFile(file: File | null): void;
   setSourceOrigin(sourceOrigin: DailyReflectionUploadSource | null): void;
   setRecordingDate(recordingDate: string): void;
@@ -186,7 +191,8 @@ const INITIAL_SNAPSHOT: DailyReflectionSessionSnapshot = {
   activeCandidateId: null,
   workingCardStates: {},
   errorMessage: null,
-  recordingRecovery: null
+  recordingRecovery: null,
+  recordingRecoveryReady: false
 };
 
 function isAbortError(error: unknown): boolean {
@@ -372,6 +378,8 @@ export class DailyReflectionSessionController {
   private workController: AbortController | null = null;
   private historyController: AbortController | null = null;
   private authGeneration = 0;
+  // Keep ownership through a failed /me read until the next confirmed identity.
+  private lastVerifiedAccountId: string | null = null;
   private workGeneration = 0;
   private historyGeneration = 0;
   private finalizeAttempt: FinalizeAttempt | null = null;
@@ -382,7 +390,7 @@ export class DailyReflectionSessionController {
   private readonly recordingStorage: ReflectionRecordingStorage;
 
   constructor(options: DailyReflectionSessionOptions = {}) {
-    this.api = options.api ?? createDailyReflectionApi();
+    this.api = options.api ?? createDailyReflectionApi(undefined, () => this.authenticatedAccountId());
     this.recordingStorage = options.recordingStorage ?? createReflectionRecordingStorage();
     this.pollIntervalMs = Math.max(0, options.pollIntervalMs ?? 1_200);
     this.createIdempotencyKey = options.createIdempotencyKey ?? defaultIdempotencyKey;
@@ -409,7 +417,7 @@ export class DailyReflectionSessionController {
 
   private updateReflectionId(reflectionId: string | null) {
     if (this.disposed || reflectionId === this.snapshot.reflectionId) return;
-    this.snapshot = { ...this.snapshot, reflectionId };
+    this.snapshot = { ...this.snapshot, reflectionId, finalizeReceiptPending: undefined };
     for (const listener of this.listeners) listener();
     this.onReflectionIdChange?.(reflectionId);
   }
@@ -423,6 +431,7 @@ export class DailyReflectionSessionController {
       operation: "idle",
       reflectionId: null,
       detail: null,
+      finalizeReceiptPending: undefined,
       operationReceipt: null,
       ...(clearAccountData
         ? {
@@ -856,6 +865,8 @@ export class DailyReflectionSessionController {
       operation: "idle",
       activeCandidateId,
       detail,
+      finalizeReceiptPending: undefined,
+      sourceReadFailure: undefined,
       workingCardStates: Object.fromEntries(
         (detail.workingCards ?? []).map((card) => [card.id, {
           status: card.status,
@@ -916,13 +927,35 @@ export class DailyReflectionSessionController {
     });
   }
 
-  async initialize(initialReflectionId?: string | null): Promise<void> {
-    this.disposed = false;
-    const previousAccountId = this.authenticatedAccountId();
-    const { controller, generation } = this.beginAuthentication();
-    this.update({ auth: { status: "checking" }, errorMessage: null });
+  readonly recheckAccount = async (signal: AbortSignal): Promise<void> => {
+    const current = this.authenticatedAccountId();
+    if (!current || signal.aborted) return;
+    const generation = this.authGeneration;
+    const isCurrent = () => !signal.aborted && !this.disposed
+      && generation === this.authGeneration && this.authenticatedAccountId() === current;
     try {
-      const user = await this.api.getCurrentUser(controller.signal);
+      const user = await this.api.getCurrentUser(signal);
+      if (!isCurrent()) return;
+      if (!user) this.expireAuthentication();
+      else if (user.id !== current) await this.authenticate(undefined, user);
+    } catch (error) {
+      if (!isCurrent() || isAbortError(error)) return;
+      if (isUnauthorized(error)) this.expireAuthentication();
+      else this.update({ auth: { status: "error", message: friendlyError(error, "暂时无法确认登录状态，请稍后重试。") } });
+    }
+  };
+
+  initialize(initialReflectionId?: string | null): Promise<void> {
+    return this.authenticate(initialReflectionId);
+  }
+
+  private async authenticate(initialReflectionId?: string | null, verifiedUser?: Extract<AuthState, { status: "authenticated" }>["user"]): Promise<void> {
+    this.disposed = false;
+    const previousAccountId = this.lastVerifiedAccountId;
+    const { controller, generation } = this.beginAuthentication();
+    this.update({ auth: { status: "checking" }, errorMessage: null, recordingRecoveryReady: false });
+    try {
+      const user = verifiedUser ?? await this.api.getCurrentUser(controller.signal);
       if (!this.isCurrentAuth(controller, generation)) return;
       if (!user) {
         this.uploadController?.abort();
@@ -938,6 +971,7 @@ export class DailyReflectionSessionController {
         this.resetWorkflow(true);
         this.update({ recordingRecovery: null });
       }
+      this.lastVerifiedAccountId = user.id;
       this.update({ auth: { status: "authenticated", user } });
       if (!this.snapshot.recordingRecovery) {
         try {
@@ -953,6 +987,7 @@ export class DailyReflectionSessionController {
           } });
         } catch { /* No claim of a local copy when storage cannot be read. */ }
       }
+      if (this.snapshot.recordingRecovery) this.update({ recordingRecoveryReady: true });
       if (this.snapshot.recordingRecovery && this.snapshot.recordingRecovery.phase !== "draft" && !this.uploadController) {
         await this.checkRecordingOperation(controller.signal);
         if (!this.isCurrentAuth(controller, generation)) return;
@@ -960,6 +995,7 @@ export class DailyReflectionSessionController {
       const requestedReflectionId = normalizeReflectionId(initialReflectionId);
       const pendingReflectionId = !this.snapshot.recordingRecovery ? await this.lookupPendingInputOperation(controller.signal) : null;
       if (!this.isCurrentAuth(controller, generation)) return;
+      this.update({ recordingRecoveryReady: true });
       const reflectionId = requestedReflectionId
         ?? this.snapshot.recordingRecovery?.reflectionId
         ?? (this.snapshot.recordingRecovery ? null : pendingReflectionId);
@@ -1219,6 +1255,7 @@ export class DailyReflectionSessionController {
     this.update({
       state: "loading",
       operation: "loading",
+      sourceReadFailure: undefined,
       ...(changed ? { detail: null } : {}),
       ...(changed ? { workingCardStates: {} } : {}),
       errorMessage: null
@@ -1226,6 +1263,10 @@ export class DailyReflectionSessionController {
     try {
       await this.pollReflection(targetId, controller, generation);
     } catch (error) {
+      if (this.isCurrentWork(controller, generation) && error instanceof DailyReflectionApiError
+        && (error.status === 404 || error.status === 403 || error.code === "daily_reflection_evidence_unavailable")) {
+        this.update({ detail: null, workingCardStates: {}, sourceReadFailure: error.status === 404 ? "missing" : "unavailable" });
+      }
       this.handleWorkError(error, controller, generation, "暂时无法读取这条复盘，请稍后重试。");
     } finally {
       if (this.workController === controller) this.workController = null;
@@ -1937,6 +1978,7 @@ export class DailyReflectionSessionController {
       !accountId
       || !this.snapshot.reflectionId
       || !detail
+      || this.snapshot.finalizeReceiptPending
       || (
         detail.reflection.status !== "review_pending"
         && detail.reflection.status !== "admission_failed"
@@ -1972,22 +2014,23 @@ export class DailyReflectionSessionController {
       });
       return;
     }
-    if (detail.reflection.status === "admission_failed" && !existingAttempt) {
+    const confirmation = detail.confirmation && "contractVersion" in detail.confirmation ? detail.confirmation : null;
+    const resume = detail.reflection.status === "admission_failed" && !existingAttempt;
+    if (resume && (!confirmation || confirmation.accountId !== accountId || confirmation.reflectionId !== reflectionId
+      || confirmation.saveIntent !== saveIntent || saveIntent !== "retain_selected"
+      || detail.admissionOperation?.confirmationId !== confirmation.id || detail.admissionOperation.status !== "admission_failed")) {
       this.update({
-        errorMessage: "这次确认的安全重试信息已失效，请保留这条复盘并稍后再试。"
+        errorMessage: "当前读到的确认记录与发布操作不一致。请重新读取这次复盘。"
       });
       return;
     }
-    const confirmedOperationKey = detail.confirmation
-      && "contractVersion" in detail.confirmation
-      ? detail.confirmation.operationKey
-      : null;
     const operationKey = existingAttempt?.operationKey
+      ?? confirmation?.operationKey
       ?? this.readOperationReceipt(reflectionId)?.operationKey
       ?? (this.readPendingInputOperation()?.reflectionId === reflectionId
         ? this.readPendingInputOperation()?.operationKey
         : null)
-      ?? confirmedOperationKey;
+      ?? detail.reviewOperationKey;
     if (!operationKey) {
       this.update({
         errorMessage: "这次提交凭据还没有恢复，请重新打开这条复盘后再试。"
@@ -2001,16 +2044,20 @@ export class DailyReflectionSessionController {
       operationKey,
       saveIntent
     };
-    this.writeFinalizeAttempt(attempt);
+    if (!resume) this.writeFinalizeAttempt(attempt);
     const { controller, generation } = this.beginWork();
     this.update({ operation: "finalizing", activeCandidateId: null, errorMessage: null });
+    let accepted = false;
     try {
       await this.api.finalize(reflectionId, {
         expectedVersion: attempt.expectedVersion,
         operationKey: attempt.operationKey,
-        saveIntent: attempt.saveIntent
+        saveIntent: attempt.saveIntent,
+        ...(resume && confirmation ? { retryConfirmationId: confirmation.id } : {})
       }, controller.signal);
       if (!this.isCurrentWork(controller, generation)) return;
+      accepted = true;
+      this.update({ finalizeReceiptPending: saveIntent });
       await this.pollReflection(reflectionId, controller, generation);
       await this.refreshHistory();
     } catch (error) {
@@ -2019,7 +2066,7 @@ export class DailyReflectionSessionController {
         this.expireAuthentication();
         return;
       }
-      if (error instanceof DailyReflectionApiError && error.status === 409) {
+      if (!accepted && error instanceof DailyReflectionApiError && error.status === 409) {
         try {
           const current = await this.readServerTruth(reflectionId, controller, generation);
           if (!current || !this.isCurrentWork(controller, generation)) return;
@@ -2046,6 +2093,11 @@ export class DailyReflectionSessionController {
         }
         return;
       }
+      // A transport failure or an unreadable success receipt cannot tell whether
+      // the service committed. A concrete client rejection keeps its own reason.
+      const uncertain = accepted || !(error instanceof DailyReflectionApiError)
+        || error.status < 400 || error.status >= 500 || error.status === 408;
+      if (uncertain) this.update({ finalizeReceiptPending: saveIntent });
       try {
         const current = await this.readServerTruth(reflectionId, controller, generation);
         if (!current || !this.isCurrentWork(controller, generation)) return;
@@ -2069,7 +2121,8 @@ export class DailyReflectionSessionController {
         else if (!isAbortError(refreshError) && this.isCurrentWork(controller, generation)) {
           this.update({
             operation: "idle",
-            errorMessage: friendlyError(error, "这次确认没有完成，请稍后重试。")
+            finalizeReceiptPending: uncertain ? saveIntent : undefined,
+            errorMessage: uncertain ? null : friendlyError(error, "这次确认没有完成，请稍后重试。")
           });
         }
       }
@@ -2353,6 +2406,7 @@ export function useDailyReflectionSession(
     // account or anonymous redirect until this mount has begun revalidation.
     auth: authenticationStarted ? snapshot.auth : { status: "checking" },
     initialize: controller.initialize.bind(controller),
+    recheckAccount: controller.recheckAccount,
     setSelectedFile: controller.setSelectedFile,
     setSourceOrigin: controller.setSourceOrigin,
     setRecordingDate: controller.setRecordingDate,

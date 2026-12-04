@@ -44,6 +44,9 @@ function AccountContent() {
   renderedAccounts.push(session.auth.user.id);
   return <>
     <p>内容 {session.auth.user.id}</p>
+    <input aria-label="当前草稿" defaultValue="" />
+    <span>{session.recordingDate}</span>
+    <button type="button" onClick={() => session.setRecordingDate("2026-11-28")}>选择日期</button>
     <button onClick={() => handleApiError(new DailyReflectionApiError(401, "unauthenticated"))} type="button">模拟过期响应</button>
   </>;
 }
@@ -80,7 +83,7 @@ async function logoutAndUnmount(strict = false) {
   await screen.findByText("内容 account_A");
   fireEvent.click(screen.getByRole("button", { name: "账号菜单，当前账号合成 A" }));
   fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
-  await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/date-companion"));
+  await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/date-companion?returnTo=%2Freflection"));
   expect(screen.queryByText("内容 account_A")).not.toBeInTheDocument();
   view.unmount();
   navigation.replace.mockClear();
@@ -112,7 +115,7 @@ describe("ReflectionAppShell with the retained real session", () => {
     render(shell());
     expect(navigation.replace).not.toHaveBeenCalled();
     await act(async () => { pending.resolve(() => json({ error: "unauthenticated" }, 401)); });
-    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/date-companion"));
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/date-companion?returnTo=%2Freflection"));
     expect(renderedAccounts).toEqual([]);
     expect(screen.getByRole("status")).toHaveTextContent("正在返回登录页");
   });
@@ -139,8 +142,88 @@ describe("ReflectionAppShell with the retained real session", () => {
     await screen.findByText("内容 account_A");
     readUser = async () => json({ error: "unauthenticated" }, 401);
     fireEvent.click(screen.getByRole("button", { name: "模拟过期响应" }));
-    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/date-companion"));
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/date-companion?returnTo=%2Freflection"));
     expect(screen.queryByText("内容 account_A")).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("正在返回登录页"));
+  });
+
+  function returnToWindow() {
+    fireEvent(window, new Event("blur"));
+    fireEvent(window, new Event("focus"));
+  }
+
+  it("checks the foreground identity once and preserves the same input and selected date", async () => {
+    render(shell());
+    await screen.findByText("内容 account_A");
+    const draft = screen.getByRole("textbox");
+    fireEvent.change(draft, { target: { value: "尚未发送的输入" } });
+    fireEvent.click(screen.getByRole("button", { name: "选择日期" }));
+    draft.focus();
+    const historyBefore = transport.mock.calls.filter(([path]) => path === "/api/daily-reflections").length;
+    const pending = deferredUser();
+    readUser = pending.read;
+    returnToWindow();
+    expect(screen.getByRole("status")).toHaveTextContent("正在打开你的日常复盘");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByText("内容 account_A").closest("[inert]")).not.toBeNull();
+    await act(async () => pending.resolve(() => json({ user: userA })));
+    expect(await screen.findByRole("textbox")).toBe(draft);
+    expect(draft).toHaveValue("尚未发送的输入");
+    expect(draft).toHaveFocus();
+    expect(screen.getByText("2026-11-28")).toBeVisible();
+    expect(transport.mock.calls.filter(([path]) => path === "/api/daily-reflections")).toHaveLength(historyBefore);
+  });
+
+  it("returns to the surviving reading landmark when a source disappears during the foreground identity check", async () => {
+    const view = (available: boolean) => <ReflectionAppShell aiReviewApi={aiReviewApi} browserRecordingEnabled={false} toySyncEnabled={false}>
+      <main data-foreground-focus-scope=""><a href="/reflection/memory" data-foreground-focus-fallback="">返回记忆列表</a>
+        {available && <button type="button">查看录音文字</button>}
+      </main>
+    </ReflectionAppShell>;
+    const reader = render(view(true));
+    (await screen.findByRole("button", { name: "查看录音文字" })).focus();
+    const pending = deferredUser();
+    readUser = pending.read;
+    returnToWindow();
+    expect(screen.getByRole("status")).toHaveTextContent("正在打开你的日常复盘");
+    reader.rerender(view(false));
+    await act(async () => pending.resolve(() => json({ user: userA })));
+    expect(await screen.findByRole("link", { name: "返回记忆列表" })).toHaveFocus();
+  });
+
+  it("discards a late foreground read and binds the view to the newly confirmed account", async () => {
+    render(shell());
+    await screen.findByText("内容 account_A");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "甲的草稿" } });
+    const first = deferredUser();
+    readUser = first.read;
+    returnToWindow();
+    const latest = deferredUser();
+    readUser = latest.read;
+    returnToWindow();
+    await act(async () => latest.resolve(() => json({ user: userB })));
+    expect(await screen.findByText("内容 account_B")).toBeVisible();
+    await act(async () => first.resolve(() => json({ user: userA })));
+    expect(screen.queryByText("内容 account_A")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveValue("");
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
+
+  it("fails closed after an uncertain identity, then clears the previous account's session fields before showing B", async () => {
+    render(shell());
+    await screen.findByText("内容 account_A");
+    fireEvent.click(screen.getByRole("button", { name: "选择日期" }));
+    readUser = async () => json({ error: "unavailable" }, 503);
+    returnToWindow();
+    expect(await screen.findByRole("alert")).toHaveTextContent("暂时无法进入");
+    expect(screen.queryByText("内容 account_A")).not.toBeInTheDocument();
+    expect(navigation.replace).not.toHaveBeenCalled();
+    readUser = async () => json({ user: userB });
+    const retry = screen.getByRole("button", { name: "重新尝试" });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(await screen.findByText("内容 account_B")).toBeVisible();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(screen.queryByText("2026-11-28")).not.toBeInTheDocument();
   });
 });

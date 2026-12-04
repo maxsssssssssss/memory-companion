@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  DAILY_REFLECTION_INPUT_ACCOUNT_HEADER,
   DailyReflectionDetailResponseSchema,
   DailyReflectionHistoryResponseSchema
 } from "@/lib/domain/daily-reflection-api";
@@ -180,6 +181,7 @@ function setAccount(id: string) {
 
 function postRequest(input: {
   idempotencyKey: string;
+  expectedInputAccount?: string;
   sourceOrigin?: string | null;
   inputMethod?: string;
   inputAdapter?: string;
@@ -217,6 +219,8 @@ function postRequest(input: {
   }
   form.set("idempotencyKey", input.idempotencyKey);
   return {
+    headers: new Headers(input.expectedInputAccount === undefined
+      ? undefined : { [DAILY_REFLECTION_INPUT_ACCOUNT_HEADER]: input.expectedInputAccount }),
     signal: new AbortController().signal,
     formData: vi.fn().mockResolvedValue(form)
   } as unknown as Request;
@@ -839,6 +843,15 @@ afterEach(async () => {
 });
 
 describe("Daily Reflection workflow API", () => {
+  it("rejects an older tab's upload before reading the audio under a different login", async () => {
+    setAccount(otherAccountId);
+    const request = postRequest({ idempotencyKey: "old-account-audio", expectedInputAccount: accountId });
+    const response = await postDailyReflection(request);
+    expect(response.status).toBe(401);
+    expect(request.formData).not.toHaveBeenCalled();
+    expect(repository.listAccountReflections(otherAccountId)).toEqual([]);
+  });
+
   it("returns an account-scoped body-free operation receipt and preserves deleted truth", async () => {
     const operationKey = "receipt-recovery-safe";
     const createdResponse = await postDailyReflection(postRequest({
@@ -2024,7 +2037,16 @@ describe("Daily Reflection workflow API", () => {
     expect(detail.upload).not.toHaveProperty("persistenceAttemptVersion");
     expect(JSON.stringify(detail)).not.toContain("detail-route-publication");
 
+    const historyRequest = new Request("http://localhost/api/daily-reflections");
+    const history = DailyReflectionHistoryResponseSchema.parse(await (await listDailyReflections(historyRequest)).json());
+    expect(history.reflections).toHaveLength(1);
+    expect(history.reflections[0]).toMatchObject({
+      id: "reflection_detail", recordingName: "refreshed-reflection.wav", durationSeconds: 16
+    });
+
     setAccount(otherAccountId);
+    const otherHistory = DailyReflectionHistoryResponseSchema.parse(await (await listDailyReflections(historyRequest)).json());
+    expect(otherHistory.reflections).toEqual([]);
     const hidden = await getDailyReflection(
       new Request("http://localhost/api/daily-reflections/reflection_detail"),
       params("reflection_detail")
@@ -2494,6 +2516,28 @@ describe("Daily Reflection workflow API", () => {
       .toBe("memory_proposal_v1");
     expect(admitDailyReflectionMemoryProposalUnderLeaseMock).toHaveBeenCalledOnce();
     expect(admitDailyReflectionUnderLeaseMock).not.toHaveBeenCalled();
+  });
+
+  it("returns the original review operation key only to the pending reflection owner", async () => {
+    const reflectionId = "reflection_v2_review_key_route";
+    const operationKey = "operation_v2_review_key_route";
+    const setup = createV2CardReviewPending({ reflectionId, operationKey });
+    const request = () => new Request(`http://localhost/api/daily-reflections/${reflectionId}`);
+    const owned = await getDailyReflection(request(), params(reflectionId));
+    expect(owned!.status).toBe(200);
+    await expect(owned!.json()).resolves.toMatchObject({ reviewOperationKey: operationKey });
+    expect(repository.getConfirmation(accountId, reflectionId)).toBeNull();
+    expect(repository.getAdmissionOperation(accountId, reflectionId)).toBeNull();
+
+    setAccount("other_account");
+    const excluded = await getDailyReflection(request(), params(reflectionId));
+    expect(excluded!.status).toBe(404);
+    await expect(excluded!.json()).resolves.not.toHaveProperty("reviewOperationKey");
+    setAccount(accountId);
+    repository.finalizeReviewV2({ accountId, reflectionId, operationKey, expectedVersion: setup.reflection.version, saveIntent: "recap_only" });
+    const completed = await getDailyReflection(request(), params(reflectionId));
+    expect(completed!.status).toBe(200);
+    await expect(completed!.json()).resolves.not.toHaveProperty("reviewOperationKey");
   });
 
   it("fails closed when a V2 retain operation has no recognized execution method", async () => {

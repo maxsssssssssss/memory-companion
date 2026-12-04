@@ -226,14 +226,16 @@ export function createDailyReflectionReturnService(
         sources: byMemory.get(source.memoryId)!
       }));
 
-    const reflectionPrompts = representatives.slice(0, 3).map((source) =>
-      returnItem({
+    const reflectionPrompts = representatives.slice(0, 3).map((source) => ({
+      ...returnItem({
         type: "reflection_prompt",
         referenceDate,
         title: `现在的情况有变化吗：${source.title}`,
         body: `你之前记录过“${cleanBody(source.content).slice(0, 1_800)}”，现在情况是否有变化？`,
         sources: byMemory.get(source.memoryId)!
-      }));
+      }),
+      relatedRecord: { title: cleanTitle(source.title), body: cleanBody(source.content) }
+    }));
 
     return DailyReflectionDailyReturnResponseSchema.parse({
       referenceDate,

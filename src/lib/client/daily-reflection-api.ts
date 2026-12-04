@@ -6,6 +6,7 @@ import {
   DailyReflectionClientReportedDurationMsSchema
 } from "@/lib/domain/daily-reflection-duration";
 import {
+  DAILY_REFLECTION_INPUT_ACCOUNT_HEADER,
   DailyReflectionCandidateUpdateRequestSchema,
   DailyReflectionCandidateUpdateResponseSchema,
   DailyReflectionCardUpdateRequestSchema,
@@ -645,8 +646,14 @@ function workingCardPath(cardId: string): string {
 }
 
 export function createDailyReflectionApi(
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  getInputAccount?: () => string | null
 ): DailyReflectionApi {
+  function inputAccountHeaders() {
+    const accountId = getInputAccount?.();
+    return accountId ? { [DAILY_REFLECTION_INPUT_ACCOUNT_HEADER]: accountId } : undefined;
+  }
+
   const sameOrigin = async (
     input: RequestInfo | URL,
     init?: RequestInit
@@ -711,6 +718,7 @@ export function createDailyReflectionApi(
       const response = await sameOrigin("/api/daily-reflections", {
         method: "POST",
         body,
+        headers: inputAccountHeaders(),
         signal
       });
       const serverReceipt = await parseJsonResponse(response, DailyReflectionUploadReceiptSchema);
@@ -758,6 +766,7 @@ export function createDailyReflectionApi(
       const response = await sameOrigin("/api/daily-reflections", {
         method: "POST",
         body,
+        headers: inputAccountHeaders(),
         signal
       });
       const serverReceipt = await parseJsonResponse(response, DailyReflectionUploadReceiptSchema);
@@ -824,6 +833,7 @@ export function createDailyReflectionApi(
       const query = new URLSearchParams();
       if (parsedInput.data.reflectionId) query.set("reflectionId", parsedInput.data.reflectionId);
       if (parsedInput.data.cardKind) query.set("type", parsedInput.data.cardKind);
+      if (parsedInput.data.cardKindGroup) query.set("typeGroup", parsedInput.data.cardKindGroup);
       if (parsedInput.data.status) query.set("status", parsedInput.data.status);
       if (parsedInput.data.query) query.set("q", parsedInput.data.query);
       if (parsedInput.data.createdFrom) query.set("from", parsedInput.data.createdFrom);
