@@ -6,7 +6,7 @@ import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type Keyb
 import type { DailyReflectionWorkingCardDetailView, DailyReflectionWorkingCardView } from "@/lib/domain/daily-reflection-api";
 
 import { formatTimestamp } from "../../date-companion/companion-transcript";
-import { keepThinkOrigin, type ThinkOrigin } from "../thinking-source-origin";
+import { keepCardOrigin, type CardOrigin } from "../return-source-origin";
 import { reflectionSessionPath } from "../reflection-product";
 import { readingSourceLabels } from "../reflection-reading-data";
 import { CardDate, CardIcon, CardTitleText, cardKindLabel } from "./card-look";
@@ -28,7 +28,7 @@ export type CardReaderFeedback = Readonly<{
 type CardReaderPosition = Readonly<{ y: number; restoreKey: number | string; focusQuoteId?: string; openingHeight?: number }>;
 type CardReaderLifecycle = "archive" | "restore" | "remove";
 type CardReaderViewProps = Readonly<{
-  thinkOrigin?: ThinkOrigin;
+  origin?: CardOrigin;
   card: DailyReflectionWorkingCardDetailView | undefined;
   summary?: DailyReflectionWorkingCardView;
   cardId?: string;
@@ -138,8 +138,8 @@ const evidenceOriginLabels: Record<Evidence["effectiveOrigin"], string> = {
   legacy_unknown: readingSourceLabels.unknown
 };
 
-function QuoteList({ card, onSource, thinkOrigin }: Readonly<{
-  thinkOrigin?: ThinkOrigin;
+function QuoteList({ card, onSource, origin }: Readonly<{
+  origin?: CardOrigin;
   card: DailyReflectionWorkingCardDetailView;
   onSource(href: string, quoteId: string, event: MouseEvent<HTMLAnchorElement>): void;
 }>) {
@@ -159,7 +159,7 @@ function QuoteList({ card, onSource, thinkOrigin }: Readonly<{
       {evidenceGroup.map(evidence => {
         const reflectionId = evidenceReflectionId(card, evidence);
         const params = new URLSearchParams({ segment: evidence.sourceSegmentId, fromCard: card.id });
-        const href = reflectionId ? keepThinkOrigin(`${reflectionSessionPath(reflectionId)}?${params.toString()}`, thinkOrigin) : undefined;
+        const href = reflectionId ? keepCardOrigin(`${reflectionSessionPath(reflectionId)}?${params.toString()}`, origin) : undefined;
         const speaker = evidenceSpeaker(evidence);
         return <div className={styles["cr-quote__evidence"]} key={evidence.sourceSegmentId}>
           <blockquote>{evidence.text}</blockquote>
@@ -390,7 +390,7 @@ export function CardReaderView(props: CardReaderViewProps) {
     <div className={styles["cr-reader__top"]}>
       <button className={`${styles["cr-plain"]} ${styles["cr-reader__back"]}`} type="button" ref={backButton}
         onClick={event => props.onClose(event.detail !== 0)}>
-        <span className={styles["cr-orb"]}><CardIcon name="back" /></span>{props.thinkOrigin ? "返回一起想" : "返回卡片"}
+        <span className={styles["cr-orb"]}><CardIcon name="back" /></span>{props.origin?.kind === "return" ? "返回回看" : props.origin ? "返回一起想" : "返回卡片"}
       </button>
       {canManage && <div className={styles["cr-reader__menu"]} ref={menuBox}>
         <button ref={moreButton} className={styles["cr-orb"]} type="button" aria-label="更多操作" aria-expanded={menu} aria-controls={menuId}
@@ -461,7 +461,7 @@ export function CardReaderView(props: CardReaderViewProps) {
           </div>
           <div className={styles["cr-quotes"]} id={quotesId} data-card-quotes data-open={quotesOpen} inert={!quotesOpen} aria-hidden={!quotesOpen}>
             <div className={styles["cr-quotes__inner"]}>
-              <QuoteList thinkOrigin={props.thinkOrigin} card={card} onSource={(href, quoteId, event) => props.onSource(href, quoteId, port.current?.scrollTop ?? 0, event)} />
+              <QuoteList origin={props.origin} card={card} onSource={(href, quoteId, event) => props.onSource(href, quoteId, port.current?.scrollTop ?? 0, event)} />
             </div>
           </div>
           <section className={styles["cr-memory"]} aria-label="长期使用">

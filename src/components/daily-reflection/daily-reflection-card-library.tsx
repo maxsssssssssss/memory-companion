@@ -1,13 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { thinkOriginPath, type ThinkOrigin } from "./thinking-source-origin";
+import { cardOriginPath, type CardOrigin } from "./return-source-origin";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 
 import { createDailyReflectionApi, DailyReflectionApiError, type DailyReflectionApi } from "@/lib/client/daily-reflection-api";
 import type { DailyReflectionWorkingCardDetailView, DailyReflectionWorkingCardView } from "@/lib/domain/daily-reflection-api";
 
 import { useReflectionApp } from "./reflection-app-shell";
+import { useReturnReadingHandoff } from "./return-reading-handoff";
 import { REFLECTION_ROUTES, reflectionCardPath } from "./reflection-product";
 import { CardLibraryView, type CardLibraryFilters } from "./cards-a/card-library-view";
 import { CardReaderConfirmation, CardReaderView, type CardReaderDraft, type CardReaderFeedback } from "./cards-a/card-reader-view";
@@ -23,8 +24,8 @@ type LibraryProps = Readonly<{
   api?: DailyReflectionApi;
   accountId?: string;
   initialCardId?: string | null;
-  thinkOrigin?: ThinkOrigin;
-  onReturnToThink?: () => void;
+  origin?: CardOrigin;
+  onReturnToOrigin?: () => void;
   now?: () => Date;
   onAuthError?: (cause: unknown) => boolean;
 }>;
@@ -42,17 +43,18 @@ function description(cause: unknown, fallback: string) {
   return cause instanceof DailyReflectionApiError ? cause.message : fallback;
 }
 
-export function AuthenticatedDailyReflectionCardLibrary({ initialCardId, thinkOrigin }: Pick<LibraryProps, "initialCardId" | "thinkOrigin">) {
+export function AuthenticatedDailyReflectionCardLibrary({ initialCardId, origin }: Pick<LibraryProps, "initialCardId" | "origin">) {
   const router = useRouter();
   const { session, handleApiError } = useReflectionApp();
   if (session.auth.status !== "authenticated") return null;
   const accountId = session.auth.user.id;
-  return <DailyReflectionCardLibrary key={accountId} accountId={accountId} initialCardId={initialCardId} thinkOrigin={thinkOrigin}
-    onReturnToThink={thinkOrigin ? () => router.replace(thinkOriginPath(thinkOrigin), { scroll: false }) : undefined} onAuthError={handleApiError} />;
+  return <DailyReflectionCardLibrary key={accountId} accountId={accountId} initialCardId={initialCardId} origin={origin}
+    onReturnToOrigin={origin ? () => router.replace(cardOriginPath(origin), { scroll: false }) : undefined} onAuthError={handleApiError} />;
 }
 
-export function DailyReflectionCardLibrary({ api: providedApi, accountId, initialCardId, thinkOrigin, onReturnToThink, now = defaultNow, onAuthError }: LibraryProps) {
+export function DailyReflectionCardLibrary({ api: providedApi, accountId, initialCardId, origin, onReturnToOrigin, now = defaultNow, onAuthError }: LibraryProps) {
   const api = useMemo(() => providedApi ?? createDailyReflectionApi(), [providedApi]);
+  const returnHandoff = useReturnReadingHandoff();
   const [stored] = useState(() => readCardLibrarySession(accountId));
   const state = stored.value;
   const [filters, setFilters] = useState(state.filters);
@@ -195,6 +197,7 @@ export function DailyReflectionCardLibrary({ api: providedApi, accountId, initia
     } catch (cause) {
       if (!controller.signal.aborted && detailRequest.current === controller && !onAuthError?.(cause)) {
         if (cause instanceof DailyReflectionApiError && (cause.status === 403 || cause.status === 404)) {
+          if (returnHandoff) returnHandoff.current = null;
           unavailableCard.current = id;
           detailRef.current = undefined;
           setDetail(undefined);
@@ -204,7 +207,7 @@ export function DailyReflectionCardLibrary({ api: providedApi, accountId, initia
     } finally {
       if (!controller.signal.aborted && detailRequest.current === controller) setDetailLoading(false);
     }
-  }, [api, onAuthError]);
+  }, [api, onAuthError, returnHandoff]);
 
   const show = useCallback((id: string | undefined, animate: boolean) => {
     if (current.current.id === id) return;
@@ -322,7 +325,7 @@ export function DailyReflectionCardLibrary({ api: providedApi, accountId, initia
 
   function closeNow(animate: boolean) {
     if (!current.current.id || closing.current) return;
-    if (thinkOrigin && current.current.id === initialCardId && onReturnToThink) { onReturnToThink(); return; }
+    if (origin && current.current.id === initialCardId && onReturnToOrigin) { onReturnToOrigin(); return; }
     if (window.history.state?.[HISTORY_KEY] === current.current.id) {
       closeMotion.current = animate;
       closing.current = true;
@@ -408,6 +411,7 @@ export function DailyReflectionCardLibrary({ api: providedApi, accountId, initia
     if (!submitted.title || !submitted.content) return;
     if (sameCardText(card, submitted)) { setDraft(card.id); return; }
     inFlightSave.current.set(card.id, submitted);
+    if (returnHandoff) returnHandoff.current = null;
     setDraft(card.id, { ...draft, pending: submitted });
     onFeedback(card.id, { kind: "saving", message: "正在保存修改…" });
     try {
@@ -460,6 +464,7 @@ export function DailyReflectionCardLibrary({ api: providedApi, accountId, initia
     const card = detailRef.current;
     if (!card || card.id !== current.current.id || inFlightLifecycle.current) return;
     inFlightLifecycle.current = true;
+    if (returnHandoff) returnHandoff.current = null;
     setLifecycleBusy(true);
     setOperationError(undefined);
     const desired = action === "archive" ? "archived" : action === "remove" ? "removed" : "saved";
@@ -519,7 +524,7 @@ export function DailyReflectionCardLibrary({ api: providedApi, accountId, initia
       loadState={loadState} error={listError} canLoadMore={Boolean(matchingList && matchingList.next < matchingList.total)}
       entry={entry} appendedIds={appendedIds} onFilter={applyFilters} onOpen={openCard} onMore={() => void loadCards("more")}
       onRetry={() => void loadCards(listRetry.current)} />
-    <CardReaderView thinkOrigin={id === initialCardId ? thinkOrigin : undefined} card={card}
+    <CardReaderView origin={id === initialCardId ? origin : undefined} card={card}
       summary={unavailableCard.current === id ? undefined : list?.cards.find((item) => item.id === id)} cardId={id} animate={view.animate}
       loading={detailLoading} error={detailError} feedback={displayFeedback} draft={draft} quotesOpen={read?.quotes ?? false}
       position={{ y: read?.y ?? 0, focusQuoteId: read?.focusQuoteId, openingHeight: read?.openingHeight, restoreKey: view.sequence }}
@@ -562,7 +567,7 @@ export function DailyReflectionCardLibrary({ api: providedApi, accountId, initia
       onSource={(_href, quoteId, _y, event) => rememberSourceReturn(event, quoteId)}
       onLifecycle={(action) => { setOperationError(undefined); setConfirmation(action); }}
       lifecycleBusy={lifecycleBusy}
-      memory={card ? <CardLibraryMemory thinkOrigin={id === initialCardId ? thinkOrigin : undefined} key={card.id} api={api} card={card} onAuthError={onAuthError} onChange={() => refreshCard(card.id)}
+      memory={card ? <CardLibraryMemory origin={id === initialCardId ? origin : undefined} key={card.id} api={api} card={card} onAuthError={onAuthError} onChange={() => refreshCard(card.id)}
         restoreSourceFocus={read?.focusMemorySource} onSourceReview={rememberSourceReturn} /> : undefined}
       confirmation={<CardReaderConfirmation open={Boolean(confirmation)} title={confirmationCopy[0]} confirmLabel={confirmationCopy[2]}
         cancelLabel={confirmation === "discard" || confirmation === "close" ? "继续编辑" : "取消"} busy={lifecycleBusy}

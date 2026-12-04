@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 
 import { createDailyReflectionApi, DailyReflectionApiError } from "@/lib/client/daily-reflection-api";
 import type { DailyReflectionWorkingCardDetailView } from "@/lib/domain/daily-reflection-api";
 
 import { CompanionTranscript, formatTimestamp, type CompanionTranscriptLine } from "../date-companion/companion-transcript";
 import { ReflectionJDialog } from "./reflection-j-dialog";
+import look from "./cards-a/card-look.module.css";
 import { readingSourceLabels, readingSourceLines } from "./reflection-reading-data";
 import styles from "./reflection-reading-result.module.css";
 
@@ -89,6 +90,14 @@ export function ReflectionReadingQuotes({ id, open, evidence, unavailable, lines
 
 const api = createDailyReflectionApi();
 
+function RecordingText({ lines, segmentId, reader }: {
+  lines: CompanionTranscriptLine[]; segmentId: string | null; reader: RefObject<HTMLDivElement | null>;
+}) {
+  return <CompanionTranscript lines={lines}
+    highlightedSegmentId={segmentId && lines.some(line => line.id === segmentId) ? segmentId : null}
+    readerTitle="这段录音的文字" fullSearchPrompt="搜索这段录音的文字" countUnit="段" readingScrollRef={reader} />;
+}
+
 function TranscriptReader({ source, lines }: { source: ReadingSource; lines: CompanionTranscriptLine[] }) {
   const reader = useRef<HTMLDivElement>(null);
   const reflectionId = source.external?.reflectionId;
@@ -131,9 +140,7 @@ function TranscriptReader({ source, lines }: { source: ReadingSource; lines: Com
     {transcript === "missing" || transcript === "unavailable" ? <p role="alert" className={styles["result-notice"]}>{transcript === "missing" ? "找不到这条来源复盘。" : "这段录音的原始来源已不可用。"}</p>
       : transcript === "error" ? <><p role="alert" className={styles["result-notice"]}>暂时无法读取这段录音的文字。</p><button className={styles["result-link"]} type="button" onClick={() => { setRemote("loading"); setAttempt(value => value + 1); }}>重新读取</button></>
       : transcript === "loading" ? <p role="status" className={styles["result-notice"]}>正在读取录音文字…</p>
-      : transcript.length > 0 ? <CompanionTranscript lines={transcript}
-        highlightedSegmentId={source.segmentId && transcript.some((line) => line.id === source.segmentId) ? source.segmentId : null}
-        readerTitle="这段录音的文字" fullSearchPrompt="搜索这段录音的文字" countUnit="段" readingScrollRef={reader} />
+      : transcript.length > 0 ? <RecordingText lines={transcript} segmentId={source.segmentId} reader={reader} />
         : <p className={styles["result-notice"]}>暂无可读取的录音文字。</p>}
   </div>;
 }
@@ -146,4 +153,53 @@ export function ReflectionReadingSource({ source, lines, close }: {
   return <ReflectionJDialog className={styles["result-source-dialog"]} title="这段录音的文字" step={source ? "reading-source" : null} close={close}>
     {source && <TranscriptReader key={JSON.stringify([source.key, source.external?.reflectionId, source.external?.uploadId])} source={source} lines={lines} />}
   </ReflectionJDialog>;
+}
+
+/** The journal link opens the reader before its authorized session read resolves. */
+export function JournalTranscript({ segmentId, lines, error, retry, close, children }: {
+  segmentId: string;
+  lines: CompanionTranscriptLine[] | null;
+  error: string | null;
+  retry(): void;
+  close(): void;
+  children: ReactNode;
+}) {
+  const leaving = useRef(false);
+  const [exitNotice, setExitNotice] = useState<{ message: string | null; retryable: boolean } | null>(null);
+  const reader = useRef<HTMLDivElement>(null);
+  const hasSegment = lines?.some(line => line.id === segmentId);
+  const notice = exitNotice ?? {
+    message: error ?? (lines && !hasSegment ? "这段原话已无法定位。" : null),
+    retryable: Boolean(error),
+  };
+  const ready = hasSegment && !notice.message && !exitNotice;
+
+  function returnToJournal() {
+    if (leaving.current) return;
+    leaving.current = true;
+    // Keep the last visible shell while the return route commits. A late read
+    // must not fill a reader the user already dismissed.
+    if (!ready) setExitNotice(notice);
+    close();
+  }
+
+  return <>
+    {ready ? children : null}
+    <div className={`${look.look} ${styles["result-page"]} ${styles["journal-reader-host"]}`}>
+      <ReflectionJDialog className={`${styles["result-source-dialog"]} ${styles["journal-source-dialog"]}`}
+        step="reading-source" title="这段录音的文字" close={returnToJournal}>
+        <div ref={reader} tabIndex={0} role="region" aria-label="录音文字阅读区" className={styles["result-source-content"]}>
+          {ready && lines ? <RecordingText lines={lines} segmentId={segmentId} reader={reader} />
+            : notice.message ? <>
+              <p role="alert" className={styles["result-notice"]}>{notice.message}</p>
+              {notice.retryable && <button type="button" className={styles["result-link"]} onClick={() => {
+                if (leaving.current) return;
+                reader.current?.focus({ preventScroll: true });
+                retry();
+              }}>重新读取</button>}
+            </> : <p role="status" className={styles["result-notice"]}>正在核对来源复盘…</p>}
+        </div>
+      </ReflectionJDialog>
+    </div>
+  </>;
 }

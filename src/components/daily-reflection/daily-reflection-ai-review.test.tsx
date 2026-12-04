@@ -396,4 +396,19 @@ describe("DailyReflectionAiReview", () => {
     expect(screen.getByText("这份深度回看的来源已变化")).toBeVisible();
     expect(api.ensure).not.toHaveBeenCalled();
   });
+
+  it("rechecks a returned AI chapter before marking it seen and removes it if access is denied", async () => {
+    let reject!: (error: Error) => void;
+    const read = new Promise<DailyReflectionAiReviewLookupResponse>((_, fail) => { reject = fail; });
+    const api = reviewApi({ get: vi.fn(() => read) });
+    renderReview(api, { resumedLookup: { key: "daily:2026-08-24", mode: "on", review: operation("ready") },
+      allowAutomaticEnsure: false });
+    expect(screen.getByRole("heading", { name: "AI 深度回看" })).toBeVisible();
+    expect(api.markSeen).not.toHaveBeenCalled();
+    await act(async () => { reject(new DailyReflectionAiReviewApiError(403, "unavailable", "denied")); await read.catch(() => {}); });
+    expect(screen.queryByRole("heading", { name: "AI 深度回看" })).toBeNull();
+    expect(screen.getByRole("button", { name: "重新核对" })).toBeVisible();
+    expect(api.ensure).not.toHaveBeenCalled();
+    expect(api.markSeen).not.toHaveBeenCalled();
+  });
 });
