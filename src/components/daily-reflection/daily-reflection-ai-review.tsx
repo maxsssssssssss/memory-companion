@@ -23,6 +23,7 @@ import { CardIcon, CardTitleText } from "./cards-a/card-look";
 import styles from "./daily-reflection-return.module.css";
 import { reflectionSessionPath } from "./reflection-product";
 import { useReflectionAiReview } from "./reflection-ai-review-provider";
+import type { ReturnAiLookup } from "./return-reading-handoff";
 
 const REVIEW_POLL_INTERVAL_MS = 2_500;
 const PENDING_STATUSES = new Set(["queued", "processing", "validating"]);
@@ -38,7 +39,7 @@ const STATUS_COPY = {
 
 type Review = DailyReflectionAiReviewOperationView;
 type Mode = "on" | "shadow" | "off";
-type Lookup = { key: string; mode: Mode; review: Review | null };
+type Lookup = ReturnAiLookup;
 type LookupIssue = "read_failure" | "unconfirmed" | "changed";
 type DailyReflectionAiReviewProps = Readonly<{
   hasRuleContent: boolean;
@@ -47,6 +48,8 @@ type DailyReflectionAiReviewProps = Readonly<{
   rules: ReactNode;
   scope: DailyReflectionAiReviewScope;
   allowAutomaticEnsure?: boolean;
+  resumedLookup?: Lookup;
+  onLookup?(value: Lookup): void;
   ensuredKeys?: Set<string>;
   onEnsureAttempt?(key: string): void;
   onEnsureVerified?(key: string): void;
@@ -170,10 +173,12 @@ function AiReviewReady({ review, isOpen, toggle, sourceLink, onSourceOpen }: Rea
 export function DailyReflectionAiReview({
   hasRuleContent, quickViewOpen, referenceDate, rules, scope,
   allowAutomaticEnsure = true, ensuredKeys: providedEnsuredKeys, onEnsureAttempt, onEnsureVerified, openSections, onOpenSection,
-  sourceLink = defaultSourceLink, onSourceOpen
+  sourceLink = defaultSourceLink, onSourceOpen, resumedLookup, onLookup
 }: DailyReflectionAiReviewProps) {
   const { api, markSeen, reviewUpdated } = useReflectionAiReview();
-  const [lookup, setLookup] = useState<Lookup | null>(null);
+  const key = scope + ":" + referenceDate;
+  const [lookup, setLookup] = useState<Lookup | null>(() => resumedLookup?.key === key ? resumedLookup : null);
+  const [verifiedHere, setVerifiedHere] = useState(false);
   const [issue, setIssue] = useState<{ key: string; type: LookupIssue } | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [defaultRulesOpen, setDefaultRulesOpen] = useState(false);
@@ -193,7 +198,8 @@ export function DailyReflectionAiReview({
   const quickViewOpenRef = useRef(quickViewOpen);
   const onEnsureAttemptRef = useRef(onEnsureAttempt);
   const onEnsureVerifiedRef = useRef(onEnsureVerified);
-  const key = scope + ":" + referenceDate;
+  const onLookupRef = useRef(onLookup);
+  onLookupRef.current = onLookup;
   const current = lookup?.key === key ? lookup : undefined;
   const review = current?.review ?? null;
   const exposureMode = current?.mode;
@@ -216,7 +222,10 @@ export function DailyReflectionAiReview({
       setDefaultRulesOpen(quickViewOpenRef.current || readerIsInsideRules);
     }
     previouslyReady.current = ready;
-    setLookup({ key, mode, review: next });
+    const result = { key, mode, review: next };
+    setLookup(result);
+    setVerifiedHere(true);
+    onLookupRef.current?.(result);
   }, [key]);
 
   const load = useCallback(async (
@@ -267,10 +276,14 @@ export function DailyReflectionAiReview({
       if (!submitting && (next?.status === "ready" || next?.status === "failed")) reviewUpdated();
     } catch (error) {
       if (!isCurrent() || (error instanceof DOMException && error.name === "AbortError")) return;
-      if (error instanceof DailyReflectionAiReviewApiError && error.status === 404) {
+      if (error instanceof DailyReflectionAiReviewApiError && (error.status === 404 || error.status === 410)) {
         verifyAttempt();
         commitReview(null, "off");
         setIssue(null);
+        shouldPoll = false;
+      } else if (error instanceof DailyReflectionAiReviewApiError && (error.status === 401 || error.status === 403)) {
+        commitReview(null, "on");
+        setIssue({ key, type: "read_failure" });
         shouldPoll = false;
       } else if (submitting) {
         const changed = error instanceof DailyReflectionAiReviewApiError && error.status === 409;
@@ -342,11 +355,11 @@ export function DailyReflectionAiReview({
   }, [currentIssue, retrying, review?.status]);
 
   useEffect(() => {
-    if (!ready || !review || review.seenAt !== null || seenReviewIds.current.has(review.reviewId)
+    if (!verifiedHere || !ready || !review || review.seenAt !== null || seenReviewIds.current.has(review.reviewId)
       || document.visibilityState !== "visible") return;
     seenReviewIds.current.add(review.reviewId);
     void markSeen(review.reviewId);
-  }, [markSeen, ready, review]);
+  }, [markSeen, ready, review, verifiedHere]);
 
   const status = !hasRuleContent || exposureMode === "off" || exposureMode === "shadow" ? null
     : currentIssue === "unconfirmed" ? "未收到生成回执，正在核对"

@@ -8,6 +8,9 @@ import { CardIcon } from "./cards-a/card-look";
 import look from "./cards-a/card-look.module.css";
 import { useReflectionApp } from "./reflection-app-shell";
 import { ReflectionReadingResult } from "./reflection-reading-result";
+import { readingSourceLines } from "./reflection-reading-data";
+import { JournalTranscript } from "./reflection-reading-source";
+import { keepCardOrigin, type ReturnOrigin } from "./return-source-origin";
 import { keepThinkOrigin, thinkOriginPath, type ThinkOrigin } from "./thinking-source-origin";
 import { ReflectionRecordingRecovery } from "./reflection-recording-recovery";
 import { REFLECTION_ROUTES, reflectionCardPath, reflectionMemoryPath } from "./reflection-product";
@@ -53,8 +56,8 @@ function ReflectionTaskStage({ title, recordingDate, step, processing, returnHre
   </main>;
 }
 
-function ReadingSession({ reflectionId, segmentId, sourceCardId, sourceMemoryId, returnHref, thinkOrigin }: Readonly<{
-  reflectionId: string; segmentId: string | null; sourceCardId?: string; sourceMemoryId?: string; returnHref?: string; thinkOrigin?: ThinkOrigin;
+function ReadingSession({ reflectionId, segmentId, sourceCardId, sourceMemoryId, returnHref, thinkOrigin, cardReturnOrigin }: Readonly<{
+  reflectionId: string; segmentId: string | null; sourceCardId?: string; sourceMemoryId?: string; returnHref?: string; thinkOrigin?: ThinkOrigin; cardReturnOrigin?: ReturnOrigin;
 }>) {
   const { resultArrival, session } = useReflectionApp();
   const router = useRouter();
@@ -105,12 +108,34 @@ function ReadingSession({ reflectionId, segmentId, sourceCardId, sourceMemoryId,
 
   if (!accountId) return null;
   const thinkHref = thinkOrigin && !sourceCardId && !sourceMemoryId && !returnHref ? thinkOriginPath(thinkOrigin) : undefined;
-  const returnToCard = sourceCardId ? () => router.replace(keepThinkOrigin(reflectionCardPath(sourceCardId), thinkOrigin), { scroll: false }) : undefined;
+  const cardHref = sourceCardId ? keepCardOrigin(reflectionCardPath(sourceCardId), thinkOrigin ?? cardReturnOrigin) : undefined;
+  const returnToCard = cardHref ? () => router.replace(cardHref, { scroll: false }) : undefined;
   const memoryHref = sourceMemoryId ? keepThinkOrigin(reflectionMemoryPath(sourceMemoryId), thinkOrigin) : undefined;
   const returnToMemory = memoryHref ? () => router.replace(memoryHref, { scroll: false }) : undefined;
   const returnToReview = returnHref ? () => router.replace(returnHref, { scroll: false }) : undefined;
-  if (sourceVisit && (!active || !detail || detail === detailAtEntry.current || readFailed || session.operation === "loading")) {
-    const back = thinkHref ?? returnHref ?? memoryHref ?? (sourceCardId ? keepThinkOrigin(reflectionCardPath(sourceCardId), thinkOrigin) : REFLECTION_ROUTES.home);
+  const sourcePending = !active || !detail || detail === detailAtEntry.current || session.operation === "loading";
+  const hasResult = status === "review_pending" || status === "completed"
+    || status === "confirmation_ready" || status === "admitting" || status === "admission_failed";
+  const journalSegment = returnToReview && segmentId;
+  const result = detail && hasResult ? <ReflectionReadingResult accountId={accountId} arrival={arrival} detail={detail}
+    initialSegmentId={journalSegment ? null : segmentId}
+    key={`${accountId}:${reflectionId}`} reviewCardId={segmentId === null ? sourceCardId : undefined}
+    onToday={() => router.push(REFLECTION_ROUTES.home)} onReturnToCard={returnToCard} onReturnToMemory={returnToMemory}
+    onReturnToReview={returnToReview} onReturnToThink={thinkHref ? () => router.replace(thinkHref, { scroll: false }) : undefined}
+    workflow={session} candidateWorkflow={session} readFailed={readFailed} /> : null;
+
+  if (journalSegment && returnToReview) {
+    const failedHere = sourceReadAccount.current === accountId && readFailed;
+    const error = failedHere ? session.sourceReadFailure === "missing" ? "找不到这条来源复盘。"
+      : session.sourceReadFailure === "unavailable" ? "这段录音的原始来源已不可用。"
+      : session.errorMessage ?? "暂时无法读取这条来源。" : null;
+    const lines = sourcePending || readFailed ? null : hasResult ? readingSourceLines(detail) : [];
+    return <JournalTranscript segmentId={journalSegment} lines={lines} error={error}
+      retry={() => void session.reload(reflectionId)} close={returnToReview}>{result}</JournalTranscript>;
+  }
+
+  if (sourceVisit && (sourcePending || readFailed)) {
+    const back = thinkHref ?? returnHref ?? memoryHref ?? cardHref ?? REFLECTION_ROUTES.home;
     const unavailable = readFailed && session.sourceReadFailure;
     const title = unavailable === "missing" ? "找不到这条来源复盘" : unavailable ? "来源暂不可用" : readFailed ? "暂时读不到来源复盘" : "正在核对来源复盘";
     return <ReflectionTaskStage title={title} processing={false}
@@ -121,15 +146,7 @@ function ReadingSession({ reflectionId, segmentId, sourceCardId, sourceMemoryId,
       </>}
     </ReflectionTaskStage>;
   }
-  const hasResult = status === "review_pending" || status === "completed"
-    || status === "confirmation_ready" || status === "admitting" || status === "admission_failed";
-  if (detail && hasResult) {
-    return <ReflectionReadingResult accountId={accountId} arrival={arrival} detail={detail} initialSegmentId={segmentId}
-      key={`${accountId}:${reflectionId}`} reviewCardId={segmentId === null ? sourceCardId : undefined}
-      onToday={() => router.push(REFLECTION_ROUTES.home)} onReturnToCard={returnToCard} onReturnToMemory={returnToMemory}
-      onReturnToReview={returnToReview} onReturnToThink={thinkHref ? () => router.replace(thinkHref, { scroll: false }) : undefined}
-      workflow={session} candidateWorkflow={session} readFailed={readFailed} />;
-  }
+  if (result) return result;
 
   const uploadFailure = activeUploadFailure(detail?.uploadState, detail?.uploadFailure);
   const uploadLabel = reflectionUploadLabel(detail?.uploadState, detail?.uploadFailure, status);
@@ -158,7 +175,7 @@ function ReadingSession({ reflectionId, segmentId, sourceCardId, sourceMemoryId,
     : undefined;
 
   return <ReflectionTaskStage title={title} recordingDate={recordingDate} step={step} processing={processing}
-    returnHref={thinkHref ?? returnHref ?? memoryHref ?? (sourceCardId ? keepThinkOrigin(reflectionCardPath(sourceCardId), thinkOrigin) : REFLECTION_ROUTES.home)}
+    returnHref={thinkHref ?? returnHref ?? memoryHref ?? cardHref ?? REFLECTION_ROUTES.home}
     returnLabel={thinkHref ? "返回一起想" : returnHref ? "返回回看" : memoryHref ? "返回记忆详情" : sourceCardId ? "返回卡片" : "返回今天"}>
     {readFailed || canRetry ? <p className={styles.taskHint}>{readFailed ? "重新读取以核对原任务。" : "可以沿用这次录音重新整理。"}</p> : null}
     <div className={styles.stageActions}>
@@ -181,10 +198,11 @@ export function ReflectionSession({
   sourceCardId,
   sourceMemoryId,
   returnHref,
-  thinkOrigin
+  thinkOrigin,
+  cardReturnOrigin
 }: Readonly<{
-  reflectionId: string; segmentId?: string | null; sourceCardId?: string; sourceMemoryId?: string; returnHref?: string; thinkOrigin?: ThinkOrigin;
+  reflectionId: string; segmentId?: string | null; sourceCardId?: string; sourceMemoryId?: string; returnHref?: string; thinkOrigin?: ThinkOrigin; cardReturnOrigin?: ReturnOrigin;
 }>) {
-  return <ReadingSession key={JSON.stringify([reflectionId, segmentId, sourceCardId, sourceMemoryId, returnHref, thinkOrigin?.kind, thinkOrigin?.id])} reflectionId={reflectionId}
-    segmentId={segmentId} sourceCardId={sourceCardId} sourceMemoryId={sourceMemoryId} returnHref={returnHref} thinkOrigin={thinkOrigin} />;
+  return <ReadingSession key={JSON.stringify([reflectionId, segmentId, sourceCardId, sourceMemoryId, returnHref, thinkOrigin?.kind, thinkOrigin?.id, cardReturnOrigin])} reflectionId={reflectionId}
+    segmentId={segmentId} sourceCardId={sourceCardId} sourceMemoryId={sourceMemoryId} returnHref={returnHref} thinkOrigin={thinkOrigin} cardReturnOrigin={cardReturnOrigin} />;
 }

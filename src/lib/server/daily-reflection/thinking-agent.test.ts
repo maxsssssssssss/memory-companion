@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -189,6 +190,27 @@ function canonicalCard() {
 }
 
 describe("Thinking Agent P2 comparisons, explicit choices and canonical single-card grants", () => {
+  it.each(["current", "legacy"] as const)("keeps a %s explicit work-card grant across memory withdrawal but rejects changed evidence", async format => {
+    const detail = canonicalCard();
+    const h = setup(async () => answer("只依据单独关联的工作卡。"), undefined, () => detail);
+    const input = { question: "核对工作卡的可用性", operationKey: "explicit-grant" };
+    const view = format === "current"
+      ? h.service.create("account_a", { ...input, sourceCardId: detail.card.id, sourceCardVersion: detail.card.version })
+      : h.service.repository.create("account_a", { ...input, source: {
+        kind: "card", sourceId: detail.card.id, version: createHash("sha256").update(JSON.stringify(detail)).digest("hex"),
+      } });
+    const availability = async () => {
+      const latest = await h.service.get("account_a", view.matter.id);
+      return latest.events.find(event => event.id === latest.matter.linkedSources[0].sourceEventId)?.data.linkedSourceAvailability;
+    };
+    detail.card.memoryLifecycleStatus = "revoked";
+    detail.card.memoryLifecycleVersion = 3;
+    detail.card.memoryLifecycleUpdatedAt = "2026-11-05T00:00:00.000Z";
+    expect(await availability()).toEqual([expect.objectContaining({ kind: "card", status: "available" })]);
+    detail.evidence[0].text = "来源发生实际变化。";
+    expect(await availability()).toEqual([expect.objectContaining({ status: "unavailable" })]);
+  });
+
   it("keeps hypothetical headings in discussion and applies an explicit retitle with a follow-up in the same turn", async () => {
     const observations: unknown[] = [];
     const h = setup(async input => {

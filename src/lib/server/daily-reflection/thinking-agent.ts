@@ -19,6 +19,7 @@ import { requestedComparisonQuestion } from "./thinking-comparison-question";
 import { getDailyReflectionThinkingContextResolver } from "./thinking-context-resolver";
 import { createThinkingTokenHubClient, THINKING_MODEL } from "./thinking-tokenhub-transport";
 import { createDailyReflectionRepository, type DailyReflectionRepository } from "./repository";
+import { matchesWorkingCardSource, workingCardSourceVersion } from "./thinking-card-version";
 
 export const THINKING_SCENARIO = "daily_reflection_thinking_v1";
 export const THINKING_PROMPT_VERSION = "reflection_thinking_p3_v3";
@@ -130,7 +131,7 @@ export class ThinkingAgentService {
   private readonly resolver: Resolver;
   private readonly cardReader: CardReader;
   private readonly inspections = new Set<string>();
-  constructor(database: Database.Database, options: { decision?: AgentDecisionProvider; resolver?: Resolver; checkpointPath?: string; cardReader?: CardReader } = {}) {
+  constructor(private readonly database: Database.Database, options: { decision?: AgentDecisionProvider; resolver?: Resolver; checkpointPath?: string; cardReader?: CardReader } = {}) {
     this.repository = new ThinkingMatterRepository(database);
     this.store = new AgentStore(database);
     this.resolver = options.resolver ?? getDailyReflectionThinkingContextResolver();
@@ -157,7 +158,7 @@ export class ThinkingAgentService {
     return detail;
   }
   private cardReference(accountId: string, cardId: string, expectedVersion: number): ThinkingMatterSource {
-    try { return { sourceId: cardId, kind: "card", version: digest(this.canonicalCard(accountId, cardId, expectedVersion)) }; }
+    try { return { sourceId: cardId, kind: "card", version: workingCardSourceVersion(this.canonicalCard(accountId, cardId, expectedVersion)) }; }
     catch { throw new AgentFailure("source_changed", "卡片不存在、无权访问或版本已变化。"); }
   }
   create(accountId: string, raw: unknown) {
@@ -186,7 +187,7 @@ export class ThinkingAgentService {
     if (ref.kind === "card") {
       try {
         const detail = this.canonicalCard(accountId, ref.sourceId);
-        if (digest(detail) === ref.version) return { sourceId: ref.sourceId, savedCard: detail.card, evidence: detail.evidence };
+        if (matchesWorkingCardSource(this.database, detail, ref.version)) return { sourceId: ref.sourceId, savedCard: detail.card, evidence: detail.evidence };
       } catch { /* Existing retrieval references still use their canonical claim version. */ }
     }
     const result = this.resolver.resolve({ accountId, message: "核对这条记录", mode: "brainstorm", contextMode: "personal",

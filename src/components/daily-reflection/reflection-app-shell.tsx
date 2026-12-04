@@ -18,6 +18,7 @@ import {
 import { DailyReflectionApiError } from "@/lib/client/daily-reflection-api";
 import { ProductAccountMenu } from "@/components/product-system/product-account-menu";
 import { ProductSwitcher } from "@/components/product-system/product-switcher";
+import { ReturnReadingHandoff } from "./return-reading-handoff";
 import { createDailyReflectionThinkingApi } from "@/lib/client/daily-reflection-thinking-api";
 import type { DailyReflectionAiReviewApi } from "@/lib/client/daily-reflection-ai-review-api";
 import {
@@ -356,7 +357,7 @@ export function ReflectionAppShell({
                 <ReadingHeader pathname={pathname} user={session.auth.user} logout={logout} />
                 <ReflectionThinkingQuickPanel />
                 <ReflectionAiReviewCompletionNotice />
-                <div ref={content} className={readingStyles.content}>{children}</div>
+                <div ref={content} className={readingStyles.content}><ReturnReadingHandoff>{children}</ReturnReadingHandoff></div>
                 <ReadingMobileNav browserRecordingEnabled={browserRecordingEnabled} pathname={pathname} />
               </div>
             </ReflectionThinkingProvider>

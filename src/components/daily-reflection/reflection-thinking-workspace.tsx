@@ -133,11 +133,11 @@ export function ReflectionThinkingWorkspace({
   </label>;
 
   return (
-    <main className={`${styles.thinkingWorkspace} ${look.page}`} data-think-page="" ref={workspace}>
-      <header className={look.header}>
+    <main className={`${styles.thinkingWorkspace} ${look.page}`} data-think-page="" data-matter-workspace={ready && workspaceView === "matters"} ref={workspace}>
+      {(!ready || workspaceView === "legacy") && <header className={look.header}>
         <h1>一起想</h1>
-        {(!ready || workspaceView === "legacy") && recordPicker}
-      </header>
+        {recordPicker}
+      </header>}
 
       {!ready ? <p role="status">正在打开一起想…</p> : workspaceView === "matters" ? <ReflectionThinkingMatters accountKey={accountId} mode={matterMode} onModeChange={setMatterMode} restoreModeOnLoad={!initialMode} recordPicker={recordPicker} modePicker={modePicker} /> : <section aria-label="一起想工作区" className={`${styles.thinkingWorkspaceCanvas} ${look.legacy}`}>
         <ThinkingMessageViewport empty={(

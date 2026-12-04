@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ThinkingMattersApiError, type ThinkingMattersApi } from "@/lib/client/reflection-thinking-matters-api";
@@ -80,12 +81,17 @@ function client(initial: ThinkingMatterView | null = saved()) {
   return api;
 }
 
-async function openProgress() {
+async function openProgress(...sections: string[]) {
   const trigger = await screen.findByRole("button", { name: "进展与资料" });
   fireEvent.click(trigger);
-  return screen.getByRole("dialog", { name: "进展与资料" });
+  const dialog = screen.getByRole("dialog", { name: "进展" });
+  for (const label of sections) {
+    const summary = within(dialog).getByText(label, { selector: "summary" });
+    if (!summary.closest("details")?.open) fireEvent.click(summary);
+  }
+  return dialog;
 }
-function closeProgress() { fireEvent.click(within(screen.getByRole("dialog", { name: "进展与资料" })).getByRole("button", { name: "关闭" })); }
+function closeProgress() { fireEvent.click(within(screen.getByRole("dialog", { name: "进展" })).getByRole("button", { name: "关闭" })); }
 function backgroundAndResume() {
   for (const visibility of ["hidden", "visible"]) {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: visibility });
@@ -93,7 +99,7 @@ function backgroundAndResume() {
   }
   Reflect.deleteProperty(document, "visibilityState");
 }
-async function openMore() { await screen.findByRole("button", { name: "进展与资料" }); fireEvent.click(screen.getByText("更多", { selector: "summary" })); }
+async function openMore() { await screen.findByRole("button", { name: "进展与资料" }); fireEvent.click(screen.getByLabelText("更多", { selector: "summary" })); }
 
 describe("Together-thinking saved matters", () => {
   beforeEach(() => { window.history.replaceState({}, "", "/reflection/think"); });
@@ -287,13 +293,14 @@ describe("Together-thinking saved matters", () => {
   it("distinguishes a suggestion from adoption and keeps an adopted action unexecuted", async () => {
     const api = client();
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
+    await openProgress();
     await screen.findByRole("button", { name: "采纳这一步" });
-    expect(screen.queryByRole("region", { name: "已采纳的安排" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "已采纳的安排" })).not.toBeInTheDocument();
     expect(api.mutate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "采纳这一步" }));
     await openProgress();
     expect(await within(screen.getByRole("dialog")).findByText("已采纳 · 尚未执行")).toBeVisible();
-    expect(within(screen.getByRole("complementary", { hidden: true })).getByText("已采纳 · 尚未执行")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "已采纳的安排" })).getByText("已采纳 · 尚未执行")).toBeVisible();
     expect(api.mutate).toHaveBeenCalledOnce();
     expect(api.mutate).toHaveBeenCalledWith("matter_1", expect.objectContaining({ kind: "adopt", suggestionId: "suggestion_1", expectedVersion: 2 }));
     expect(screen.queryByText("用户确认已完成")).not.toBeInTheDocument();
@@ -320,10 +327,22 @@ describe("Together-thinking saved matters", () => {
   it("records rejection without creating an arrangement", async () => {
     const api = client();
     render(<ReflectionThinkingMatters api={api} mode="compare_directions" />);
+    await openProgress();
     fireEvent.click(await screen.findByRole("button", { name: "不采纳" }));
     await screen.findByText("已记下不采纳，原建议保留在历史里。");
-    expect(screen.queryByRole("region", { name: "已采纳的安排" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "已采纳的安排" })).not.toBeInTheDocument();
     expect(api.mutate).toHaveBeenCalledWith("matter_1", expect.objectContaining({ kind: "reject", suggestionId: "suggestion_1" }));
+  });
+
+  it("can start general feedback on a matter without arrangements, without adopting or sending", async () => {
+    const api = client();
+    render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
+    const drawer = await openProgress("其他反馈");
+    expect(within(drawer).queryByRole("button", { name: /反馈这项安排/ })).not.toBeInTheDocument();
+    fireEvent.click(within(drawer).getByRole("button", { name: "反馈实际情况" }));
+    expect(await screen.findByRole("textbox", { name: "反馈实际情况" })).toBeVisible();
+    expect(api.mutate).not.toHaveBeenCalled();
+    expect(api.turn).not.toHaveBeenCalled();
   });
 
   it("reopens the saved matter and submits actual feedback through the discussion API", async () => {
@@ -337,6 +356,7 @@ describe("Together-thinking saved matters", () => {
     await within(screen.getByRole("dialog")).findByText("已采纳 · 尚未执行");
     first.unmount();
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
+    await openProgress("其他反馈");
     fireEvent.click(await screen.findByRole("button", { name: "反馈实际情况" }));
     fireEvent.change(screen.getByLabelText("反馈实际情况"), { target: { value: "我试过了，技术其实没问题，主要是不知道展示什么内容。" } });
     fireEvent.click(screen.getByRole("button", { name: "提交反馈并继续想" }));
@@ -345,13 +365,53 @@ describe("Together-thinking saved matters", () => {
     expect(within(screen.getByRole("log", { name: "这件事的对话" })).getByText("主要是功能范围太大，不知道删什么。")).toBeVisible();
   });
 
+  it.each(["first", "second"])("only highlights feedback if its receipt belongs to the submitted arrangement: %s", async receiptTarget => {
+    const view = saved();
+    view.matter.arrangements = ["first", "second"].map(id => ({
+      id, suggestionId: "suggestion_" + id, text: "安排 " + id, kind: "action", status: "adopted",
+      adoptedAt: timestamp, updatedAt: timestamp, version: 0,
+    }));
+    const api = client(view);
+    const result = structuredClone(view); result.matter.version += 2;
+    result.events.push(
+      { ...view.events[0], id: "this_feedback", ordinal: 2, matterVersion: 3, kind: "feedback", text: "试过第二项", data: { generationId: "generation_1", arrangementId: receiptTarget } },
+      { ...view.events[1], id: "this_reply", ordinal: 3, matterVersion: 4, text: "已收到这次反馈", data: { generationId: "generation_1" } },
+    );
+    let deliver!: (value: ThinkingMatterView) => void;
+    vi.mocked(api.turn).mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }));
+    const durationById = new Map<string, number>();
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
+    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value(this: HTMLElement, _frames: Keyframe[], options: KeyframeAnimationOptions) {
+      if (this.dataset.thinkReceipt) durationById.set(this.dataset.thinkReceipt, Number(options.duration));
+      return { cancel() {} };
+    } });
+    const rects = vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([new DOMRect(0, 0, 100, 20)] as unknown as DOMRectList);
+    try {
+      render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
+      const drawer = await openProgress();
+      fireEvent.click(within(drawer).getAllByRole("button", { name: /反馈这项安排/ })[1]);
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "试过第二项" } });
+      fireEvent.click(screen.getByRole("button", { name: "提交反馈并继续想" }));
+      expect(api.turn).toHaveBeenCalledWith("matter_1", expect.objectContaining({ feedback: true, arrangementId: "second", expectedVersion: 2 }), expect.any(AbortSignal));
+      expect(durationById.size).toBe(0);
+      await act(async () => deliver(result));
+      await within(screen.getByRole("log")).findByText("已收到这次反馈");
+      expect(durationById.get("this_reply")).toBe(180);
+      expect(durationById.get("this_feedback")).toBe(receiptTarget === "second" ? 160 : undefined);
+    } finally {
+      rects.mockRestore();
+      if (original) Object.defineProperty(HTMLElement.prototype, "animate", original);
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  });
+
   it("allows discussion without plans and uses history only after explicit permission", async () => {
     const api = client(null);
     render(<ReflectionThinkingMatters api={api} mode="compare_directions" />);
     const input = await screen.findByLabelText("你正在想什么");
     await waitFor(() => expect(screen.getByRole("button", { name: "新建一件事" })).not.toBeDisabled());
     fireEvent.change(input, { target: { value: "帮我比较两个方向，但今天不要安排计划。" } });
-    await openProgress();
+    await openProgress("查看资料范围");
     fireEvent.click(screen.getByLabelText("允许按需参考我的日常卡片和记忆"));
     closeProgress();
     fireEvent.click(screen.getByRole("button", { name: "开始一起想" }));
@@ -366,11 +426,11 @@ describe("Together-thinking saved matters", () => {
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
     await openMore();
     fireEvent.click(await screen.findByRole("button", { name: "先暂停这件事" }));
-    expect(await screen.findByText("暂时放下")).toBeVisible();
+    expect(await screen.findByText("这件事暂时放下了；恢复后可以继续讨论，原有历史会保留。")).toBeVisible();
     expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
     expect(api.turn).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "继续这件事" }));
-    await screen.findByText("继续思考中");
+    await waitFor(() => expect(screen.getByLabelText("继续一起想")).toBeEnabled());
     expect(screen.queryByText("已解决")).not.toBeInTheDocument();
     expect(api.mutate).toHaveBeenLastCalledWith("matter_1", expect.objectContaining({ kind: "status", status: "active" }));
   });
@@ -380,7 +440,7 @@ describe("Together-thinking saved matters", () => {
     initial.matter.contextMode = "personal";
     const api = client(initial);
     const first = render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
-    await openProgress();
+    await openProgress("查看资料范围");
     const permission = await screen.findByLabelText("允许按需参考我的日常卡片和记忆");
     await waitFor(() => expect(permission).toBeChecked());
     fireEvent.click(permission);
@@ -390,7 +450,7 @@ describe("Together-thinking saved matters", () => {
     first.unmount();
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
     await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
-    await openProgress();
+    await openProgress("查看资料范围");
     expect(screen.getByLabelText("允许按需参考我的日常卡片和记忆")).not.toBeChecked();
     expect(api.turn).not.toHaveBeenCalled();
   });
@@ -398,7 +458,7 @@ describe("Together-thinking saved matters", () => {
   it("saves a user correction with the current version", async () => {
     const api = client();
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
-    await openProgress();
+    await openProgress("当前理解与目标");
     fireEvent.click(await screen.findByRole("button", { name: "修改目标" }));
     fireEvent.change(screen.getByLabelText("当前目标"), { target: { value: "先确认展示什么内容" } });
     fireEvent.click(screen.getByRole("button", { name: "保存目标" }));
@@ -415,7 +475,7 @@ describe("Together-thinking saved matters", () => {
     ];
     const api = client(initial);
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
-    await openProgress();
+    await openProgress("查看资料范围");
     expect(await screen.findByRole("link", { name: "日常卡片 1" })).toHaveAttribute("href", "/reflection/cards/private_card_123?fromThinkMatter=matter_1");
     expect(screen.getByRole("link", { name: "日常记忆 1" })).toHaveAttribute("href", "/reflection/memory/private_memory_456?fromThinkMatter=matter_1");
     const log = screen.getByRole("log", { name: "这件事的对话" });
@@ -424,7 +484,11 @@ describe("Together-thinking saved matters", () => {
     // A re-read after revocation returns the redacted business projection.
     const withdrawn = saved();
     vi.mocked(api.get).mockResolvedValueOnce(withdrawn);
-    fireEvent.change(screen.getByRole("combobox", { name: "选择正在想的事" }), { target: { value: "matter_1" } });
+    closeProgress();
+    fireEvent.click(screen.getByText("切换事项", { selector: "summary" }));
+    fireEvent.change(screen.getByLabelText("选择正在想的事"), { target: { value: "matter_1" } });
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    await openProgress("查看资料范围");
     await waitFor(() => expect(screen.queryByRole("link", { name: "日常卡片 1" })).not.toBeInTheDocument());
     expect(screen.queryByRole("link", { name: "日常记忆 1" })).not.toBeInTheDocument();
   });
@@ -468,6 +532,7 @@ describe("Together-thinking saved matters", () => {
     const api = client();
     vi.mocked(api.mutate).mockRejectedValueOnce(new Error("连接中断，保存结果尚未确认。"));
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
+    await openProgress();
     fireEvent.click(await screen.findByRole("button", { name: "采纳这一步" }));
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByText("连接中断，保存结果尚未确认。")).toBeVisible();
@@ -560,15 +625,14 @@ describe("Together-thinking P2 choices and matters", () => {
     vi.mocked(api.list).mockResolvedValue([first.matter, second.matter]);
     vi.mocked(api.get).mockImplementation(async id => structuredClone(id === "matter_2" ? second : first));
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
-    await screen.findByText("选择已有事项，或新建一件事");
+    await screen.findByRole("heading", { level: 1, name: "正在想的事" });
     expect(api.get).not.toHaveBeenCalled();
     expect(screen.queryByLabelText("继续一起想")).not.toBeInTheDocument();
-    await openProgress();
     const recent = screen.getByRole("region", { name: "最近在想的事" });
     expect(recent).toHaveTextContent("暂时放下");
     expect(recent).toHaveTextContent("更新于");
-    fireEvent.click(within(recent).getByRole("button", { name: "周末如何休息" }));
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "选择正在想的事" })).toHaveValue("matter_2"));
+    fireEvent.click(within(recent).getByRole("button", { name: /周末如何休息/ }));
+    await waitFor(() => expect(screen.getByLabelText("选择正在想的事")).toHaveValue("matter_2"));
     expect(api.get).toHaveBeenCalledWith("matter_2");
     expect(api.turn).not.toHaveBeenCalled();
   });
@@ -596,7 +660,7 @@ describe("Together-thinking P2 choices and matters", () => {
   it("keeps assistant recommendation separate from user choices and records a changed choice with reasons", async () => {
     const api = client(compared());
     render(<ReflectionThinkingMatters api={api} mode="compare_directions" />);
-    await openProgress();
+    await openProgress("比较细节与取舍");
     const comparison = await screen.findByRole("region", { name: "方案比较" });
     expect(comparison).toHaveTextContent("助手的建议：方案A");
     expect(comparison).toHaveTextContent("你的选择：暂不决定");
@@ -612,18 +676,19 @@ describe("Together-thinking P2 choices and matters", () => {
     expect(screen.getByText("选择方案A → 选择方案B")).toBeVisible();
     expect(screen.getByText("原因：先快速得到反馈")).toBeVisible();
     expect(api.turn).not.toHaveBeenCalled();
-    expect(screen.queryByRole("region", { name: "已采纳的安排" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "已采纳的安排" })).not.toBeInTheDocument();
   });
 
   it("edits option names and dynamic comparison points while preserving stable option identifiers", async () => {
     const api = client(compared());
     render(<ReflectionThinkingMatters api={api} mode="compare_directions" />);
-    await openProgress();
+    await openProgress("比较细节与取舍");
     fireEvent.click(await screen.findByRole("button", { name: "编辑方案比较" }));
     fireEvent.change(screen.getByLabelText("方案 1 名称"), { target: { value: "先发布概览" } });
     fireEvent.change(screen.getByLabelText("比较关注点（每行一个）"), { target: { value: "观众能理解什么\n维护负担\n可逆程度" } });
     fireEvent.click(screen.getByRole("button", { name: "保存方案比较" }));
-    await screen.findByRole("heading", { name: "先发布概览" });
+    const revisedOption = await screen.findByRole("article", { name: "方案：先发布概览" });
+    expect(within(revisedOption).getByRole("heading", { name: "先发布概览" })).toBeVisible();
     const call = vi.mocked(api.mutate).mock.calls[0][1];
     expect(call.kind).toBe("comparison");
     if (call.kind !== "comparison") throw new Error("comparison required");
@@ -637,7 +702,7 @@ describe("Together-thinking P2 choices and matters", () => {
   it("records leaning, rejection and remaining undecided as different explicit choices", async () => {
     const api = client(compared());
     render(<ReflectionThinkingMatters api={api} mode="compare_directions" />);
-    await openProgress();
+    await openProgress("比较细节与取舍");
     fireEvent.click(await screen.findByRole("button", { name: "倾向：方案A" }));
     await screen.findByText("你的选择：更倾向方案A");
     fireEvent.click(screen.getByRole("button", { name: "暂不考虑：方案A" }));
@@ -651,7 +716,7 @@ describe("Together-thinking P2 choices and matters", () => {
   it("persists a direct correction and clears unconfirmed old judgments without a model call", async () => {
     const api = client(compared());
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
-    await openProgress();
+    await openProgress("当前理解与目标");
     fireEvent.click(await screen.findByRole("button", { name: "纠正当前理解" }));
     fireEvent.change(screen.getByLabelText("更正后的理解"), { target: { value: "我并不是害怕开始，只是还没定展示对象。" } });
     fireEvent.change(screen.getByLabelText("更正说明（可不填）"), { target: { value: "技术部分已经试过" } });
@@ -668,20 +733,20 @@ describe("Together-thinking P2 choices and matters", () => {
     const api = client();
     const cards = cardApi();
     render(<ReflectionThinkingMatters api={api} cardApi={cards} mode="compare_directions" />);
-    expect(await screen.findByRole("dialog", { name: "进展与资料" })).toHaveTextContent("作品方向的记录");
+    expect(await screen.findByRole("dialog", { name: "进展" })).toHaveTextContent("作品方向的记录");
     expect(api.get).not.toHaveBeenCalled();
     expect(screen.queryByText("伪造标题")).not.toBeInTheDocument();
     expect(screen.getByLabelText("允许这件事使用这张卡片")).not.toBeChecked();
     fireEvent.click(screen.getByLabelText("允许这件事使用这张卡片"));
     fireEvent.click(screen.getByRole("button", { name: "在新事项中一起想" }));
-    expect(screen.queryByRole("dialog", { name: "进展与资料" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "进展" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("你正在想什么")).toHaveValue("");
     fireEvent.change(screen.getByLabelText("你正在想什么"), { target: { value: "只讨论这两个方向，不安排计划。" } });
     fireEvent.click(screen.getByRole("button", { name: "开始一起想" }));
     await within(screen.getByRole("log", { name: "这件事的对话" })).findByText("那我们讨论页面展示的内容。");
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ sourceCardId: "card_1", sourceCardVersion: 3, contextMode: "none", question: "只讨论这两个方向，不安排计划。" }), expect.any(AbortSignal));
     expect(api.linkCard).not.toHaveBeenCalled();
-    await openProgress();
+    await openProgress("查看资料范围");
     expect(screen.getByRole("region", { name: "明确关联的卡片" })).toBeVisible();
     expect(new URL(window.location.href).searchParams.has("card")).toBe(false);
   });
@@ -690,7 +755,9 @@ describe("Together-thinking P2 choices and matters", () => {
     window.history.replaceState({}, "", "/reflection/think?card=card_1");
     const api = client();
     render(<ReflectionThinkingMatters api={api} cardApi={cardApi()} mode="brainstorm" />);
-    expect(await screen.findByRole("dialog", { name: "进展与资料" })).toHaveTextContent("作品方向的记录");
+    expect(await screen.findByRole("dialog", { name: "进展" })).toHaveTextContent("作品方向的记录");
+    closeProgress();
+    fireEvent.click(screen.getByText("切换事项", { selector: "summary" }));
     fireEvent.change(screen.getByLabelText("选择正在想的事"), { target: { value: "matter_1" } });
     await screen.findByLabelText("继续一起想");
     await openProgress();
@@ -699,7 +766,7 @@ describe("Together-thinking P2 choices and matters", () => {
     fireEvent.click(screen.getByLabelText("允许这件事使用这张卡片"));
     fireEvent.click(link);
     await screen.findByText("已把这张卡片关联到当前事项，其他资料仍按你的许可使用。");
-    await openProgress();
+    await openProgress("查看资料范围");
     await screen.findByRole("button", { name: "取消关联卡片 1" });
     expect(api.linkCard).toHaveBeenCalledWith("matter_1", expect.objectContaining({ cardId: "card_1", cardVersion: 3, expectedVersion: 2 }));
     fireEvent.click(screen.getByRole("button", { name: "取消关联卡片 1" }));
@@ -730,8 +797,8 @@ describe("Together-thinking P3 recovery and source visibility", () => {
     vi.mocked(api.get).mockResolvedValueOnce(saved()).mockResolvedValueOnce(latest);
     vi.mocked(api.mutate).mockRejectedValueOnce(new Error("进展已经变化，请重新读取后继续。"));
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
-    await openProgress();
     fireEvent.change(await screen.findByLabelText("继续一起想"), { target: { value: "这句尚未发送" } });
+    await openProgress("当前理解与目标");
     fireEvent.click(screen.getByRole("button", { name: "修改目标" }));
     fireEvent.change(screen.getByLabelText("当前目标"), { target: { value: "当前页面未保存的目标" } });
     fireEvent.click(screen.getByRole("button", { name: "保存目标" }));
@@ -750,13 +817,14 @@ describe("Together-thinking P3 recovery and source visibility", () => {
     vi.mocked(api.get).mockResolvedValueOnce(compared()).mockResolvedValueOnce(latest);
     vi.mocked(api.mutate).mockRejectedValueOnce(new Error("比较版本冲突，请重新读取。"));
     render(<ReflectionThinkingMatters api={api} mode="compare_directions" />);
-    await openProgress();
+    await openProgress("比较细节与取舍");
     fireEvent.click(await screen.findByRole("button", { name: "编辑方案比较" }));
     fireEvent.change(screen.getByLabelText("方案 1 名称"), { target: { value: "尚未保存的方案草稿" } });
     fireEvent.click(screen.getByRole("button", { name: "保存方案比较" }));
     fireEvent.click(await screen.findByRole("button", { name: "重新读取进展" }));
     await openProgress();
-    await screen.findByRole("heading", { name: "其他页面已改名" });
+    const refreshedOption = await screen.findByRole("article", { name: "方案：其他页面已改名" });
+    expect(within(refreshedOption).getByRole("heading", { name: "其他页面已改名" })).toBeVisible();
     expect(screen.getByLabelText("方案 1 名称")).toHaveValue("尚未保存的方案草稿");
     expect(screen.getByRole("button", { name: "保存方案比较" })).toBeDisabled();
     expect(screen.getByText("比较已更新，当前草稿已保留。请取消编辑，再核对最新方案。")).toBeVisible();
@@ -769,14 +837,14 @@ describe("Together-thinking P3 recovery and source visibility", () => {
     const finish = new Map<string, (view: ThinkingMatterView) => void>();
     vi.mocked(api.get).mockImplementation(id => new Promise(resolve => { finish.set(id, resolve); }));
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
-    await screen.findByText("选择已有事项，或新建一件事");
+    await screen.findByRole("heading", { level: 1, name: "正在想的事" });
     const select = screen.getByLabelText("选择正在想的事");
     act(() => { fireEvent.change(select, { target: { value: "matter_1" } }); fireEvent.change(select, { target: { value: "matter_2" } }); });
     expect(api.get).toHaveBeenCalledTimes(2);
     await act(async () => finish.get("matter_2")!(second));
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "选择正在想的事" })).toHaveValue("matter_2"));
+    await waitFor(() => expect(screen.getByLabelText("选择正在想的事")).toHaveValue("matter_2"));
     await act(async () => finish.get("matter_1")!(first));
-    expect(screen.getByRole("combobox", { name: "选择正在想的事" })).toHaveValue("matter_2");
+    expect(screen.getByLabelText("选择正在想的事")).toHaveValue("matter_2");
     expect(new URL(window.location.href).searchParams.get("matter")).toBe("matter_2");
     expect(api.turn).not.toHaveBeenCalled();
   });
@@ -802,7 +870,7 @@ describe("Together-thinking P3 recovery and source visibility", () => {
       data: { linkedSourceAvailability: [{ sourceId: "card_1", kind: "card", version: status === "mismatch" ? "version_old" : "version_live", status: status === "mismatch" ? "available" : status }] } });
     const api = client(view);
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
-    await openProgress();
+    await openProgress("查看资料范围");
     const section = await screen.findByRole("region", { name: "明确关联的卡片" });
     if (status === "available") expect(within(section).getByRole("link", { name: "日常卡片 1" })).toHaveAttribute("href", "/reflection/cards/card_1?fromThinkMatter=matter_1");
     else {
@@ -835,12 +903,12 @@ describe("Together-thinking P3 recovery and source visibility", () => {
       data: { previousChoice: { status: "undecided", optionId: null }, choice: view.matter.userChoice } });
     const api = client(view);
     render(<ReflectionThinkingMatters api={api} mode="compare_directions" />);
-    await openProgress();
+    await openProgress("比较细节与取舍");
     await screen.findByRole("region", { name: "方案比较" });
     for (const option of view.matter.comparison!.options) {
       const section = screen.getByRole("article", { name: `方案：${option.name}` });
       for (const prefix of ["倾向", "选择", "暂不考虑"]) {
-        const button = within(section).getByRole("button", { name: `${prefix}：${option.name}` });
+        const button = screen.getByRole("button", { name: `${prefix}：${option.name}` });
         expect(button).toBeDisabled(); fireEvent.click(button);
       }
       expect(section).toHaveTextContent(status === "corrected" ? "此前解释已被修正，暂不可选择。" : "来源已失效，暂不可选择。");
@@ -856,6 +924,36 @@ describe("Together-thinking P3 recovery and source visibility", () => {
 
 describe("Together-thinking chat layout", () => {
   beforeEach(() => { window.history.replaceState({}, "", "/reflection/think"); });
+
+  it("restores separate new and existing matter drafts and discussion modes without sending either", async () => {
+    const api = client();
+    function Workspace() {
+      const [mode, setMode] = useState<ThinkingMatterView["matter"]["mode"]>("brainstorm");
+      return <ReflectionThinkingMatters api={api} accountKey="separate-draft-test" mode={mode} onModeChange={setMode}
+        modePicker={<select aria-label="讨论方式" value={mode} onChange={event => setMode(event.target.value as typeof mode)}>
+          <option value="brainstorm">一起找思路</option><option value="compare_directions">比较几个方向</option>
+        </select>} />;
+    }
+    render(<Workspace />);
+    const existing = await screen.findByLabelText("继续一起想");
+    fireEvent.change(existing, { target: { value: "原事项的补充" } });
+    const newMatter = screen.getByRole("button", { name: "新建一件事" });
+    fireEvent.click(newMatter);
+    const newDraft = await screen.findByLabelText("你正在想什么");
+    expect(newDraft).toHaveValue("");
+    fireEvent.change(newDraft, { target: { value: "新事项尚未发送" } });
+    fireEvent.change(screen.getByLabelText("讨论方式"), { target: { value: "compare_directions" } });
+    fireEvent.click(screen.getByText("切换事项", { selector: "summary" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "选择正在想的事" }), { target: { value: "matter_1" } });
+    expect(await screen.findByLabelText("继续一起想")).toHaveValue("原事项的补充");
+    expect(screen.getByLabelText("讨论方式")).toHaveValue("brainstorm");
+    fireEvent.click(newMatter);
+    expect(await screen.findByLabelText("你正在想什么")).toHaveValue("新事项尚未发送");
+    expect(screen.getByLabelText("讨论方式")).toHaveValue("compare_directions");
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.turn).not.toHaveBeenCalled();
+    expect(api.mutate).not.toHaveBeenCalled();
+  });
 
   it("keeps IME confirmation and a newline local, then binds Enter to one turn and protects the next draft", async () => {
     const api = client();
@@ -907,7 +1005,7 @@ describe("Together-thinking chat layout", () => {
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
     const input = await screen.findByLabelText("继续一起想");
     fireEvent.change(input, { target: { value: "这个范围够吗？" } });
-    await openProgress(); fireEvent.click(screen.getByLabelText("允许按需参考我的日常卡片和记忆"));
+    await openProgress("查看资料范围"); fireEvent.click(screen.getByLabelText("允许按需参考我的日常卡片和记忆"));
     await screen.findByText("资料范围尚待核对。");
     expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "重新读取进展" }));
@@ -929,7 +1027,7 @@ describe("Together-thinking chat layout", () => {
     let settle!: (value: ThinkingMatterView) => void;
     vi.mocked(api.get).mockImplementation(id => id === "matter_1" ? new Promise(resolve => { settle = resolve; }) : Promise.resolve(b));
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
-    await screen.findByText("选择已有事项，或新建一件事");
+    await screen.findByRole("heading", { level: 1, name: "正在想的事" });
     const picker = screen.getByLabelText("选择正在想的事");
     fireEvent.change(picker, { target: { value: "matter_1" } });
     fireEvent.change(picker, { target: { value: "matter_2" } });
@@ -939,21 +1037,21 @@ describe("Together-thinking chat layout", () => {
     expect(within(screen.getByRole("log")).queryByText(a.events[1].text)).not.toBeInTheDocument();
   });
 
-  it("keeps the main view focused on chat and renders each proposal once beside its assistant reply", async () => {
+  it("keeps the topic and conversation visible and renders all open proposals once inside progress", async () => {
     const view = saved();
     view.matter.suggestions.push({ ...view.matter.suggestions[0], id: "orphan_proposal", sourceEventId: "earlier_reply", text: "另一条可选建议" });
     const api = client(view);
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
     const log = await screen.findByRole("log", { name: "这件事的对话" });
     await within(log).findByText("可以先用一个最小页面试试。");
-    expect(screen.queryByRole("heading", { name: view.matter.question })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: view.matter.question })).toBeVisible();
     expect(screen.queryByRole("region", { name: "当前理解" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "方案比较" })).not.toBeInTheDocument();
     expect(log).not.toContainElement(screen.getByLabelText("继续一起想"));
-    const assistant = within(log).getByText("可以先用一个最小页面试试。").closest("article")!;
-    expect(within(assistant).getByRole("button", { name: "采纳这一步" })).toBeVisible();
-    expect(within(log).getAllByRole("button", { name: "采纳这一步" })).toHaveLength(2);
-    expect(within(log).getAllByText("另一条可选建议")).toHaveLength(1);
+    expect(within(log).queryByRole("button", { name: "采纳这一步" })).not.toBeInTheDocument();
+    const drawer = await openProgress();
+    expect(within(drawer).getAllByRole("button", { name: "采纳这一步" })).toHaveLength(2);
+    expect(within(drawer).getAllByText("另一条可选建议")).toHaveLength(1);
     expect(api.mutate).not.toHaveBeenCalled(); expect(api.turn).not.toHaveBeenCalled();
   });
 
@@ -962,7 +1060,7 @@ describe("Together-thinking chat layout", () => {
     render(<ReflectionThinkingMatters api={api} mode="compare_directions" />);
     const chat = await screen.findByLabelText("继续一起想");
     fireEvent.change(chat, { target: { value: "还没有发出的讨论" } });
-    await openProgress();
+    await openProgress("当前理解与目标", "比较细节与取舍");
     fireEvent.click(screen.getByRole("button", { name: "修改目标" }));
     const goal = screen.getByLabelText("当前目标"); goal.focus();
     fireEvent.change(goal, { target: { value: "保留这段目标草稿" } });
@@ -1003,7 +1101,7 @@ describe("Together-thinking chat layout", () => {
     if (operation === "link") vi.mocked(api.linkCard).mockRejectedValueOnce(failure);
     else vi.mocked(api.unlinkCard).mockRejectedValueOnce(failure);
     render(<ReflectionThinkingMatters api={api} cardApi={cardApi()} mode="brainstorm" />);
-    await screen.findByRole("dialog", { name: "进展与资料" });
+    await screen.findByRole("dialog", { name: "进展" });
     const draft = await screen.findByLabelText("继续一起想");
     closeProgress(); fireEvent.change(draft, { target: { value: "保留未发送的补充" } });
     await openProgress();
@@ -1012,7 +1110,7 @@ describe("Together-thinking chat layout", () => {
       fireEvent.click(screen.getByRole("button", { name: "关联到这件事" }));
     } else fireEvent.click(screen.getByRole("button", { name: "取消关联卡片 1" }));
     expect(await screen.findByText(failure.message)).toBeVisible();
-    expect(screen.queryByRole("dialog", { name: "进展与资料" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "进展" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重新读取进展" })).toBeVisible();
     expect(draft).toHaveValue("保留未发送的补充");
     expect(api.turn).not.toHaveBeenCalled();
@@ -1046,13 +1144,19 @@ describe("Together-thinking chat layout", () => {
 
   it("follows a new reply near the bottom and resets that behavior when switching matters", async () => {
     const first = saved(), second = saved(); second.matter.id = "matter_2"; second.matter.question = "另一件事";
+    second.events.push({ ...second.events[0], id: "second_question", ordinal: 2 }, { ...second.events[1], id: "second_reply", ordinal: 3 });
     const api = client(first); vi.mocked(api.list).mockResolvedValue([first.matter, second.matter]);
     vi.mocked(api.get).mockImplementation(async id => structuredClone(id === "matter_2" ? second : first));
     render(<ReflectionThinkingMatters api={api} mode="brainstorm" />);
-    await screen.findByText("选择已有事项，或新建一件事");
+    await screen.findByRole("heading", { level: 1, name: "正在想的事" });
     const select = screen.getByLabelText("选择正在想的事");
+    const initialViewport = screen.getByRole("log", { name: "这件事的对话" });
+    Object.defineProperty(initialViewport, "scrollTo", { configurable: true, value: vi.fn() });
+    initialViewport.scrollTop = 60;
     fireEvent.change(select, { target: { value: "matter_1" } });
     await screen.findByLabelText("继续一起想");
+    await waitFor(() => expect(initialViewport.scrollTop).toBe(0));
+    expect(initialViewport.scrollTo).not.toHaveBeenCalled();
     const viewport = screen.getByRole("log", { name: "这件事的对话" });
     Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 200 });
     Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 600 });

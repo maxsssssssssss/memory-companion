@@ -10,6 +10,8 @@ import type {
 } from "@/lib/domain/daily-reflection-return";
 
 import { DailyReflectionReturn } from "./daily-reflection-return";
+import { DailyReflectionApiError } from "@/lib/client/daily-reflection-api";
+import { ReturnReadingHandoff } from "./return-reading-handoff";
 import { ReflectionAiReviewProvider } from "./reflection-ai-review-provider";
 import { consumeCaptureContextIntent } from "./reflection-capture-intent";
 
@@ -189,20 +191,23 @@ describe("DailyReflectionReturn", () => {
     const opening = screen.getByRole("region", { name: "仍值得继续" });
     const prompt = screen.getByRole("region", { name: "现在是否有变化" });
     expect(within(opening).getByRole("heading", { name: "继续完成复盘" })).toBeVisible();
-    expect(within(prompt).getByText("回看提问")).toBeVisible();
     expect(within(prompt).queryByRole("blockquote")).not.toBeInTheDocument();
+    fireEvent.click(within(prompt).getByRole("button", { name: /查看来源/u }));
+    expect(within(prompt).getByText("回看提问")).toBeVisible();
     const discuss = within(prompt).getByRole("link", { name: "一起想" });
     const handoff = new URL(discuss.getAttribute("href")!, "http://localhost");
     expect(handoff.pathname).toBe("/reflection/think");
     expect(handoff.searchParams.get("returnDate")).toBe("2026-08-24");
     expect(handoff.searchParams.get("returnScope")).toBe("daily");
     expect(handoff.searchParams.get("returnEntry")).toBeTruthy();
+    expect(within(prompt).queryByRole("link", { name: "继续记录" })).not.toBeInTheDocument();
+    fireEvent.click(within(prompt).getByRole("button", { name: /更多操作/u }));
     const continueLink = within(prompt).getByRole("link", { name: "继续记录" });
     expect(continueLink).toHaveAttribute("href", "/reflection?capture=continue");
+    expect(within(prompt).getByRole("link", { name: "打开原卡片" })).toHaveAttribute("href", "/reflection/cards/card_prompt?fromReturn=daily");
     continueLink.addEventListener("click", (event) => event.preventDefault(), { once: true });
     fireEvent.click(continueLink);
     expect(consumeCaptureContextIntent("local")).toBe("确认最近变化：你之前提到这件事，现在情况有变化吗？");
-    expect(within(prompt).getByRole("link", { name: "打开原卡片" })).toHaveAttribute("href", "/reflection/cards/card_prompt");
     expect(client.getDailyReturn).toHaveBeenCalledWith({}, expect.any(AbortSignal));
     expect(client.getWeeklyReflection).not.toHaveBeenCalled();
   });
@@ -300,12 +305,13 @@ describe("DailyReflectionReturn", () => {
     renderReturn(<DailyReflectionReturn initialScope="weekly" api={api(undefined, Promise.resolve(weeklyResponse({ repeatedThemes: [theme] })))} />);
     const group = await screen.findByRole("region", { name: "反复出现的主题" });
     const row = within(group);
-    expect(row.getByText("规则归纳")).toBeVisible();
+    fireEvent.click(row.getByRole("button", { name: /更多操作/u }));
     expect(row.queryByRole("link", { name: "打开原卡片" })).not.toBeInTheDocument();
     const trigger = row.getByRole("button", { name: "查看来源 · 2 段" });
     for (let cycle = 0; cycle < 3; cycle++) {
       fireEvent.click(trigger);
       expect(trigger).toHaveAttribute("aria-expanded", "true");
+      expect(row.getByText("规则归纳")).toBeVisible();
       expect(row.getAllByRole("link", { name: "查看录音文字" }).map((a) => a.getAttribute("href"))).toEqual([
         "/reflection/sessions/reflection_1?segment=segment_card_theme&fromReturn=weekly",
         "/reflection/sessions/reflection_2?segment=segment_card_other&fromReturn=weekly"
@@ -363,6 +369,49 @@ describe("DailyReflectionReturn", () => {
     expect(screen.queryByText("不应展示")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "近七天" }));
     expect(await screen.findByText("这段时间暂无回看线索")).toBeVisible();
+  });
+
+  it("only looks up AI state when an existing journal history entry is restored", async () => {
+    window.history.replaceState({ dailyBriefReturnOpened: true }, "", "/reflection/reflect?scope=daily");
+    const reviewApi = { ...quietAiReviewApi, get: vi.fn(async () => ({
+      schemaVersion: 1 as const, scope: "daily" as const, referenceDate: "2026-08-24", exposureMode: "on" as const,
+      review: null
+    })), ensure: vi.fn() };
+    render(<ReflectionAiReviewProvider accountId="owner" api={reviewApi}>
+      <DailyReflectionReturn accountId="owner" initialScope="daily" api={api()} />
+    </ReflectionAiReviewProvider>);
+    await screen.findByText("还没有 AI 深度回看");
+    expect(reviewApi.ensure).not.toHaveBeenCalled();
+  });
+
+  it("keeps the read surface while returning from an original Card, focuses More and drops inaccessible material", async () => {
+    let rejectRead!: (reason: Error) => void;
+    const slow = new Promise<DailyReflectionDailyReturnResponse>((_, reject) => { rejectRead = reject; });
+    const read = vi.fn().mockResolvedValueOnce(dailyResponse()).mockReturnValueOnce(slow);
+    const client = { ...api(), getDailyReturn: read };
+    const tree = (atReturn: boolean) => <ReflectionAiReviewProvider accountId="reader" api={quietAiReviewApi}>
+      <ReturnReadingHandoff>{atReturn
+        ? <DailyReflectionReturn accountId="reader" api={client} />
+        : <div>原卡片</div>}</ReturnReadingHandoff>
+    </ReflectionAiReviewProvider>;
+    const view = render(tree(true));
+    const group = () => within(screen.getByRole("region", { name: "现在是否有变化" }));
+    await screen.findByRole("heading", { name: "继续完成复盘" });
+    fireEvent.click(group().getByRole("button", { name: /查看来源/u }));
+    fireEvent.click(group().getByRole("button", { name: /更多操作/u }));
+    document.addEventListener("click", event => event.preventDefault(), { once: true });
+    fireEvent.click(group().getByRole("link", { name: "打开原卡片" }));
+    view.rerender(tree(false));
+    view.rerender(tree(true));
+    expect(group().getByRole("button", { name: /查看来源/u })).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(group().getByRole("button", { name: /更多操作/u })).toHaveFocus());
+    expect(group().queryByRole("link", { name: "打开原卡片" })).toBeNull();
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent("正在读取今日回顾");
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => { rejectRead(new DailyReflectionApiError(403, "permission_denied")); await slow.catch(() => {}); });
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "继续完成复盘" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "查看录音文字" })).toBeNull();
   });
 
   it("retries only the failed scope and restores focus to the same scope heading", async () => {

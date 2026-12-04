@@ -194,6 +194,25 @@ afterEach(() => {
 
 describe("DailyReflectionCardLibrary", () => {
   it.each([
+    { origin: { kind: "return", scope: "weekly", endDate: "2026-08-24" } as const, label: "返回回看", query: "fromReturn=weekly&endDate=2026-08-24" },
+    { origin: { kind: "matter", id: "matter_1" } as const, label: "返回一起想", query: "fromThinkMatter=matter_1" },
+  ])("preserves the $label route through card quotes and closing", async ({ origin, label, query }) => {
+    const api = testApi(vi.fn(), {
+      listWorkingCards: vi.fn(async () => listResponse([card()])),
+      getWorkingCard: vi.fn(async () => detail())
+    });
+    const back = vi.fn();
+    window.history.replaceState({}, "", "/reflection/cards/card_1?" + query);
+    render(<DailyReflectionCardLibrary api={api} initialCardId="card_1" origin={origin} onReturnToOrigin={back} />);
+    const reader = within(await findReader(card().title));
+    fireEvent.click(await reader.findByRole("button", { name: /查看原话/u }));
+    expect(reader.getByRole("link", { name: "查看完整文字稿" })).toHaveAttribute("href",
+      "/reflection/sessions/reflection_1?segment=segment_1&fromCard=card_1&" + query);
+    fireEvent.click(reader.getByRole("button", { name: label }));
+    expect(back).toHaveBeenCalledOnce();
+  });
+
+  it.each([
     ["source_review_pending", /来源复盘待确认/u],
     ["source_review_excluded", /未列入来源复盘的长期使用范围/u]
   ] as const)("explains %s without attempting authorization and links the matching source", async (reason, copy) => {

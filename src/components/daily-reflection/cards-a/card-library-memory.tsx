@@ -44,14 +44,15 @@ const eligibilityCopy = {
 type PendingProposal = { proposalId: string; expectedVersion: number; cardVersion: number };
 type MemoryRead = { data?: DailyReflectionWorkingCardMemoryLookupResponse; error?: string; loading: boolean };
 
-import { keepThinkOrigin, type ThinkOrigin } from "../thinking-source-origin";
+import { keepCardOrigin, type CardOrigin } from "../return-source-origin";
+import { useReturnReadingHandoff } from "../return-reading-handoff";
 
-export function CardLibraryMemory({ api, card, thinkOrigin, onChange, onAuthError, onSourceReview, restoreSourceFocus }: Readonly<{
+export function CardLibraryMemory({ api, card, origin, onChange, onAuthError, onSourceReview, restoreSourceFocus }: Readonly<{
   api: DailyReflectionApi;
   card: DailyReflectionWorkingCardDetailView;
   onChange(): Promise<unknown>;
   onAuthError?: (cause: unknown) => boolean;
-  thinkOrigin?: ThinkOrigin;
+  origin?: CardOrigin;
   onSourceReview(event: MouseEvent<HTMLAnchorElement>): void;
   restoreSourceFocus?: boolean;
 }>) {
@@ -193,8 +194,10 @@ export function CardLibraryMemory({ api, card, thinkOrigin, onChange, onAuthErro
     if (mounted.current && checked && message?.reviewRevoke) setMessage(undefined);
   }
 
+  const returnHandoff = useReturnReadingHandoff();
   async function remember() {
     if (!canRemember || operation.current || ownerRequired || !allAcknowledged) return;
+    if (returnHandoff) returnHandoff.current = null;
     returnToStatus.current = true;
     operation.current = true;
     setBusy(true);
@@ -264,6 +267,7 @@ export function CardLibraryMemory({ api, card, thinkOrigin, onChange, onAuthErro
 
   async function revoke() {
     if (!canRevoke || operation.current) return;
+    if (returnHandoff) returnHandoff.current = null;
     returnToStatus.current = true;
     operation.current = true;
     setBusy(true);
@@ -309,7 +313,7 @@ export function CardLibraryMemory({ api, card, thinkOrigin, onChange, onAuthErro
     </div>
     {(reviewSource || canRevoke || canRemember || needsRead) && <div className={styles.memoryControls}>
       {reviewSource && <Link data-memory-action className={styles.memoryAction} prefetch={false}
-        href={keepThinkOrigin(`${reflectionSessionPath(reviewSource)}?fromCard=${encodeURIComponent(card.id)}`, thinkOrigin)} onClick={onSourceReview}>查看来源复盘 <CardIcon name="arrow" /></Link>}
+        href={keepCardOrigin(`${reflectionSessionPath(reviewSource)}?fromCard=${encodeURIComponent(card.id)}`, origin)} onClick={onSourceReview}>查看来源复盘 <CardIcon name="arrow" /></Link>}
       {canRemember && <button data-memory-action className={styles.memoryAction} type="button" disabled={busy}
         onClick={() => setDialog("remember")}>{requirements.length ? "继续确认" : "长期记住"} <CardIcon name="arrow" /></button>}
       {canRevoke && <button data-memory-action className={styles.memoryAction} type="button" disabled={busy}

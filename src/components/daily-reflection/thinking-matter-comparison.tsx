@@ -1,9 +1,10 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, type RefObject, useEffect, useState } from "react";
 import type { ThinkingMatterComparisonInput, ThinkingMatterMutation, ThinkingMatterView } from "@/lib/domain/reflection-thinking-matter";
 
 import styles from "./daily-reflection.module.css";
+import look from "./thinking-progress-drawer.module.css";
 
 function operationKey() { return `thinking-${crypto.randomUUID()}`; }
 function formatUpdated(value: string) { return new Date(value).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }); }
@@ -17,19 +18,22 @@ function lines(value: string) { return [...new Set(value.split(/\r?\n/u).map(lin
 
 type Editor = { version: number; question?: string; dimensions?: string; added: number; changes: Record<string, Partial<Omit<OptionDraft, "id">>> };
 type Draft = { editor?: Editor; reason?: string };
+export type ThinkingComparisonDraftMemory = { account: string; matter: string; draft: Draft };
 function readDraft(key?: string): Draft {
   if (!key) return {};
   try { return JSON.parse(sessionStorage.getItem(key) ?? "{}") ?? {}; } catch { return {}; }
 }
 
-export function ThinkingComparison({ view, busy, onMutate, accountKey }: {
+export function ThinkingComparison({ view, busy, onMutate, accountKey, memory }: {
+  memory: RefObject<ThinkingComparisonDraftMemory | null>;
   view: ThinkingMatterView; busy: boolean; accountKey?: string; onMutate(input: ThinkingMatterMutation): Promise<boolean>;
 }) {
   const { matter, events } = view;
   const comparison = matter.comparison;
   const choice = matter.userChoice;
   const key = accountKey ? `reflection:think:comparison:${encodeURIComponent(accountKey)}:${encodeURIComponent(matter.id)}` : undefined;
-  const [draft, setDraft] = useState<Draft>(() => readDraft(key));
+  const [draft, setDraft] = useState<Draft>(() => memory.current?.account === matter.accountId && memory.current.matter === matter.id
+    ? memory.current.draft : readDraft(key));
   const editor = draft.editor;
   const editing = Boolean(editor);
   const editVersion = editor?.version ?? matter.version;
@@ -42,12 +46,13 @@ export function ThinkingComparison({ view, busy, onMutate, accountKey }: {
     .map((option, index) => ({ ...option, ...editor?.changes?.[option.id ?? `new-${index}`] }));
   const [formError, setFormError] = useState<string | null>(null);
   useEffect(() => {
+    memory.current = { account: matter.accountId, matter: matter.id, draft };
     if (!key) return;
     try {
       if (draft.editor || draft.reason !== undefined) sessionStorage.setItem(key, JSON.stringify(draft));
       else sessionStorage.removeItem(key);
     } catch { /* The current form remains editable with storage disabled. */ }
-  }, [draft, key]);
+  }, [draft, key, matter.accountId, matter.id, memory]);
   const nameFor = (id: string | null) => comparison?.options.find(option => option.id === id)?.name ?? "此前方案";
   const changes = events.filter(event => ["choice_changed", "comparison_edited", "corrected"].includes(event.kind));
   function describeChoice(value: unknown) {
@@ -95,35 +100,66 @@ export function ThinkingComparison({ view, busy, onMutate, accountKey }: {
     }
   }
 
-  return <section aria-label="方案比较" tabIndex={-1} data-progress="comparison" className={styles.thinkingComparison}>
-    <div className={styles.thinkingMatterSectionTitle}><h3>方案比较</h3><button className={styles.secondaryButton} disabled={busy} onClick={startEdit} type="button">编辑方案比较</button></div>
-    {comparison ? <>
-      <h4>{comparison.question}</h4>
-      {comparison.dimensions.length ? <p className={styles.thinkingComparisonDimensions}>这次关注：{comparison.dimensions.join(" · ")}</p> : null}
-      {comparison.recommendation ? <aside aria-label="助手的建议" className={styles.thinkingComparisonRecommendation}>
-        <strong>助手的建议{comparison.recommendation.optionId ? `：${nameFor(comparison.recommendation.optionId)}` : ""}</strong>
-        <p>{comparison.recommendation.text}</p>
-      </aside> : null}
-      <p className={styles.thinkingChoiceState} data-think-receipt="choice">你的选择：{choice.status === "undecided" ? "暂不决定" : `${choice.status === "leaning" ? "更倾向" : "已选择"}${nameFor(choice.optionId)}`}{choice.reason ? `；原因：${choice.reason}` : ""}</p>
-      {choice.rejectedIds.length ? <p className={styles.thinkingComparisonDimensions}>暂不考虑：{choice.rejectedIds.map(id => nameFor(id)).join("、")}</p> : null}
-      <label className={styles.thinkingChoiceReason}>取舍原因（可不填）<textarea disabled={busy} maxLength={8000} onChange={event => setDraft({ ...draft, reason: event.target.value })} rows={2} value={reason} /></label>
-      <div className={styles.thinkingComparisonOptions}>{comparison.options.map(option => {
-        const interpretationStatus = events.find(event => event.id === option.sourceEventId)?.data.interpretationStatus;
-        const unavailable = interpretationStatus === "unavailable" || interpretationStatus === "corrected";
-        return <article aria-label={`方案：${option.name}`} key={option.id}>
-        <h4>{option.name}</h4>{option.content ? <p>{option.content}</p> : null}
-        {unavailable ? <p className={styles.thinkingSourceUnavailable}>{interpretationStatus === "corrected" ? "此前解释已被修正，暂不可选择。" : "来源已失效，暂不可选择。"}可以根据你现在的表达重新记录比较。</p> : null}
-        <dl>{([ ["reasons", "可以考虑的理由"], ["limits", "适用前提与局限"], ["costs", "需要付出的代价"], ["unknowns", "还不知道的事"] ] as const).map(([field, label]) => option[field].length ? <div key={field}><dt>{label}</dt><dd><ul>{option[field].map((point, index) => <li key={`${index}-${point}`}>{point}</li>)}</ul></dd></div> : null)}</dl>
-        <div className={styles.thinkingMatterActions}>
-          <button className={styles.secondaryButton} aria-label={`倾向：${option.name}`} aria-pressed={choice.status === "leaning" && choice.optionId === option.id} disabled={busy || unavailable} onClick={() => void recordChoice("leaning", option.id, choice.rejectedIds.filter(id => id !== option.id))} type="button">倾向这个方案</button>
-          <button className={styles.primaryButton} aria-label={`选择：${option.name}`} aria-pressed={choice.status === "selected" && choice.optionId === option.id} disabled={busy || unavailable} onClick={() => void recordChoice("selected", option.id, choice.rejectedIds.filter(id => id !== option.id))} type="button">{choice.status === "selected" && choice.optionId === option.id ? "已选择" : "选择这个方案"}</button>
-          <button className={styles.secondaryButton} aria-label={`暂不考虑：${option.name}`} aria-pressed={choice.rejectedIds.includes(option.id)} disabled={busy || unavailable} onClick={() => void recordChoice(choice.optionId === option.id ? "undecided" : choice.status, choice.optionId === option.id ? null : choice.optionId, [...new Set([...choice.rejectedIds, option.id])])} type="button">暂不考虑</button>
-        </div>
-      </article>;
-      })}</div>
-      <button className={styles.secondaryButton} disabled={busy} onClick={() => void recordChoice("undecided", null)} type="button">暂不决定</button>
-    </> : <p className={styles.thinkingComparisonDimensions}>需要比较几个方向时，可以在对话中提出，也可以自己记下方案。</p>}
+  function unavailableOption(sourceId: string) {
+    const state = events.find(event => event.id === sourceId)?.data.interpretationStatus;
+    return state === "corrected" || state === "unavailable" ? state : null;
+  }
 
+  const choiceHistory = changes.length ? <details data-section="choices" className={styles.thinkingMatterHistoryDetails}><summary>查看取舍变化记录</summary><ol>{changes.map(event => <li key={event.id}><time dateTime={event.createdAt}>{formatUpdated(event.createdAt)}</time>
+    {event.kind === "choice_changed" && describeChoice(event.data.choice) ? <p>{describeChoice(event.data.previousChoice) ?? "此前尚未记录"} → {describeChoice(event.data.choice)}</p> : null}
+    <p>{event.text}</p>{typeof event.data.reason === "string" && event.data.reason && !event.text.includes(event.data.reason) ? <p>原因：{event.data.reason}</p> : null}</li>)}</ol></details> : null;
+
+  return <section aria-label="方案比较" tabIndex={-1} data-progress="comparison" className={look.comparison}>
+    <h3>方案比较</h3>
+    {comparison ? <>
+      {comparison.question !== matter.question && <p>{comparison.question}</p>}
+      <div className={look.options}>{comparison.options.map(option => {
+        const unavailable = unavailableOption(option.sourceEventId);
+        const selected = choice.status === "selected" && choice.optionId === option.id;
+        return <article aria-label={`方案：${option.name}`} key={option.id} className={look.option}
+          data-selected={selected} data-think-receipt={selected ? "choice" : undefined}>
+          <h4>{option.name}</h4>
+          {option.content && <p>{option.content}</p>}
+          {unavailable && <p className={styles.thinkingSourceUnavailable}>{unavailable === "corrected" ? "此前解释已被修正，暂不可选择。" : "来源已失效，暂不可选择。"}可以根据你现在的表达重新记录比较。</p>}
+          <button className={look.choiceAction} aria-label={`选择：${option.name}`} aria-pressed={selected}
+            disabled={Boolean(unavailable)} aria-disabled={busy || Boolean(unavailable) || selected}
+            onClick={() => {
+              if (!selected && !busy && !unavailable) void recordChoice("selected", option.id, choice.rejectedIds.filter(id => id !== option.id));
+            }} type="button">{selected ? "已选择" : choice.status === "selected" ? "改选这个方案 →" : "选择这个方案 →"}</button>
+          {!selected && choice.optionId === option.id && choice.status === "leaning" && <small>目前倾向</small>}
+          {choice.rejectedIds.includes(option.id) && <small>暂不考虑</small>}
+        </article>;
+      })}</div>
+      <details className={look.moreOptions} data-section="comparison-details">
+        <summary>比较细节与取舍</summary>
+        {comparison.dimensions.length > 0 && <p>这次关注：{comparison.dimensions.join(" · ")}</p>}
+        {comparison.recommendation && <aside aria-label="助手的建议">
+          <strong>助手的建议{comparison.recommendation.optionId ? `：${nameFor(comparison.recommendation.optionId)}` : ""}</strong>
+          <p>{comparison.recommendation.text}</p>
+        </aside>}
+        <p data-think-receipt={choice.status !== "selected" ? "choice" : undefined}>你的选择：{choice.status === "undecided" ? "暂不决定" : `${choice.status === "leaning" ? "更倾向" : "已选择"}${nameFor(choice.optionId)}`}{choice.reason ? `；原因：${choice.reason}` : ""}</p>
+        {choice.rejectedIds.length > 0 && <p>暂不考虑：{choice.rejectedIds.map(id => nameFor(id)).join("、")}</p>}
+        <label className={styles.thinkingChoiceReason}>取舍原因（可不填）<textarea disabled={busy} maxLength={8000} onChange={event => setDraft({ ...draft, reason: event.target.value })} rows={2} value={reason} /></label>
+        {comparison.options.map(option => {
+          const unavailable = unavailableOption(option.sourceEventId);
+          return <div key={option.id} className={look.optionDetails}>
+            <h4>{option.name}</h4>
+            <dl>{([["reasons", "可以考虑的理由"], ["limits", "适用前提与局限"], ["costs", "需要付出的代价"], ["unknowns", "还不知道的事"]] as const).map(([field, label]) => option[field].length ? <div key={field}><dt>{label}</dt><dd><ul>{option[field].map((point, index) => <li key={index}>{point}</li>)}</ul></dd></div> : null)}</dl>
+            <div className={styles.thinkingMatterActions}>
+              <button className={styles.secondaryButton} aria-label={`倾向：${option.name}`} aria-pressed={choice.status === "leaning" && choice.optionId === option.id} disabled={busy || Boolean(unavailable)} onClick={() => void recordChoice("leaning", option.id, choice.rejectedIds.filter(id => id !== option.id))} type="button">倾向这个方案</button>
+              <button className={styles.secondaryButton} aria-label={`暂不考虑：${option.name}`} aria-pressed={choice.rejectedIds.includes(option.id)} disabled={busy || Boolean(unavailable)} onClick={() => void recordChoice(choice.optionId === option.id ? "undecided" : choice.status, choice.optionId === option.id ? null : choice.optionId, [...new Set([...choice.rejectedIds, option.id])])} type="button">暂不考虑</button>
+            </div>
+          </div>;
+        })}
+        <div className={styles.thinkingMatterActions}>
+          <button className={styles.secondaryButton} disabled={busy} onClick={() => void recordChoice("undecided", null)} type="button">暂不决定</button>
+          <button className={styles.secondaryButton} disabled={busy} onClick={startEdit} type="button">编辑方案比较</button>
+        </div>
+        {choiceHistory}
+      </details>
+    </> : <button data-subtle-action="" disabled={busy} onClick={startEdit} type="button">编辑方案比较</button>}
+
+    {!comparison && choiceHistory}
     {editing ? <form className={styles.thinkingComparisonEditor} onSubmit={event => void saveComparison(event)}>
       <label>比较问题<input disabled={busy} maxLength={8000} onChange={event => patchEditor({ question: event.target.value })} value={question} /></label>
       <label>比较关注点（每行一个）<textarea disabled={busy} maxLength={4000} onChange={event => patchEditor({ dimensions: event.target.value })} rows={3} value={dimensions} /></label>
@@ -138,8 +174,6 @@ export function ThinkingComparison({ view, busy, onMutate, accountKey }: {
       <div className={styles.thinkingMatterActions}><button className={styles.secondaryButton} disabled={busy || options.length >= 12} onClick={() => patchEditor({ added: (editor?.added ?? 0) + 1 })} type="button">新增方案</button>
         <button className={styles.primaryButton} disabled={busy || editVersion !== matter.version} type="submit">保存方案比较</button><button className={styles.secondaryButton} disabled={busy} onClick={closeEditor} type="button">取消编辑比较</button></div>
     </form> : null}
-    {changes.length ? <details data-section="choices" className={styles.thinkingMatterHistoryDetails}><summary>查看取舍变化记录</summary><ol>{changes.map(event => <li key={event.id}><time dateTime={event.createdAt}>{formatUpdated(event.createdAt)}</time>
-      {event.kind === "choice_changed" && describeChoice(event.data.choice) ? <p>{describeChoice(event.data.previousChoice) ?? "此前尚未记录"} → {describeChoice(event.data.choice)}</p> : null}
-      <p>{event.text}</p>{typeof event.data.reason === "string" && event.data.reason && !event.text.includes(event.data.reason) ? <p>原因：{event.data.reason}</p> : null}</li>)}</ol></details> : null}
+
   </section>;
 }
