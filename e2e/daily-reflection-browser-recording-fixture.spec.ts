@@ -1,3 +1,4 @@
+import { loginReflectionFixture, expectReadingResult, openEvidenceTranscript, showAllReadingEntries } from "./reflection-reading-fixture-helpers";
 import {
   expect,
   request as playwrightRequest,
@@ -49,6 +50,7 @@ type DailyReflectionDetail = {
   } | null;
   effectiveOrigin: string | null;
   segments: Array<{ id: string; uploadId: string; text: string }>;
+  cards: Array<{ id: string; reviewStatus: string }>;
   candidates: Array<{
     id: string;
     status: string;
@@ -182,8 +184,11 @@ async function installFakeRecorder(
     const getUserMedia = async (constraints: MediaStreamConstraints) => {
       audit.getUserMediaCalls.push(JSON.parse(JSON.stringify(constraints)) as unknown);
       let readyState: "live" | "ended" = "live";
+      const trackEvents = new EventTarget();
       const track = {
         kind: "audio",
+        addEventListener: trackEvents.addEventListener.bind(trackEvents),
+        removeEventListener: trackEvents.removeEventListener.bind(trackEvents),
         get readyState() {
           return readyState;
         },
@@ -191,6 +196,7 @@ async function installFakeRecorder(
           if (readyState === "ended") return;
           readyState = "ended";
           audit.trackStopCalls += 1;
+          trackEvents.dispatchEvent(new Event("ended"));
         }
       } as unknown as MediaStreamTrack;
       return {
@@ -229,7 +235,7 @@ async function installFakeRecorder(
         if (this.state !== "inactive") throw new DOMException("already recording", "InvalidStateError");
         this.state = "recording";
         audit.startTimeslices.push(timeslice ?? null);
-        this.onstart?.(new Event("start"));
+        queueMicrotask(() => this.onstart?.(new Event("start")));
       }
 
       stop() {
@@ -299,17 +305,6 @@ async function registerFixtureUser(baseURL: string, email: string, name: string)
   }
 }
 
-async function login(page: Page, email: string) {
-  await page.goto("/date-companion");
-  await expect(page.getByRole("heading", {
-    name: "把重要的人和片段，轻轻放在这里。"
-  })).toBeVisible();
-  await page.getByLabel("邮箱").fill(email);
-  await page.getByLabel("密码").fill(password);
-  await page.getByRole("button", { name: "登录" }).click();
-  await expect(page).toHaveURL(/\/date-companion\/modules$/u);
-}
-
 async function listFiles(root: string): Promise<string[]> {
   const entries = await readdir(root, { withFileTypes: true }).catch((error: unknown) => {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
@@ -353,18 +348,6 @@ async function assertRecorderStartContract(page: Page) {
   expect(audit.startTimeslices).toEqual([1_000]);
   expect(audit.stopCalls).toBe(0);
   expect(audit.trackStopCalls).toBe(0);
-}
-
-async function assertSourceJump(page: Page) {
-  const candidates = page.locator(
-    'section[aria-labelledby="daily-reflection-candidates-title"] ol > li'
-  );
-  await candidates.first().getByRole("button", { name: "查看原话" }).click();
-  const transcript = page.getByRole("region", { name: "完整文字稿" });
-  const highlighted = transcript.locator('[data-highlighted="true"]');
-  await expect(highlighted).toHaveCount(1);
-  await expect(highlighted).toBeFocused();
-  expect(await highlighted.getAttribute("data-segment-id")).toBeTruthy();
 }
 
 function quoteIdentifier(value: string) {
@@ -440,7 +423,7 @@ function assertDailyReflectionPersistence(input: {
       review_policy: "required"
     });
     expect(database.prepare(
-      "SELECT COUNT(*) AS count FROM dr_candidates WHERE reflection_id = ? AND account_id = ?"
+      "SELECT COUNT(*) AS count FROM dr_reflection_cards WHERE reflection_id = ? AND account_id = ?"
     ).get(input.receipt.reflectionId, input.accountId)).toEqual({
       count: input.expectedCandidateCount
     });
@@ -569,24 +552,24 @@ async function runBrowserRecordingScenario(input: {
     }
   });
 
-  await login(page, input.email);
+  await loginReflectionFixture(page, input.email, password);
   await page.getByRole("link", { name: /日常复盘/u }).click();
-  await expect(page).toHaveURL(/\/date-companion\/reflection$/u);
-  await expect(page.getByRole("heading", {
-    name: "把一天里值得回看的话，慢慢整理出来。"
-  })).toBeVisible();
-
+  await expect(page).toHaveURL(/\/reflection$/u);
+  await expect(page.getByRole("heading", { name: "开始一段复盘" })).toBeVisible();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.locator("#reflection-j-record").click();
+  await page.getByRole("radio", { name: "我自己的复盘" }).check();
   const pauseTarget = await page.evaluate(() => Date.now() + 60_000);
   await page.clock.pauseAt(pauseTarget);
-  await page.getByRole("button", { name: "开始快速复盘" }).click();
-  await expect(page.getByRole("button", { name: "停止录音" })).toBeVisible();
+  await page.getByRole("button", { name: "开始录音", exact: true }).click();
+  await expect(page.getByRole("button", { name: "结束录音" })).toBeVisible();
   await assertRecorderStartContract(page);
   expect(postRequests).toHaveLength(0);
 
   if (input.profile === "quick_reflection") {
     await page.clock.fastForward(90_000);
     await expect(page.getByLabel("录音时长 01:30")).toBeVisible();
-    await expect(page.getByText("正在记录", { exact: true })).toBeVisible();
+    await expect(page.locator('#today[data-phase="recording"]')).toBeVisible();
     expect((await recorderAudit(page)).stopCalls).toBe(0);
     expect(postRequests).toHaveLength(0);
     await page.screenshot({
@@ -596,20 +579,20 @@ async function runBrowserRecordingScenario(input: {
   } else {
     await page.clock.fastForward(149_000);
     await expect(page.getByLabel("录音时长 02:29")).toBeVisible();
-    await expect(page.getByText("正在记录", { exact: true })).toBeVisible();
+    await expect(page.locator('#today[data-phase="recording"]')).toBeVisible();
     expect((await recorderAudit(page)).stopCalls).toBe(0);
 
     await page.clock.fastForward(1_000);
     await expect(page.getByLabel("录音时长 02:30")).toBeVisible();
     await expect(page.getByText(
-      "已经说了两分半。你可以继续，也可以开始整理。",
+      "你可以继续讲述，也可以结束录音后开始整理。",
       { exact: true }
     )).toBeVisible();
 
     await page.clock.fastForward(30_000);
     await expect(page.getByLabel("录音时长 03:00")).toBeVisible();
     await expect(page.getByText(
-      "已经说了两分半。你可以继续，也可以开始整理。",
+      "你可以继续讲述，也可以结束录音后开始整理。",
       { exact: true }
     )).toBeVisible();
     expect((await recorderAudit(page)).stopCalls).toBe(0);
@@ -617,7 +600,7 @@ async function runBrowserRecordingScenario(input: {
     await page.clock.fastForward(1_000);
     await expect(page.getByLabel("录音时长 03:01")).toBeVisible();
     await expect(page.getByText(
-      "你可以继续说。我会按完整复盘为你整理。",
+      "你可以继续讲述，也可以结束录音后开始整理。",
       { exact: true }
     )).toBeVisible();
     expect((await recorderAudit(page)).stopCalls).toBe(0);
@@ -628,11 +611,9 @@ async function runBrowserRecordingScenario(input: {
     });
   }
 
-  await page.getByRole("button", { name: "停止录音" }).click();
-  await expect(page.getByText("本地录音已准备好", { exact: true })).toBeVisible();
-  await expect(page.getByLabel(
-    `本地录音时长 ${input.profile === "quick_reflection" ? "01:30" : "03:01"}`
-  )).toBeVisible();
+  await page.getByRole("button", { name: "结束录音" }).click();
+  const review = page.getByRole("dialog", { name: "确认这段录音" });
+  await expect(review.getByText(input.profile === "quick_reflection" ? "01:30" : "03:01", { exact: true })).toBeVisible();
   const stoppedAudit = await recorderAudit(page);
   expect(stoppedAudit.stopCalls).toBe(1);
   expect(stoppedAudit.trackStopCalls).toBe(1);
@@ -649,7 +630,7 @@ async function runBrowserRecordingScenario(input: {
     && response.request().method() === "POST"
   ));
   await page.clock.resume();
-  await page.getByRole("button", { name: "提交并开始整理" }).click();
+  await page.getByRole("button", { name: "开始整理" }).click();
   const uploadResponse = await uploadResponsePromise;
   expect(uploadResponse.status()).toBe(201);
   expect(postRequests, "one user submission must produce one real POST").toHaveLength(1);
@@ -659,12 +640,7 @@ async function runBrowserRecordingScenario(input: {
   expect(receipt.reflectionId).toBeTruthy();
   expect(receipt.uploadId).toBeTruthy();
 
-  await expect(page.getByRole("heading", { name: "整理好了，待你确认" }))
-    .toBeVisible({ timeout: 180_000 });
-  await expect(page).toHaveURL(new RegExp(
-    `reflectionId=${encodeURIComponent(receipt.reflectionId)}`,
-    "u"
-  ));
+  await expectReadingResult(page, receipt.reflectionId);
 
   const detailResponse = await page.request.get(
     `/api/daily-reflections/${receipt.reflectionId}`
@@ -692,41 +668,16 @@ async function runBrowserRecordingScenario(input: {
   });
   expect(detail.effectiveOrigin).toBe("user_reflection");
   expect(detail.upload?.id).toBe(receipt.uploadId);
-  expect(detail.segments.length).toBeGreaterThanOrEqual(4);
-  expect(detail.candidates).toHaveLength(expectedCandidateCount);
-  expect(detail.candidates.every((candidate) => candidate.status === "pending")).toBe(true);
+  expect(detail.segments).toHaveLength(expectedCandidateCount);
+  expect(detail.cards).toHaveLength(expectedCandidateCount);
+  expect(detail.cards.every((card) => ["pending", "not_proposed"].includes(card.reviewStatus))).toBe(true);
 
-  const candidateItems = page.locator(
-    'section[aria-labelledby="daily-reflection-candidates-title"] ol > li'
-  );
-  await expect(candidateItems).toHaveCount(3);
-  if (input.profile === "quick_reflection") {
-    await expect(page.getByRole("button", { name: "查看全部" })).toHaveCount(0);
-    await page.screenshot({
-      path: resolve(input.artifactDir, "03-quick-review-pending.png"),
-      fullPage: true
-    });
-    await assertSourceJump(page);
-    await page.screenshot({
-      path: resolve(input.artifactDir, "04-quick-source-jump.png"),
-      fullPage: true
-    });
-  } else {
-    await expect(page.getByRole("button", { name: "查看全部" })).toBeVisible();
-    await page.screenshot({
-      path: resolve(input.artifactDir, "06-full-review-first-three.png"),
-      fullPage: true
-    });
-    await page.getByRole("button", { name: "查看全部" }).click();
-    await expect(candidateItems).toHaveCount(expectedCandidateCount);
-    await expect(page.getByRole("button", { name: "收起" })).toBeVisible();
-    await assertSourceJump(page);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({
-      path: resolve(input.artifactDir, "07-full-expanded-source-mobile-390x844.png"),
-      fullPage: true
-    });
-  }
+  await showAllReadingEntries(page, detail.cards.length);
+  const quick = input.profile === "quick_reflection";
+  await page.screenshot({ path: resolve(input.artifactDir, quick ? "03-quick-review-pending.png" : "06-full-review.png"), fullPage: true });
+  await openEvidenceTranscript(page);
+  if (!quick) await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: resolve(input.artifactDir, quick ? "04-quick-source-jump.png" : "07-full-expanded-source-mobile-390x844.png"), fullPage: true });
 
   assertDailyReflectionPersistence({
     dataRoot: input.dataRoot,
@@ -757,14 +708,8 @@ async function runBrowserRecordingScenario(input: {
 }
 
 async function deleteScenario(dataRoot: string, result: ScenarioResult) {
-  const responsePromise = result.page.waitForResponse((response) => (
-    new URL(response.url()).pathname
-      === `/api/daily-reflections/${result.receipt.reflectionId}`
-    && response.request().method() === "DELETE"
-  ));
-  await result.page.getByRole("button", { name: "删除记录" }).click();
-  expect((await responsePromise).status()).toBe(204);
-  await expect(result.page).toHaveURL(/\/date-companion\/reflection$/u);
+  const removed = await result.page.request.delete("/api/daily-reflections/" + result.receipt.reflectionId);
+  expect(removed.status()).toBe(204);
   expect((await result.page.request.get(
     `/api/daily-reflections/${result.receipt.reflectionId}`
   )).status()).toBe(404);
@@ -853,7 +798,7 @@ test("records quick and full browser reflections through the real local staging 
     profile: "full_recording"
   });
   progress(3, 12, "149/150/180/181s UI boundaries passed without automatic stop");
-  progress(4, 12, "181s posted once and staged four fixture candidates with three initially visible");
+  progress(4, 12, "181s posted once and staged four fixture cards with readable source evidence");
 
   await assertPendingIsolation(quick.page, quick);
   await assertPendingIsolation(full.page, full);
@@ -871,7 +816,7 @@ test("records quick and full browser reflections through the real local staging 
   progress(6, 12, "Memory, Person, Relationship, Lifecycle, Proactive, Voice, QA, and index stores stayed empty");
 
   const isolation = await guardedPage({ browser });
-  await login(isolation.page, isolationEmail);
+  await loginReflectionFixture(isolation.page, isolationEmail, password);
   for (const result of [quick, full]) {
     expect((await isolation.page.request.get(
       `/api/daily-reflections/${result.receipt.reflectionId}`

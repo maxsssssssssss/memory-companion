@@ -1,3 +1,4 @@
+import { loginReflectionFixture, expectReadingResult } from "./reflection-reading-fixture-helpers";
 import {
   expect,
   request as playwrightRequest,
@@ -40,7 +41,7 @@ type DailyReflectionDetail = {
     originalName: string;
     recordingDate?: string;
   } | null;
-  candidates: Array<{ id: string; status: string }>;
+  cards: Array<{ id: string; reviewStatus: string }>;
 };
 
 type NetworkAudit = {
@@ -119,16 +120,6 @@ async function registerFixtureUser(baseURL: string, email: string) {
   } finally {
     await api.dispose();
   }
-}
-
-async function login(page: Page, email: string) {
-  await page.goto("/date-companion");
-  await expect(page.getByRole("heading", { name: "把重要的人和片段，轻轻放在这里。" }))
-    .toBeVisible();
-  await page.getByLabel("邮箱").fill(email);
-  await page.getByLabel("密码").fill(password);
-  await page.getByRole("button", { name: "登录" }).click();
-  await expect(page).toHaveURL(/\/date-companion\/modules$/u);
 }
 
 async function seedToyDirectory(page: Page, fixturePath: string) {
@@ -278,10 +269,11 @@ test("restores a granted toy directory and stages its newest recording exactly o
     }
   });
 
-  await login(page, email);
+  await loginReflectionFixture(page, email, password);
   await page.getByRole("link", { name: /日常复盘/u }).click();
-  await expect(page).toHaveURL(/\/date-companion\/reflection$/u);
-  await expect(page.getByRole("heading", { name: "连接玩偶录音" })).toBeVisible();
+  await expect(page).toHaveURL(/\/reflection$/u);
+  await page.getByRole("button", { name: "玩偶导入" }).click();
+  await expect(page.getByRole("region", { name: "连接玩偶录音" })).toBeVisible();
   await seedToyDirectory(page, fixturePath);
   progress(2, 12, "real OPFS root seeded with recordings plus optional device manifest");
 
@@ -289,7 +281,7 @@ test("restores a granted toy directory and stages its newest recording exactly o
   await expect(page.getByText("已连接玩偶", { exact: true })).toBeVisible();
   await expect(page.getByText("发现 2 条录音", { exact: true })).toBeVisible();
   await expect(page.getByText("发现新的录音 2 条", { exact: true })).toBeVisible();
-  const latestRow = page.getByRole("listitem").filter({ hasText: "latest.mp3" });
+  const latestRow = page.getByRole("dialog", { name: "玩偶导入" }).getByRole("listitem").filter({ hasText: "latest.mp3" });
   await expect(latestRow).toContainText("最新录音");
   await expect(latestRow).toContainText("录音日期：2026-08-18");
   expect(await pickerCallCount(page)).toBe(1);
@@ -297,14 +289,15 @@ test("restores a granted toy directory and stages its newest recording exactly o
   progress(3, 12, "one user gesture selected the root and manifest time chose the newest recording");
 
   await page.reload();
+  await page.getByRole("button", { name: "玩偶导入" }).click();
   await expect(page.getByText("已连接玩偶", { exact: true })).toBeVisible();
   await expect(page.getByText("发现 2 条录音", { exact: true })).toBeVisible();
-  await expect(page.getByRole("listitem").filter({ hasText: "latest.mp3" }))
+  await expect(page.getByRole("dialog", { name: "玩偶导入" }).getByRole("listitem").filter({ hasText: "latest.mp3" }))
     .toContainText("最新录音");
   expect(await pickerCallCount(page)).toBe(1);
   progress(4, 12, "reload restored the IndexedDB handle and granted read permission without reopening the picker");
 
-  const restoredLatestRow = page.getByRole("listitem").filter({ hasText: "latest.mp3" });
+  const restoredLatestRow = page.getByRole("dialog", { name: "玩偶导入" }).getByRole("listitem").filter({ hasText: "latest.mp3" });
   await restoredLatestRow.getByRole("button", { name: "修改日期" }).click();
   await restoredLatestRow.getByLabel("latest.mp3 的录音日期").fill(confirmedRecordingDate);
   await restoredLatestRow.getByRole("button", { name: "确认日期" }).click();
@@ -315,7 +308,8 @@ test("restores a granted toy directory and stages its newest recording exactly o
     new URL(response.url()).pathname === "/api/daily-reflections"
     && response.request().method() === "POST"
   ));
-  await restoredLatestRow.getByRole("button", { name: "作为我的复盘上传" }).click();
+  await restoredLatestRow.getByRole("radio", { name: "我自己的复盘" }).check();
+  await restoredLatestRow.getByRole("button", { name: "上传并开始整理" }).click();
   const uploadResponse = await uploadResponsePromise;
   expect(uploadResponse.status()).toBe(201);
   expect(uploadResponse.request().headers()["content-type"]).toContain("multipart/form-data");
@@ -326,12 +320,9 @@ test("restores a granted toy directory and stages its newest recording exactly o
   expect(receipt.uploadId).toBeTruthy();
   progress(6, 12, "the existing Daily Reflection multipart endpoint accepted exactly one upload");
 
-  await expect(page.getByRole("heading", { name: "整理好了，待你确认" }))
-    .toBeVisible({ timeout: 180_000 });
-  await expect(page).toHaveURL(new RegExp(
-    `reflectionId=${encodeURIComponent(receipt.reflectionId)}`,
-    "u"
-  ));
+  await expect(restoredLatestRow).toContainText(/录音已收到|整理完成/u);
+  await page.getByRole("link", { name: "查看这次整理" }).click();
+  await expectReadingResult(page, receipt.reflectionId);
   const detailResponse = await page.request.get(`/api/daily-reflections/${receipt.reflectionId}`);
   expect(detailResponse.status()).toBe(200);
   const detail = await detailResponse.json() as DailyReflectionDetail;
@@ -356,11 +347,15 @@ test("restores a granted toy directory and stages its newest recording exactly o
     originalName: "latest.mp3",
     recordingDate: confirmedRecordingDate
   });
-  expect(detail.candidates.length).toBeGreaterThan(0);
-  expect(detail.candidates.every((candidate) => candidate.status === "pending")).toBe(true);
+  expect(detail.cards).toHaveLength(4);
+  expect(detail.cards.every((card) => ["pending", "not_proposed"].includes(card.reviewStatus))).toBe(true);
   await page.screenshot({ path: resolve(artifactDir, "02-toy-review-pending.png"), fullPage: true });
   progress(7, 12, "ASR and candidate staging reached review_pending with server-owned source metadata");
 
+  // The memory database is initialized lazily by its first reader.
+  const people = await page.request.get("/api/people");
+  expect(people.status()).toBe(200);
+  await expect(people.json()).resolves.toEqual({ people: [] });
   assertStagingOnlyPersistence({ dataRoot, accountId, receipt });
   const uploadFiles = await listFiles(resolve(dataRoot, "users", accountId, "uploads"));
   expect(uploadFiles.filter((filePath) => filePath.endsWith(".json")).map((filePath) => basename(filePath)))
@@ -371,16 +366,17 @@ test("restores a granted toy directory and stages its newest recording exactly o
   ).toEqual([]);
   progress(8, 12, "Upload=1 Reflection=1 and Memory Admission=0 were verified in isolated persistence");
 
-  const visibleCopy = await page.locator("main").innerText();
+  const visibleCopy = await page.getByRole("region", { name: "整理结果", exact: true }).innerText();
   for (const forbidden of ["DirectoryHandle", "FileSystemAccess", "lastModified"]) {
     expect(visibleCopy).not.toContain(forbidden);
   }
   progress(9, 12, "the user-visible flow contains no filesystem implementation terms");
 
-  await page.getByRole("button", { name: "返回日常复盘首页" }).click();
+  await page.getByRole("button", { name: "返回今天" }).click();
+  await page.getByRole("button", { name: "玩偶导入" }).click();
   await expect(page.getByText("已连接玩偶", { exact: true })).toBeVisible();
-  const uploadedRow = page.getByRole("listitem").filter({ hasText: "latest.mp3" });
-  await expect(uploadedRow).toContainText("已上传");
+  const uploadedRow = page.getByRole("dialog", { name: "玩偶导入" }).getByRole("listitem").filter({ hasText: "latest.mp3" });
+  await expect(uploadedRow).toContainText(/录音已收到|整理完成/u);
   expect(await pickerCallCount(page)).toBe(1);
   expect(postRequests).toHaveLength(1);
   progress(10, 12, "uploaded state survived remount and duplicate scanning did not submit again");

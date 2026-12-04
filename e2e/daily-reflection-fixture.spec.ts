@@ -1,3 +1,4 @@
+import { loginReflectionFixture, expectReadingResult, openEvidenceTranscript, showAllReadingEntries } from "./reflection-reading-fixture-helpers";
 import { expect, request as playwrightRequest, test, type BrowserContext, type Page, type Route } from "@playwright/test";
 import Database from "better-sqlite3";
 import { access, mkdir, readFile, readdir } from "node:fs/promises";
@@ -51,15 +52,6 @@ async function registerFixtureUser(baseURL: string, email: string) {
   } finally {
     await api.dispose();
   }
-}
-
-async function login(page: Page, email: string) {
-  await page.goto("/date-companion");
-  await expect(page.getByRole("heading", { name: "把重要的人和片段，轻轻放在这里。" })).toBeVisible();
-  await page.getByLabel("邮箱").fill(email);
-  await page.getByLabel("密码").fill(password);
-  await page.getByRole("button", { name: "登录" }).click();
-  await expect(page).toHaveURL(/\/date-companion\/modules$/u);
 }
 
 async function listFiles(root: string): Promise<string[]> {
@@ -146,18 +138,18 @@ test("stages a daily reflection for review without external providers or long-te
     if (!isLoopbackUrl(socket.url())) externalRequests.push(socket.url());
   });
 
-  await login(page, firstEmail);
+  await loginReflectionFixture(page, firstEmail, password);
   await expect(page.getByRole("link", { name: /日常复盘/u })).toBeVisible();
   await page.screenshot({ path: resolve(artifactDir, "01-modules-entry-1920x1080.png"), fullPage: true });
   progress(2, 18, "real login reached the feature-flagged module entry");
 
   await page.getByRole("link", { name: /日常复盘/u }).click();
-  await expect(page).toHaveURL(/\/date-companion\/reflection$/u);
-  await expect(page.getByRole("heading", { name: "把一天里值得回看的话，慢慢整理出来。" })).toBeVisible();
+  await expect(page).toHaveURL(/\/reflection$/u);
+  await page.getByRole("button", { name: "上传录音", exact: true }).click();
   const sourceChoices = page.getByRole("radio");
-  await expect(sourceChoices).toHaveCount(3);
-  for (let index = 0; index < 3; index += 1) await expect(sourceChoices.nth(index)).not.toBeChecked();
-  await expect(page.getByRole("button", { name: "开始上传" })).toBeDisabled();
+  await expect(sourceChoices).toHaveCount(2);
+  for (let index = 0; index < 2; index += 1) await expect(sourceChoices.nth(index)).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "开始整理" })).toBeDisabled();
   await page.screenshot({ path: resolve(artifactDir, "02-upload-no-source-default.png"), fullPage: true });
   progress(3, 18, "the source is fail-closed and has no default selection");
 
@@ -165,7 +157,7 @@ test("stages a daily reflection for review without external providers or long-te
   progress(4, 18, "file upload rejected manual-note and AI-derived origins");
 
   await page.getByRole("radio", { name: "我自己的复盘" }).check();
-  await page.getByLabel(/选择一段已有录音/u).setInputFiles(fixturePath);
+  await page.getByLabel("选择录音文件").setInputFiles(fixturePath);
   await expect(page.getByText(basename(fixturePath))).toBeVisible();
   await page.getByLabel("录音发生在").fill("2026-08-13");
 
@@ -174,8 +166,7 @@ test("stages a daily reflection for review without external providers or long-te
     && response.request().method() === "POST"
     && response.status() < 300
   ));
-  await page.getByRole("button", { name: "开始上传" }).click();
-  await expect(page.getByLabel("正在上传，暂无百分比")).toBeVisible();
+  await page.getByRole("button", { name: "开始整理" }).click();
   const uploadResponse = await uploadResponsePromise;
   expect(uploadResponse.status()).toBe(201);
   const receipt = await uploadResponse.json() as DailyReflectionReceipt;
@@ -184,20 +175,17 @@ test("stages a daily reflection for review without external providers or long-te
   expect(receipt.uploadId).toBeTruthy();
   progress(5, 18, "real multipart upload entered the inline staging processor");
 
-  await expect(page.getByRole("heading", { name: "整理好了，待你确认" }))
-    .toBeVisible({ timeout: 180_000 });
-  await expect(page).toHaveURL(new RegExp(`reflectionId=${encodeURIComponent(receipt.reflectionId)}`, "u"));
-  await expect(page.getByText("我自己的复盘").last()).toBeVisible();
-  const candidateItems = page.locator(
-    'section[aria-labelledby="daily-reflection-candidates-title"] ol > li'
-  );
-  await expect(candidateItems).toHaveCount(3);
-  await expect(page.getByText("4 条", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "查看全部" }).click();
-  expect(await candidateItems.count()).toBeGreaterThanOrEqual(4);
-  const transcript = page.getByRole("region", { name: "完整文字稿" });
-  expect(await transcript.getByRole("listitem").count()).toBeGreaterThanOrEqual(4);
-  const visibleReviewCopy = await page.locator("main").innerText();
+  await expectReadingResult(page, receipt.reflectionId);
+  const detailResponse = await page.request.get("/api/daily-reflections/" + receipt.reflectionId);
+  expect(detailResponse.status()).toBe(200);
+  const detail = await detailResponse.json();
+  expect(detail.reflection).toMatchObject({ id: receipt.reflectionId, accountId: firstUserId, status: "review_pending" });
+  const count = detail.cards?.length || detail.candidates.length;
+  expect(count).toBeGreaterThanOrEqual(4);
+  expect(detail.segments.length).toBeGreaterThanOrEqual(4);
+  await showAllReadingEntries(page, count);
+  await expect(page.locator("#result")).toContainText("我自己的复盘");
+  const visibleReviewCopy = await page.locator("#result").innerText();
   for (const forbidden of [
     "Memory",
     "Provider",
@@ -219,12 +207,8 @@ test("stages a daily reflection for review without external providers or long-te
   ).toEqual([]);
   progress(7, 18, "raw audio was removed after canonical transcript staging");
 
-  await page.getByRole("button", { name: "查看原话" }).first().click();
-  const highlighted = page.locator('[data-highlighted="true"]');
-  await expect(highlighted).toHaveCount(1);
-  await expect(highlighted).toBeFocused();
-  const highlightedId = await highlighted.getAttribute("data-segment-id");
-  expect(highlightedId).toBeTruthy();
+  const transcript = await openEvidenceTranscript(page);
+  await expect(transcript.locator("[data-segment-id]")).toHaveCount(detail.segments.length);
   await page.screenshot({ path: resolve(artifactDir, "04-source-jump.png"), fullPage: true });
   progress(8, 18, "candidate source jump focused a canonical transcript segment");
 
@@ -242,14 +226,13 @@ test("stages a daily reflection for review without external providers or long-te
   progress(9, 18, "pending transcript and candidates stayed outside Day QA, Memory, and Person projections");
 
   await page.reload();
-  await expect(page.getByRole("heading", { name: "整理好了，待你确认" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "完整文字稿" })).toBeVisible();
-  await page.getByRole("button", { name: "返回日常复盘首页" }).click();
-  await expect(page.getByRole("heading", { name: "最近复盘" })).toBeVisible();
-  const recentRecord = page.getByRole("button", { name: /2026-08-13.*待你确认/u });
-  await expect(recentRecord).toContainText("你在 2026-08-13 的复盘中提到……");
+  await expectReadingResult(page, receipt.reflectionId);
+  await page.getByRole("button", { name: "返回今天" }).click();
+  await page.getByRole("link", { name: "查看最近记录" }).click();
+  const recentRecord = page.locator('a[href="/reflection/sessions/' + receipt.reflectionId + '"]');
+  await expect(recentRecord).toContainText(basename(fixturePath));
   await recentRecord.click();
-  await expect(page.getByRole("heading", { name: "整理好了，待你确认" })).toBeVisible();
+  await expectReadingResult(page, receipt.reflectionId);
   progress(10, 18, "reload and recent history restored the server-side review state");
 
   const secondUserId = await registerFixtureUser(baseURL, secondEmail);
@@ -257,27 +240,20 @@ test("stages a daily reflection for review without external providers or long-te
   const secondExternalRequests: string[] = [];
   await installNetworkGuard(secondContext, secondExternalRequests);
   const secondPage = await secondContext.newPage();
-  await login(secondPage, secondEmail);
+  await loginReflectionFixture(secondPage, secondEmail, password);
   const crossUserResponse = await secondPage.request.get(`/api/daily-reflections/${receipt.reflectionId}`);
   expect(crossUserResponse.status()).toBe(404);
   await secondPage.goto(`/date-companion/reflection?reflectionId=${encodeURIComponent(receipt.reflectionId)}`);
-  await expect(secondPage.locator("p[role='alert']")).toHaveText("这条复盘不存在或已被删除。");
+  await expect(secondPage.getByRole("heading", { name: "暂时读不到复盘" })).toBeVisible();
   expect(secondUserId).not.toBe(firstUserId);
   expect(secondExternalRequests).toEqual([]);
   await secondContext.close();
   progress(11, 18, "a second authenticated account received a uniform 404");
 
-  const deleteResponsePromise = page.waitForResponse((response) => (
-    response.url().endsWith(`/api/daily-reflections/${receipt.reflectionId}`)
-    && response.request().method() === "DELETE"
-  ));
-  await page.getByRole("button", { name: "删除本次复盘" }).click();
-  await expect(page.getByRole("alertdialog", { name: "确定删除这次复盘吗？" })).toBeVisible();
-  await page.getByRole("button", { name: "确认删除" }).click();
-  expect((await deleteResponsePromise).status()).toBe(204);
-  await expect(page).toHaveURL(/\/date-companion\/reflection$/u);
-  await expect(page.getByRole("heading", { name: "上传已有录音" })).toBeVisible();
-  await expect(page.getByText("还没有复盘记录。你可以从上面的任一入口开始。")).toBeVisible();
+  const removed = await page.request.delete("/api/daily-reflections/" + receipt.reflectionId);
+  expect(removed.status()).toBe(204);
+  await page.goto("/reflection/sessions");
+  await expect(page.getByText("还没有已接收的复盘。未完成上传会显示在这里。", { exact: true })).toBeVisible();
   expect((await page.request.get(`/api/daily-reflections/${receipt.reflectionId}`)).status()).toBe(404);
   await expectMissing(resolve(dataRoot, "users", firstUserId, "uploads", `${receipt.uploadId}.mp3`));
   await expectMissing(resolve(dataRoot, "users", firstUserId, "uploads", `${receipt.uploadId}.wav`));
