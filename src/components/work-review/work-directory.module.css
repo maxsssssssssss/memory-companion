@@ -33,6 +33,7 @@
 .arrow span { font-size:21px; transition:transform 140ms ease; }
 .meeting:hover .arrow span { transform:translateX(2px); }
 .group + .group { margin-top:22px; }
+.loading { margin:0; color:var(--archive-muted); font-size:16px; }
 .group h2 { font:400 24px/1.4 var(--archive-serif); margin:4px 0 0; padding:0 0 8px; border-bottom:1px solid #a9b8c7; }
 .todo { position:relative; display:grid; grid-template-columns:32px minmax(0,1fr) auto; gap:12px; align-items:center; min-height:78px; padding:12px 10px; border-bottom:1px solid var(--archive-line); transition:background-color 140ms ease; }
 .todo:last-child { border-bottom-color:transparent; }

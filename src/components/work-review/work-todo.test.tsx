@@ -312,6 +312,31 @@ describe("Work Review Todo UI", () => {
     ));
   });
 
+  it("reserves the outgoing panel only while reading and rejects the abandoned tab's response", async () => {
+    let resolvePlanned!: (rows: WorkTodo[]) => void;
+    let resolveReturn!: (rows: WorkTodo[]) => void;
+    const listTodos = vi.fn<WorkReviewApi["listTodos"]>()
+      .mockResolvedValueOnce([todo()])
+      .mockImplementationOnce(() => new Promise(resolve => { resolvePlanned = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { resolveReturn = resolve; }));
+    render(<WorkTodoListPage api={api({listTodos})}/>);
+    await screen.findByText("核对发布清单");
+    const measured = {height:413} as DOMRect;
+    vi.spyOn(screen.getByRole("tabpanel"), "getBoundingClientRect").mockReturnValue(measured);
+    fireEvent.click(screen.getByRole("tab",{name:"计划中"}));
+    expect(screen.getByText("正在读取待办…")).toHaveStyle({minHeight:"413px"});
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    vi.spyOn(screen.getByRole("tabpanel"), "getBoundingClientRect").mockReturnValue(measured);
+    fireEvent.click(screen.getByRole("tab",{name:"未完成"}));
+    expect(screen.queryByText("核对发布清单")).not.toBeInTheDocument();
+    await act(async () => resolvePlanned([todo({title:"迟到的计划"})]));
+    expect(screen.queryByText("迟到的计划")).not.toBeInTheDocument();
+    expect(screen.getByText("正在读取待办…")).toHaveStyle({minHeight:"413px"});
+    await act(async () => resolveReturn([]));
+    expect(screen.getByText("这个视图还没有待办")).toBeVisible();
+    expect(screen.getByRole("tabpanel").querySelector("[style*=min-height]")).toBeNull();
+  });
+
   it("loads every Todo view and manually creates a Todo without an ownership override field", async () => {
     const allTodo = todo();
     const listTodos = vi.fn<WorkReviewApi["listTodos"]>().mockResolvedValue([allTodo]);

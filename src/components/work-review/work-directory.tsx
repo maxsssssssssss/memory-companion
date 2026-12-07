@@ -24,7 +24,11 @@ export function useDirectoryRead<T>(key: string, read: (signal: AbortSignal) => 
     return () => controller.abort();
   }, [attempt, enabled, key, read]);
   const update = (change: (previous: T) => T) => setRecords(previous => previous?.key === key ? {key, value: change(previous.value)} : previous);
-  return { update, data: enabled && records?.key === key ? records.value : null, error: enabled && failure?.key === key ? failure.message : null };
+  function clear() {
+    setRecords(null);
+    setFailure(null);
+  }
+  return { clear, update, data: enabled && records?.key === key ? records.value : null, error: enabled && failure?.key === key ? failure.message : null };
 }
 
 export function ProjectTools({api, scope, onChange}: {

@@ -98,6 +98,7 @@ export function WorkTodoListPage({ api: apiOverride }: Readonly<{ api?: WorkRevi
   const locks = useRef(new Set<string>());
   const [receipt, setReceipt] = useState<{id:string; action:WorkTodoRowAction} | null>(null);
   const page = useRef<HTMLElement>(null);
+  const [loadingHeight, setLoadingHeight] = useState(0);
   const origin = useRef<string | null>(null);
   const originControl = useRef("[data-title]");
   const originIndex = useRef(0);
@@ -107,7 +108,22 @@ export function WorkTodoListPage({ api: apiOverride }: Readonly<{ api?: WorkRevi
   const read = useCallback((signal:AbortSignal) => projectsEnabled && v2Api
     ? v2Api.listTodosByProject(view, projectScope, today, signal) : api.listTodos(view,today,signal),
     [api, projectScope, projectsEnabled, today, v2Api, view]);
-  const {data:todos, error, update} = useDirectoryRead(key, read, loadAttempt, context?.capabilitiesStatus !== "loading");
+  const {data:todos, error, update, clear} = useDirectoryRead(key, read, loadAttempt, context?.capabilitiesStatus !== "loading");
+  function measurePanel() {
+    const panel = page.current?.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])');
+    setLoadingHeight(panel?.getBoundingClientRect().height ?? 0);
+  }
+  function changeView(next: typeof view) {
+    if (next === view) return;
+    measurePanel();
+    clear();
+    setView(next);
+  }
+  function changeProject(next: WorkProjectScopeFilter) {
+    measurePanel();
+    clear();
+    setProjectScope(next);
+  }
   const refresh = () => setLoadAttempt(n => n+1);
   const activeKey = useRef(key);
   useLayoutEffect(() => { activeKey.current = key; }, [key]);
@@ -194,8 +210,12 @@ export function WorkTodoListPage({ api: apiOverride }: Readonly<{ api?: WorkRevi
   }
   const labels = view === "all" ? ["今天","其他未完成"].filter(label => groups.has(label)) : [...groups.keys()];
   const panel = <>
-    {error && <p role="alert">{error} <button className={a.secondary} onClick={refresh}>重新加载</button></p>}
-    {todos === null ? !error && <p className={a.empty} role="status">正在读取待办…</p> :
+    {error && <p role="alert">{error} <button className={a.secondary} onClick={() => {
+      measurePanel();
+      page.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({preventScroll:true});
+      refresh();
+    }}>重新加载</button></p>}
+    {todos === null ? !error && <p className={d.loading} style={{minHeight: loadingHeight || undefined}} role="status">正在读取待办…</p> :
       !todos.length ? <ProductState title={view === "completed" ? "还没有已完成的待办" : "这个视图还没有待办"} tone="empty"/> :
       labels.map(label => <section className={d.group} key={label}>{label && <h2>{view === "planned" ? formatWorkTodoDate(label) : label}</h2>}
         <ul>{groups.get(label)?.map(todo => <TodoRow key={todo.id} todo={todo} today={today} busy={busyIds.has(todo.id)} receipt={receipt?.id === todo.id ? receipt.action : undefined}
@@ -210,8 +230,8 @@ export function WorkTodoListPage({ api: apiOverride }: Readonly<{ api?: WorkRevi
   return (
     <main className={a.page} ref={page}>
       <header className={a.todayHead}><h1>待办</h1><button data-create className={a.primary} onClick={() => {origin.current=null; setDialogError(null); setDialog({mode:"create"});}}><ArchiveIcon name="plus"/>新建待办</button></header>
-      <ArchiveTabs ariaLabel="待办视图" value={view} onChange={next => setView(next as typeof view)}
-        toolbar={<>{projectsEnabled && v2Api && <ProjectTools api={v2Api} scope={projectScope} onChange={setProjectScope}/>}
+      <ArchiveTabs ariaLabel="待办视图" value={view} onChange={next => changeView(next as typeof view)}
+        toolbar={<>{projectsEnabled && v2Api && <ProjectTools api={v2Api} scope={projectScope} onChange={changeProject}/>}
         </>}
         items={VIEW_ITEMS.map(item => ({...item, panel:item.id === view ? panel : null}))}/>
       {notice?.key === key && !notice.rowId && <p className={d.notice} role="status">{notice.text}</p>}

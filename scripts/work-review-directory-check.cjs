@@ -9,7 +9,8 @@ const root = path.resolve(__dirname, "..");
 const output = path.join(root, "output/work-review-archive-a-phase2");
 const actors = JSON.parse(fs.readFileSync(path.join(root,"tmp/archive-a-private/directory.json"),"utf8"));
 const mode = process.argv[2];
-const actor = ["geometry","zoom"].includes(mode) ? actors.demo : mode === "movie" ? actors.film : actors.tests;
+const tabPass = /^tabs-(before|after)-(desktop|phone)$/.exec(mode);
+const actor = tabPass || ["geometry","zoom"].includes(mode) ? actors.demo : mode === "movie" ? actors.film : actors.tests;
 const base = "http://127.0.0.1:43872", service = "/api/work-reviews";
 const checks = [], requests = [], screenshots = [], marks = [];
 let browser, context, page, reader, client, start, failed;
@@ -41,8 +42,9 @@ async function login(){
     context=await chromium.launchPersistentContext(path.join(root,"tmp","archive-directory-zoom-"+randomUUID()),{channel:"chrome",headless:true,viewport:null,args:["--window-size=1440,1000"],locale:"zh-CN"}); await context.addCookies(state.cookies); browser=context.browser();
   }else{
     browser=await chromium.launch({headless:true});
-    context=await browser.newContext({viewport:{width:1440,height:1000},timezoneId:"Asia/Shanghai",locale:"zh-CN",storageState:state,
-      ...(mode==="movie"?{recordVideo:{dir:path.join(root,"tmp/archive-videos"),size:{width:1440,height:1000}}}:{})});
+    const viewport = tabPass?.[2] === "phone" ? {width:390,height:844} : {width:1440,height:1000};
+    context=await browser.newContext({viewport,timezoneId:"Asia/Shanghai",locale:"zh-CN",storageState:state,
+      ...(mode==="movie" || tabPass ? {recordVideo:{dir:path.join(root,"tmp/archive-videos"),size:viewport}} : {})});
   }
   reader=await context.newPage(); await reader.goto(base+"/robots.txt");
   page=await context.newPage(); start=Date.now();page.setDefaultTimeout(7500);
@@ -239,17 +241,83 @@ async function frames(){
   await expect(b("核对本轮验收清单")).toHaveCount(0);note("迟到的项目查询不会覆盖未分类");
 }
 async function zoom(){
-  const settings=await context.newPage();await settings.goto("chrome://settings/appearance");const select=settings.locator("select#zoomLevel");await select.selectOption({label:"100%"});
-  await go("/meetings");await page.locator("#directory-"+actor.meeting).waitFor();const normal=await dimensions();await select.selectOption({label:"200%"});
-  await expect.poll(async()=>(await dimensions()).dpr).toBe(normal.dpr*2);const enlarged=await dimensions();assert.ok(Math.abs(normal.width-enlarged.width*2)<=2);await shot("native-200-meetings");
-  await go("/todos");await b(sourceTitle).waitFor();await shot("native-200-todos");const d=await openEditor(sourceTitle);await expect(b("保存修改",d)).toBeInViewport();await shot("native-200-edit");await page.keyboard.press("Escape");await expect(b(sourceTitle)).toBeFocused();
-  await select.selectOption({label:"100%"});await settings.close();note("Chrome 原生 200% 与键盘返焦",{normal,enlarged});
+  const settings=await context.newPage();
+  const surface=await context.newCDPSession(page);
+  await settings.goto("chrome://settings/appearance");
+  const select=settings.locator("select#zoomLevel");
+  await select.selectOption({label:"100%"});
+  await go("/meetings");await page.locator("#directory-"+actor.meeting).waitFor();
+  const normal=await dimensions();
+  const pngSize=bytes=>({width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)});
+  const capture=async()=>Buffer.from((await surface.send("Page.captureScreenshot",{
+    format:"png",fromSurface:true,captureBeyondViewport:false
+  })).data,"base64");
+  const physical=pngSize(await capture());
+  await select.selectOption({label:"200%"});
+  await expect.poll(async()=>(await dimensions()).dpr).toBe(normal.dpr*2);
+  const enlarged=await dimensions();
+  assert.ok(Math.abs(normal.width-enlarged.width*2)<=2);
+
+  async function fullViewport(name){
+    await page.evaluate(()=>document.fonts.ready);
+    const frame=await dimensions();
+    const layout=await page.evaluate(()=>{
+      const sheet=document.querySelector('[role="dialog"]'),body=sheet?.querySelector(":scope > div");
+      const box=el=>{if(!el)return null;const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};};
+      return {documentX:scrollX,clientWidth:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,
+        visualViewport:{width:visualViewport.width,height:visualViewport.height,pageTop:visualViewport.pageTop,offsetTop:visualViewport.offsetTop,scale:visualViewport.scale},
+        dialog:box(sheet),close:box(sheet?.querySelector('header button')),footer:box(sheet?.querySelector("footer")),
+        body:body ? {clientHeight:body.clientHeight,scrollHeight:body.scrollHeight,scrollTop:body.scrollTop,clientWidth:body.clientWidth,scrollWidth:body.scrollWidth}:null};
+    });
+    const bytes=await capture(), pixels=pngSize(bytes);
+    assert.deepEqual(pixels,physical,"entire surface, including last device-pixel row");
+    assert.ok(Math.abs(pixels.width-frame.width*frame.dpr)<=2 && Math.abs(pixels.height-frame.height*frame.dpr)<=2);
+    assert.ok(!frame.overflow && layout.scrollWidth<=frame.width && layout.documentX===0);
+    if(layout.body){
+      assert.ok(layout.body.scrollWidth<=layout.body.clientWidth+1);
+      for(const rect of [layout.close,layout.footer]) assert.ok(rect.y>=0 && rect.y+rect.height<=frame.height+1);
+    }
+    fs.writeFileSync(path.join(output,"screens",name+".png"),bytes);
+    screenshots.push({name,...frame,pngPixels:pixels,...layout});
+  }
+
+  // Comparing both capture paths in the same settled zoomed document isolates the capture bug.
+  const legacyPixels=pngSize(await page.screenshot());
+  await fullViewport("native-200-meetings");
+  async function wheelDocument(){
+    await page.mouse.move(350,380);await page.mouse.wheel(0,350);
+    await expect.poll(async()=>(await dimensions()).y).toBeGreaterThan(0);
+    const offset=(await dimensions()).y;
+    await page.keyboard.press("Control+Home");
+    await expect.poll(async()=>(await dimensions()).y).toBe(0);
+    return offset;
+  }
+  const meetingScroll=await wheelDocument();
+  await go("/todos");await b(sourceTitle).waitFor();
+  await fullViewport("native-200-todos");
+  const listScroll=await wheelDocument();
+  const d=await openEditor(sourceTitle);
+  const close=b("关闭",d),save=b("保存修改",d),body=d.locator(":scope > div");
+  await expect(d.getByLabel("标题")).toBeInViewport();
+  await expect(close).toBeInViewport();await expect(save).toBeInViewport();
+  await d.evaluate(async el=>{await Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{})));});
+  await fullViewport("native-200-edit");
+  const paper=await body.boundingBox();await page.mouse.move(paper.x+paper.width/2,paper.y+paper.height/2);
+  await page.mouse.wheel(0,1600);
+  await expect.poll(()=>body.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+  await expect(d.getByRole("button",{name:"查看会议原文"})).toBeInViewport();
+  await expect(close).toBeInViewport();await expect(save).toBeInViewport();
+  await fullViewport("native-200-edit-scrolled");
+  await page.keyboard.press("Escape");await expect(b(sourceTitle)).toBeFocused();
+  await select.selectOption({label:"100%"});await settings.close();await surface.detach();
+  note("Chrome 原生 200% 完整内容区、滚动与 Esc 返焦",{normal,enlarged,physical,legacyPixels,meetingScroll,listScroll,
+    restoredFocus:sourceTitle,capture:"Page.captureScreenshot, fromSurface true, captureBeyondViewport false, no clip or scale"});
 }
 async function main(){
   await login();
-  try{const run={meetings,todos,movie,geometry,frames,zoom,...extra}[mode];if(!run)throw Error("unknown check");await run();if(failed)throw failed;}
+  try{const run=tabPass ? () => require("./work-review-tab-layout.cjs")({page, base, service, output, pass:tabPass[1], size:tabPass[2], note}) : {meetings,todos,movie,geometry,frames,zoom,...extra}[mode];if(!run)throw Error("unknown check");await run();if(failed)throw failed;}
   catch(error){failed=error;console.error(error);console.error((await page.locator("main").innerText().catch(()=>"")).slice(-800));}
-  finally{const video=page.video();await context.close();if(video&&!failed)await video.saveAs(path.join(output,"walkthrough.webm"));await browser?.close();await client.dispose();
+  finally{const video=page.video();await context.close();if(video&&!failed)await video.saveAs(tabPass ? path.join(root,"tmp/archive-videos",mode+".webm") : path.join(output,"walkthrough.webm"));await browser?.close();await client.dispose();
     if(!failed)fs.writeFileSync(path.join(output,"checks",mode+".json"),JSON.stringify({mode,checks,requests,screenshots,marks},null,2));}
   if(failed)process.exitCode=1;
 }
