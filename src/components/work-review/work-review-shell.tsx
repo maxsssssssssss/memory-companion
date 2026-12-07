@@ -22,6 +22,7 @@ import {
 } from "@/lib/client/work-review-api";
 
 import styles from "./work-review.module.css";
+import a from "./work-archive.module.css";
 import { WorkReviewNav } from "./work-review-nav";
 import { DISABLED_WORK_REVIEW_CAPABILITIES } from "./work-review-v2";
 
@@ -91,7 +92,8 @@ export function WorkReviewShell({
       if (controller.signal.aborted) return;
       if (!user) {
         setAuth({ status: "anonymous" });
-        router.replace("/date-companion");
+        const returnTo = window.location.pathname + window.location.search + window.location.hash;
+        router.replace("/date-companion?" + new URLSearchParams({returnTo}));
         return;
       }
       setAuth({ status: "authenticated", user });
@@ -129,7 +131,7 @@ export function WorkReviewShell({
   if (auth.status !== "authenticated") {
     const failed = auth.status === "error";
     return (
-      <div className={styles.app}>
+      <div className={`${styles.app} ${a.shell}`}>
         <main className={styles.centeredState}>
           <ProductState
             action={failed ? (
@@ -164,16 +166,17 @@ export function WorkReviewShell({
       refreshCapabilities,
       user: auth.user
     }}>
-      <div className={styles.app}>
-        <header className={styles.topBar}>
+      <div className={`${styles.app} ${a.shell}`}>
+        <header className={a.mast}><div className={a.bar}>
           <ProductSwitcher
             accountId={auth.user.id}
             currentProduct="office_review"
+            brandLabel="Daily Brief · 办公复盘"
             dailyReflectionEnabled={dailyReflectionEnabled}
             workReviewEnabled
           />
+          <WorkReviewNav projectsEnabled={capabilities.projects} todoEnabled={todoEnabled} weeklyEnabled={capabilities.weekly} />
           <div className={styles.topBarTools}>
-            <span>工作复盘 · 私密会议整理</span>
             <ProductAccountMenu
               onLogout={async () => {
                 await client.logout();
@@ -182,8 +185,7 @@ export function WorkReviewShell({
               userLabel={userLabel}
             />
           </div>
-        </header>
-        <WorkReviewNav projectsEnabled={capabilities.projects} todoEnabled={todoEnabled} weeklyEnabled={capabilities.weekly} />
+        </div></header>
         {children}
       </div>
     </WorkReviewContext.Provider>

@@ -2,7 +2,7 @@
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
-import { ProductDialog } from "@/components/product-system/product-primitives";
+import { ArchiveDialog as ProductDialog } from "./work-archive";
 import {
   isDefinitiveWorkReviewApiError,
   type WorkMeetingFinding,

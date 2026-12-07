@@ -82,7 +82,7 @@ afterEach(() => {
 });
 
 describe("WorkMeeting follow-up UI", () => {
-  it("generates a draft only after an explicit action and labels it as a non-sent draft", async () => {
+  it("generates a draft only after an explicit action and exposes the draft for manual copying", async () => {
     const generateMeetingFollowUp = vi.fn<WorkReviewApi["generateMeetingFollowUp"]>().mockResolvedValue(draft());
     render(<Harness client={api({ generateMeetingFollowUp })} />);
 
@@ -96,7 +96,7 @@ describe("WorkMeeting follow-up UI", () => {
     }));
     expect(await screen.findByRole("heading", { name: "会后纪要" })).toBeVisible();
     expect(screen.getByText("草稿")).toBeVisible();
-    expect(screen.getByText(/不会自动发送/u)).toBeVisible();
+    expect(screen.getByRole("button", { name: "复制全文" })).toBeEnabled();
     expect(screen.getByRole("heading", { name: "最终决定" })).toBeVisible();
   });
 

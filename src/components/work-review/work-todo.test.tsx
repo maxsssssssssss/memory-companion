@@ -288,9 +288,9 @@ describe("Work Review Todo UI", () => {
     expect(todaySection).not.toBeNull();
     expect(within(todaySection!).getByText("今天明确安排")).toBeVisible();
     expect(within(todaySection!).queryByText("今天到期但未安排")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "今天到期，但尚未加入今天" })).toBeVisible();
-    expect(screen.getByRole("heading", { name: "已经逾期" })).toBeVisible();
-    expect(screen.getByText("逾期不会自动进入今天。")).toBeVisible();
+    expect(screen.getByRole("heading", { name: /^今天到期/ })).toBeVisible();
+    expect(screen.getByRole("heading", { name: /^逾期/ })).toBeVisible();
+    expect(within(screen.getByRole("region", {name:"尚未加入今天"})).getByText("已逾期但未安排")).toBeVisible();
 
     const dueRow = screen.getByText("今天到期但未安排").closest("li");
     fireEvent.click(within(dueRow!).getByRole("button", { name: "加入今天" }));

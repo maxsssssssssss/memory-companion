@@ -105,10 +105,7 @@ export function WorkProjectPicker({
         triggerRef.current?.focus();
       }}>
       <div className={styles.pickerHeading}>
-        <p id={helpId}>
-          最多选择 3 个。归档项目不会出现在新选项中，但已有归档关联可以移除。
-        </p>
-        <span aria-live="polite">已选 {selectedIds.length}/3</span>
+        <span id={helpId} aria-live="polite">已选 {selectedIds.length}/3</span>
       </div>
       {!v2Api ? (
         <p className={styles.pickerNotice} role="status">项目服务尚未准备好，当前项目关联保持不变。</p>

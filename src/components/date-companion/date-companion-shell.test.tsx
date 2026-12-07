@@ -392,7 +392,9 @@ describe("DateCompanionShell", () => {
   it.each([
     "/date-companion/a/recap?interaction=saved&segment=source#full-transcript",
     "/reflection/sessions/saved?segment=source&scope=weekly#full-transcript",
-    "/reflection/cards/card-1?from=reflect"
+    "/reflection/cards/card-1?from=reflect",
+    "/work-review",
+    "/work-review/meetings/wrm_sample"
   ])("returns to the requested product deep link after authentication: %s", async (returnTo) => {
     mockedUseDateCompanionSession.mockReturnValue(makeSession({
       auth: { status: "authenticated", user: { id: "user-1", email: "user@example.com" } }

@@ -6,18 +6,16 @@ import {
   type FormEvent,
   type ReactNode,
   useContext,
+  useLayoutEffect,
   useEffect,
   useMemo,
   useRef,
   useState
 } from "react";
 
+import { ArchiveDialog as ProductDialog } from "./work-archive";
 import {
-  ProductDialog,
-  ProductEvidence,
-  ProductReviewCompletion,
-  ProductState,
-  ProductTabs
+  ProductState
 } from "@/components/product-system/product-primitives";
 import {
   isDefinitiveWorkReviewApiError,
@@ -34,6 +32,9 @@ import {
   type WorkTodoProjection
 } from "@/lib/client/work-review-api";
 
+import { ArchiveIcon, ArchiveTabs } from "./work-archive";
+import { WorkEvidenceLeaf, type EvidenceSelection } from "./work-evidence-leaf";
+import a from "./work-archive.module.css";
 import { WorkFindingTodoActions } from "./work-finding-todo-actions";
 import {
   useWorkMeetingFollowUp,
@@ -148,66 +149,21 @@ function structuredDataForKind(
   };
 }
 
-function candidateSnapshot(
-  candidate: WorkMeetingCandidate,
-  kind: WorkMeetingCandidateKind,
-  overrides?: Readonly<Record<string, unknown>>
-) {
-  return {
-    title: candidate.title,
-    body: candidate.body,
-    structuredData: structuredDataForKind(candidate, kind, overrides)
-  };
-}
-
 function dueDateToIso(value: string) {
   return value ? `${value}T00:00:00.000Z` : null;
 }
 
-function EvidenceDialog({
-  displaySpeakerLabel,
-  evidence,
-  meetingTitle,
-  onClose,
-  onLocate
-}: Readonly<{
-  displaySpeakerLabel?: string;
-  evidence: WorkEvidenceView | null;
-  meetingTitle: string;
-  onClose: () => void;
-  onLocate: (evidence: WorkEvidenceView) => void;
-}>) {
-  return (
-    <ProductDialog onClose={onClose} open={Boolean(evidence)} title="来源核对">
-      {evidence ? (
-        <div className={styles.evidenceDialogContent}>
-          <dl>
-            <div><dt>会议</dt><dd>{meetingTitle}</dd></div>
-            <div><dt>时间点</dt><dd>{formatEvidenceTime(evidence.startSeconds, evidence.endSeconds)}</dd></div>
-            {displaySpeakerLabel ? <div><dt>本次会议显示名称</dt><dd>{displaySpeakerLabel}</dd></div> : null}
-          </dl>
-          {evidence.contextBefore ? <p className={styles.evidenceContext}>{evidence.contextBefore}</p> : null}
-          <ProductEvidence label="会议原文" meta={evidence.timestampQuality ? `时间信息：${evidence.timestampQuality}` : undefined}>
-            {evidence.text}
-          </ProductEvidence>
-          {evidence.contextAfter ? <p className={styles.evidenceContext}>{evidence.contextAfter}</p> : null}
-          <p className={styles.evidenceAuthorityNote}>这里显示的是已发布的会议原文；编辑会议结果不会改写这段内容。</p>
-          <button className={styles.secondaryButton} onClick={() => onLocate(evidence)} type="button">
-            在完整原文中定位
-          </button>
-        </div>
-      ) : null}
-    </ProductDialog>
-  );
-}
-
 function CandidateEditor({
   editor,
+  visible,
+  onRead,
   error,
   onClose,
   onSubmit
 }: Readonly<{
   editor: EditorState | null;
+  visible: boolean;
+  onRead: (item: WorkEvidenceView, owner: WorkMeetingCandidate) => void;
   error: string | null;
   onClose: () => void;
   onSubmit: ReviewHandler;
@@ -218,12 +174,16 @@ function CandidateEditor({
   const [owner, setOwner] = useState("");
   const [dueAt, setDueAt] = useState("");
   const [saving, setSaving] = useState(false);
+  const [finality, setFinality] = useState("");
+  const [basis, setBasis] = useState("");
 
   useEffect(() => {
     if (!editor) return;
     setTitle(editor.candidate.title);
     setBody(editor.candidate.body);
     setKind(editor.kind);
+    setFinality(editor.candidate.decisionFinality ?? "");
+    setBasis(editor.candidate.actionBasis ?? "");
     setOwner(editor.candidate.candidateOwner ?? "");
     setDueAt(editor.candidate.dueAt?.slice(0, 10) ?? "");
   }, [editor]);
@@ -237,6 +197,8 @@ function CandidateEditor({
         title: title.trim(),
         body: body.trim(),
         structuredData: structuredDataForKind(editor.candidate, kind, {
+          ...(kind === "decision" && finality ? { decisionFinality:finality } : {}),
+          ...(kind === "action_item" && basis ? { actionBasis:basis } : {}),
           candidateOwner: kind === "commitment" || kind === "action_item" ? owner.trim() || null : null,
           dueAt: kind === "commitment" || kind === "action_item" ? dueDateToIso(dueAt) : null
         })
@@ -265,18 +227,21 @@ function CandidateEditor({
           </button>
         </>
       )}
-      onClose={onClose}
-      open={Boolean(editor)}
+      onClose={() => { if (!saving) onClose(); }}
+      open={Boolean(editor) && visible}
       title="编辑会议结果"
     >
       {editor ? (
         <form className={styles.editorForm} id="work-candidate-editor" onSubmit={submit}>
+          <button type="button" data-editor-evidence className={a.link} disabled={saving} onClick={() => onRead(editor.candidate.evidence[0],editor.candidate)}><ArchiveIcon name="source" />核对这条原文</button>
           <label><span>类型</span><select name="candidateKind" onChange={(event) => setKind(event.target.value as WorkMeetingCandidateKind)} value={kind}>
             {Object.entries(KIND_LABELS)
               .filter(([value]) => value !== "plan_change"
                 || (editor.candidate.planChangeStages?.length ?? 0) >= 2)
               .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
+          {kind === "decision" && <label><span>决定状态</span><select value={finality} onChange={e => setFinality(e.target.value)}><option value="">未明确</option>{Object.entries(DECISION_FINALITY_LABELS).map(([v,label]) => <option key={v} value={v}>{label}</option>)}</select></label>}
+          {kind === "action_item" && <label><span>行动依据</span><select value={basis} onChange={e => setBasis(e.target.value)}><option value="">未明确</option>{Object.entries(ACTION_BASIS_LABELS).map(([v,label]) => <option key={v} value={v}>{label}</option>)}</select></label>}
           <label><span>标题</span><input autoComplete="off" maxLength={200} name="candidateTitle" onChange={(event) => setTitle(event.target.value)} required value={title} /></label>
           <label><span>内容</span><textarea autoComplete="off" maxLength={4000} name="candidateBody" onChange={(event) => setBody(event.target.value)} required rows={6} value={body} /></label>
           {kind === "commitment" || kind === "action_item" ? (
@@ -285,7 +250,7 @@ function CandidateEditor({
               <label><span>候选截止日期</span><input autoComplete="off" name="candidateDueAt" onChange={(event) => setDueAt(event.target.value)} type="date" value={dueAt} /></label>
             </div>
           ) : null}
-          <p>这些修改只影响确认后的会议结果，不会修改会议原文。</p>
+
           {error ? <p className={styles.formError} role="alert">{error}</p> : null}
         </form>
       ) : null}
@@ -293,77 +258,10 @@ function CandidateEditor({
   );
 }
 
-function quickActions(candidate: WorkMeetingCandidate): readonly Readonly<{
-  label: string;
-  input: WorkCandidateReviewDraft;
-}>[] {
-  switch (candidate.kind) {
-    case "decision":
-      return [
-        {
-          label: "确认是最终决定",
-          input: {
-            action: "edit_and_accept",
-            ...candidateSnapshot(candidate, "decision", { decisionFinality: "final" })
-          }
-        },
-        {
-          label: "改为暂定方向",
-          input: {
-            action: "edit_and_accept",
-            ...candidateSnapshot(candidate, "decision", { decisionFinality: "tentative" })
-          }
-        },
-        {
-          label: "改为建议",
-          input: { action: "retype_and_accept", kind: "proposal", ...candidateSnapshot(candidate, "proposal") }
-        }
-      ];
-    case "commitment":
-      return [
-        { label: "确认承诺", input: { action: "accept" } },
-        {
-          label: "只是任务分配",
-          input: {
-            action: "retype_and_accept",
-            kind: "action_item",
-            ...candidateSnapshot(candidate, "action_item", { actionBasis: "assignment_without_acceptance" })
-          }
-        },
-        {
-          label: "只是建议",
-          input: { action: "retype_and_accept", kind: "proposal", ...candidateSnapshot(candidate, "proposal") }
-        }
-      ];
-    case "open_question":
-      return [
-        { label: "确认仍未解决", input: { action: "accept" } },
-        { label: "会议中已经解决", input: { action: "ignore" } }
-      ];
-    case "plan_change":
-      return [{ label: "确认变化过程", input: { action: "accept" } }];
-    case "action_item":
-      return [
-        { label: "确认行动事项", input: { action: "accept" } },
-        {
-          label: "改为只是建议",
-          input: { action: "retype_and_accept", kind: "proposal", ...candidateSnapshot(candidate, "proposal") }
-        },
-        {
-          label: "改为未解决问题",
-          input: {
-            action: "retype_and_accept",
-            kind: "open_question",
-            ...candidateSnapshot(candidate, "open_question")
-          }
-        }
-      ];
-    case "proposal":
-      return [{ label: "确认是建议", input: { action: "accept" } }];
-    case "discussion_topic":
-      return [{ label: "确认讨论内容", input: { action: "accept" } }];
-  }
-}
+const CONFIRM_LABELS: Record<WorkMeetingCandidateKind,string> = {
+  decision:"确认是最终决定", commitment:"确认承诺", open_question:"确认仍未解决", plan_change:"确认变化过程",
+  action_item:"确认行动事项", proposal:"确认是建议", discussion_topic:"确认讨论内容"
+};
 
 function CandidateCard({
   busy,
@@ -379,20 +277,19 @@ function CandidateCard({
   onReview: ReviewHandler;
 }>) {
   const titleId = `candidate-${candidate.id}-title`;
-  const evidence = candidate.evidence[0];
   const relatedCommitmentCandidateId = typeof candidate.structuredData?.relatedCommitmentCandidateId === "string"
     ? candidate.structuredData.relatedCommitmentCandidateId
     : null;
   return (
-    <article aria-busy={busy} aria-labelledby={titleId} className={styles.candidateCard}>
+    <article aria-busy={busy} aria-labelledby={titleId} className={a.pending} data-candidate={candidate.id}>
       <header>
-        <span className={styles.kindLabel}>{KIND_LABELS[candidate.kind]}</span>
+        <span className={a.qualifier}>待确认 · {KIND_LABELS[candidate.kind]}</span>
         <h3 id={titleId}>{candidate.title}</h3>
       </header>
       <p className={styles.candidatePolicy}>
         {candidate.publicationAction === "show_as_question"
           ? "证据支持不完整，请结合原文判断"
-          : "已通过来源核对，仍需你明确确认"}
+          : "已通过来源核对"}
       </p>
       <p className={styles.candidateBody}>{candidate.body}</p>
       {candidate.candidateOwner || candidate.dueAt || candidate.originalDueExpression
@@ -425,13 +322,7 @@ function CandidateCard({
           ))}
         </ol>
       ) : null}
-      <ProductEvidence
-        label="来源原文"
-        meta={formatEvidenceTime(evidence.startSeconds, evidence.endSeconds)}
-      >
-        {evidence.text}
-      </ProductEvidence>
-      <div aria-label="候选来源" className={styles.sourceButtonGroup}>
+      <div aria-label="候选来源" className={a.sourceButtons}>
         {candidate.evidence.map((item, index) => (
           <button
             className={styles.sourceButton}
@@ -439,19 +330,12 @@ function CandidateCard({
             key={item.segmentId}
             onClick={() => onEvidence(item)}
             type="button"
-          >{candidate.evidence.length === 1 ? "查看原文和上下文" : `查看原文和上下文 ${index + 1}/${candidate.evidence.length}`}</button>
+          ><ArchiveIcon name="source" />{candidate.evidence.length === 1 ? "查看原文和上下文" : `查看原文和上下文 ${index + 1}/${candidate.evidence.length}`}</button>
         ))}
       </div>
       <div aria-label="核对操作" className={styles.candidateActions}>
-        {quickActions(candidate).map((action, index) => (
-          <button
-            className={index === 0 ? styles.primaryButton : styles.secondaryButton}
-            disabled={busy}
-            key={action.label}
-            onClick={() => void onReview(candidate, action.input).catch(() => undefined)}
-            type="button"
-          >{action.label}</button>
-        ))}
+        <button type="button" className={styles.primaryButton} disabled={busy}
+          onClick={() => void onReview(candidate, candidate.kind === "decision" ? {action:"edit_and_accept",title:candidate.title,body:candidate.body,structuredData:structuredDataForKind(candidate,"decision",{decisionFinality:"final"})} : {action:"accept"}).catch(() => undefined)}>{busy ? "正在处理…" : CONFIRM_LABELS[candidate.kind]}</button>
         <button className={styles.secondaryButton} disabled={busy} onClick={() => onEdit({ candidate, kind: candidate.kind })} type="button">
           编辑或改类型
         </button>
@@ -490,7 +374,7 @@ function FindingCard({
 }>) {
   return (
     <article className={styles.findingCard}>
-      <header><span>已确认</span><h3>{finding.title}</h3></header>
+      <header><span>已确认 · {REVIEW_SECTIONS.find(section => section.kinds.includes(finding.kind))?.title}</span><h3>{finding.title}</h3></header>
       <p>{finding.body}</p>
       {finding.candidateOwner || finding.dueAt || finding.originalDueExpression
         || finding.actionBasis || finding.decisionFinality ? (
@@ -545,6 +429,7 @@ function FindingCard({
 }
 
 function ReviewPanel({
+  active,
   api,
   busyCandidateId,
   detail,
@@ -558,6 +443,7 @@ function ReviewPanel({
   onSelectTranscript,
   projectsEnabled
 }: Readonly<{
+  active: boolean;
   api?: WorkReviewApi;
   busyCandidateId: string | null;
   detail: WorkMeetingDetail;
@@ -568,22 +454,50 @@ function ReviewPanel({
   onReview: ReviewHandler;
   onTodoCreated: (todo: WorkTodo) => void;
   onOpenTodo: (todoId: string) => void;
-  onSelectTranscript: () => void;
+  onSelectTranscript: (source?: EvidenceSelection) => void;
   projectsEnabled: boolean;
 }>) {
-  const [evidence, setEvidence] = useState<WorkEvidenceView | null>(null);
+  const [source, setSource] = useState<EvidenceSelection | null>(null);
+  const [closing, setClosing] = useState(false);
+  const restoreEditor = useRef(false);
   const [editor, setEditor] = useState<EditorState | null>(null);
-  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({ decision: true });
-  const locateEvidence = (item: WorkEvidenceView) => {
-    setEvidence(null);
-    onSelectTranscript();
-    globalThis.setTimeout(() => {
-      const target = document.getElementById(`segment-${item.segmentId}`);
-      target?.scrollIntoView?.({ block: "center" });
-      target?.focus();
-    }, 0);
+  const [expandedSections, setExpandedSections] = useState<Record<string,boolean>>({});
+  useLayoutEffect(() => { if (!active) { setSource(null); setClosing(false); } }, [active]);
+  const [completing, setCompleting] = useState(false);
+  const [notice,setNotice] = useState("");
+  const pending = detail.candidates.filter(candidate => candidate.status === "pending_review");
+  const firstKind = REVIEW_SECTIONS.find(group => pending.some(candidate => group.kinds.includes(candidate.kind)))?.kinds[0];
+  const anchor = useRef<{ id:string; kind:WorkMeetingCandidateKind } | null>(null);
+  useLayoutEffect(() => {
+    if (!anchor.current || pending.some(c => c.id === anchor.current?.id)) return;
+    const next = pending.find(c => c.kind === anchor.current?.kind) ?? pending[0];
+    const target = document.getElementById(next ? "work-section-" + next.kind : "confirmed-results");
+    target?.focus({ preventScroll:true });
+    anchor.current = null;
+  }, [pending]);
+  const review: ReviewHandler = async (candidate,input) => {
+    anchor.current = {id:candidate.id, kind:candidate.kind};
+    try {
+      await onReview(candidate,input);
+      setNotice(input.action === "ignore" ? "已忽略该候选" : "已归入会议结果");
+    } catch (error) { anchor.current=null; throw error; }
   };
-  const pending = detail.candidates.filter((candidate) => candidate.status === "pending_review");
+  function openSource(item:WorkEvidenceView, owner:{id:string; title:string}) {
+    restoreEditor.current = Boolean(editor);
+    setClosing(false);
+    setSource({ ownerId:owner.id, title:owner.title, segmentId:item.segmentId, publicationId:item.publicationId,
+      trigger:document.activeElement instanceof HTMLElement ? document.activeElement : null });
+  }
+  useEffect(() => {
+    if (active && !source && editor && restoreEditor.current) {
+      restoreEditor.current = false;
+      document.querySelector<HTMLElement>("[data-editor-evidence]")?.focus({preventScroll:true});
+    }
+  }, [active,source,editor]);
+  function closeSource() {
+    setClosing(true);
+    source?.trigger?.focus({preventScroll:true});
+  }
   const analysis = detail.meeting.analysisStatus;
   const ingestion = detail.meeting.ingestionStatus;
   const reviewAvailable = analysis === "review_ready";
@@ -632,7 +546,7 @@ function ReviewPanel({
   } else if (analysis === "failed") {
     state = (
       <ProductState
-        action={<div className={styles.stateActions}><button className={styles.secondaryButton} onClick={onSelectTranscript} type="button">查看原文</button><button className={styles.primaryButton} onClick={() => void onRetry()} type="button">重新整理</button></div>}
+        action={<div className={styles.stateActions}><button className={styles.secondaryButton} onClick={() => onSelectTranscript()} type="button">查看原文</button><button className={styles.primaryButton} onClick={() => void onRetry()} type="button">重新整理</button></div>}
         description="会议原文已经安全保存，重新整理不会再次执行转写。"
         title="会议内容整理没有完成"
         tone="error"
@@ -641,7 +555,7 @@ function ReviewPanel({
   } else if (analysis === "review_ready" && detail.meeting.verifierMode === "disabled") {
     state = (
       <ProductState
-        action={detail.transcriptSegments.length ? <button className={styles.secondaryButton} onClick={onSelectTranscript} type="button">查看完整原文</button> : undefined}
+        action={detail.transcriptSegments.length ? <button className={styles.secondaryButton} onClick={() => onSelectTranscript()} type="button">查看完整原文</button> : undefined}
         description="独立核验当前未开放；只显示通过安全策略的低风险候选，决定、承诺和行动事项不会展示。"
         title="会议原文已就绪，核验能力受限"
         tone="status"
@@ -650,7 +564,7 @@ function ReviewPanel({
   } else if (analysis === "review_ready" && detail.candidates.length === 0 && detail.findings.length === 0) {
     state = (
       <ProductState
-        action={detail.transcriptSegments.length ? <button className={styles.secondaryButton} onClick={onSelectTranscript} type="button">查看完整原文</button> : undefined}
+        action={detail.transcriptSegments.length ? <button className={styles.secondaryButton} onClick={() => onSelectTranscript()} type="button">查看完整原文</button> : undefined}
         description="整理与核验已经完成，没有生成需要你确认的结果。你可以先核对完整原文，再决定是否完成本次整理。"
         title="本次没有需要确认的会议结果"
         tone="status"
@@ -661,7 +575,7 @@ function ReviewPanel({
       <ProductState
         action={(
           <div className={styles.stateActions}>
-            {detail.transcriptSegments.length ? <button className={styles.secondaryButton} onClick={onSelectTranscript} type="button">查看完整原文</button> : null}
+            {detail.transcriptSegments.length ? <button className={styles.secondaryButton} onClick={() => onSelectTranscript()} type="button">查看完整原文</button> : null}
             {featureFlags.analysisEnabled ? processingRetryAction : null}
           </div>
         )}
@@ -677,73 +591,49 @@ function ReviewPanel({
       {state}
       {reviewAvailable ? (
         <>
-          {REVIEW_SECTIONS.map((section) => {
-            const candidates = pending.filter((candidate) => section.kinds.includes(candidate.kind));
-            const findings = detail.findings.filter((finding) => section.kinds.includes(finding.kind));
-            if (!candidates.length && !findings.length) return null;
-            const sectionId = `work-section-${section.kinds[0]}`;
-            const expanded = expandedSections[section.kinds[0]] ?? false;
-            return (
-              <section aria-labelledby={sectionId} className={styles.reviewSection} key={section.title}>
-                <h2 id={sectionId}>
-                  <button aria-controls={`${sectionId}-items`} aria-expanded={expanded} className={styles.sectionToggle} onClick={() => setExpandedSections((current) => ({ ...current, [section.kinds[0]]: !expanded }))} type="button">
-                    <span>{section.title}</span><small>{candidates.length + findings.length} 条</small><span className={styles.sectionToggleState}>{expanded ? "收起" : "展开"}</span>
-                  </button>
-                </h2>
-                <div className={styles.reviewItems} hidden={!expanded} id={`${sectionId}-items`}>
-                  {candidates.map((candidate) => (
-                    <CandidateCard
-                      busy={busyCandidateId === candidate.id}
-                      candidate={candidate}
-                      key={candidate.id}
-                      onEdit={setEditor}
-                      onEvidence={setEvidence}
-                      onReview={onReview}
-                    />
-                  ))}
-                  {findings.map((finding) => (
-                    <FindingCard
-                      api={api}
-                      defaultProjectIds={(detail.meeting.projects ?? []).map((project) => project.id)}
-                      finding={finding}
-                      key={finding.id}
-                      linkedTodo={detail.todoProjections.find((todo) => todo.sourceFindingId === finding.id) ?? null}
-                      meetingId={detail.meeting.id}
-                      onEvidence={setEvidence}
-                      onOpenTodo={onOpenTodo}
-                      onTodoCreated={onTodoCreated}
-                      projectionEnabled={featureFlags.todoMeetingProjectionEnabled}
-                      projectsEnabled={projectsEnabled}
-                      todoEnabled={featureFlags.todoEnabled}
-                    />
-                  ))}
-                </div>
-              </section>
-            );
+          {REVIEW_SECTIONS.map(section => {
+            const kind = section.kinds[0];
+            const candidates = pending.filter(c => section.kinds.includes(c.kind));
+            if (!candidates.length) return null;
+            const sectionId = "work-section-" + kind;
+            const expanded = expandedSections[kind] ?? kind === firstKind;
+            return <section key={kind} aria-labelledby={sectionId}>
+              <h2 className={a.reviewHeading}><button type="button" className={a.fold} id={sectionId}
+                aria-controls={sectionId+"-items"} aria-expanded={expanded} onClick={() => setExpandedSections(v => ({...v,[kind]:!expanded}))}>
+                <span>{section.title}</span><small>{candidates.length} 条</small><span className={a.sr}>{expanded ? "收起" : "展开"}</span>
+              </button></h2>
+              <div hidden={!expanded} id={sectionId+"-items"}>{candidates.map(candidate => <CandidateCard key={candidate.id}
+                busy={busyCandidateId === candidate.id} candidate={candidate} onEdit={setEditor}
+                onEvidence={item => openSource(item,candidate)} onReview={review} />)}</div>
+            </section>;
           })}
-          {detail.meeting.reviewStatus === "completed" ? (
-            <ProductState description="已完成逐项核对。系统不会自动创建待办、Memory 或跨会议资产。" title="本次会议已经整理完成" />
-          ) : (
-            <ProductReviewCompletion
-              action={<button className={styles.primaryButton} disabled={pending.length > 0} onClick={() => void onComplete()} type="button">完成本次会议整理</button>}
-              description={pending.length > 0 ? `还有 ${pending.length} 条候选需要确认或忽略。` : "完成只代表你已处理当前候选；不会创建 Todo。"}
-              title="完成本次会议整理"
-            />
-          )}
+          {detail.findings.length > 0 && <section><h2 className={a.reviewHeading}><button type="button" id="confirmed-results" className={a.fold}
+            aria-expanded={expandedSections.confirmed ?? !pending.length} aria-controls="confirmed-items"
+            onClick={() => setExpandedSections(v => ({...v,confirmed:!(v.confirmed ?? !pending.length)}))}>
+            <span>已确认</span><small>{detail.findings.length} 条</small></button></h2>
+            <div id="confirmed-items" hidden={!(expandedSections.confirmed ?? !pending.length)}>{detail.findings.map(finding => <FindingCard key={finding.id}
+              api={api} defaultProjectIds={(detail.meeting.projects ?? []).map(p => p.id)} finding={finding}
+              linkedTodo={detail.todoProjections.find(t => t.sourceFindingId === finding.id) ?? null} meetingId={detail.meeting.id}
+              onEvidence={item => openSource(item,finding)} onOpenTodo={onOpenTodo} onTodoCreated={onTodoCreated}
+              projectionEnabled={featureFlags.todoMeetingProjectionEnabled} projectsEnabled={projectsEnabled} todoEnabled={featureFlags.todoEnabled} />)}</div>
+          </section>}
+          <div className={a.complete}>
+            <strong>{detail.meeting.reviewStatus === "completed" ? "本次会议已经整理完成" : pending.length + " 条待核对"}</strong>
+            {detail.meeting.reviewStatus !== "completed" && <button className={styles.primaryButton} disabled={pending.length > 0 || completing}
+              onClick={async () => { setCompleting(true); try { await onComplete(); } finally { setCompleting(false); } }} type="button">{completing ? "正在完成…" : "完成本次会议整理"}</button>}
+          </div>
+          <div aria-live="polite" className={a.notice}>{notice}</div>
         </>
       ) : null}
-      <EvidenceDialog
-        displaySpeakerLabel={detail.speakerAliases.find((alias) => alias.rawLabel === evidence?.rawSpeakerLabel)?.displayLabel}
-        evidence={evidence}
-        meetingTitle={detail.meeting.title}
-        onClose={() => setEvidence(null)}
-        onLocate={locateEvidence}
-      />
+      {source && <WorkEvidenceLeaf api={api} detail={detail} selected={source} closing={closing} onClose={closeSource}
+        onExited={() => setSource(null)} onLocate={selected => { setSource(null); setClosing(false); onSelectTranscript(selected); }} />}
       <CandidateEditor
         editor={editor}
+        visible={active && !source}
+        onRead={openSource}
         error={mutationError}
         onClose={() => setEditor(null)}
-        onSubmit={onReview}
+        onSubmit={review}
       />
     </div>
   );
@@ -769,7 +659,13 @@ function TranscriptPanel({
   const [savingSpeaker, setSavingSpeaker] = useState<string | null>(null);
   const [showSpeakerSettings, setShowSpeakerSettings] = useState(false);
 
-  useEffect(() => setDrafts(aliasesBySpeaker), [aliasesBySpeaker]);
+  const previousAliases = useRef(aliasesBySpeaker);
+  useEffect(() => {
+    const previous = previousAliases.current;
+    previousAliases.current = aliasesBySpeaker;
+    setDrafts(current => Object.fromEntries(speakers.map(speaker => [speaker,
+      (current[speaker] ?? "") === (previous[speaker] ?? "") ? aliasesBySpeaker[speaker] ?? "" : current[speaker] ?? ""])));
+  }, [aliasesBySpeaker,speakers]);
 
   if (!detail.transcriptSegments.length) {
     return <ProductState description="转写完成后，完整原文会显示在这里。" title="会议原文还没有准备好" tone="loading" />;
@@ -780,7 +676,6 @@ function TranscriptPanel({
         <section aria-labelledby="work-speaker-alias-title" className={styles.speakerAliases}>
           <div><h2 id="work-speaker-alias-title"><button aria-controls="work-speaker-settings" aria-expanded={showSpeakerSettings} className={styles.sectionToggle} onClick={() => setShowSpeakerSettings((value) => !value)} type="button"><span>发言人显示名称</span><span className={styles.sectionToggleState}>{showSpeakerSettings ? "收起" : "设置"}</span></button></h2></div>
           <div className={styles.speakerAliasGrid} hidden={!showSpeakerSettings} id="work-speaker-settings">
-            <p>名称只在本次会议中显示，不会修改原始标签或共享人物资料。</p>
             {speakers.map((speaker) => (
               <form
                 key={speaker}
@@ -841,7 +736,6 @@ function MeetingTodosPanel({
     <div className={styles.meetingTodosPanel}>
       <header>
         <h2>本次会议的待办</h2>
-        <p>会议中的期限与待办当前计划分开显示；完成待办不会改写会议承诺。</p>
       </header>
       <ul>
         {todos.map((todo) => {
@@ -883,14 +777,18 @@ function WorkMeetingProjectEditor({
   const v2Api = asWorkReviewV2Api(api);
   const linkedIds = useMemo(() => (meeting.projects ?? []).map((project) => project.id), [meeting.projects]);
   const [selectedIds, setSelectedIds] = useState<string[]>(linkedIds);
+  const [savedIds, setSavedIds] = useState<string[]>(linkedIds);
   const [resourceVersion, setResourceVersion] = useState(meeting.version);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [latestProjects, setLatestProjects] = useState<string[] | null>(null);
   const operationKeyRef = useRef(workReviewOperationKey("meeting-projects"));
 
   useEffect(() => {
     setSelectedIds(linkedIds);
+    setSavedIds(linkedIds);
+    setLatestProjects(null);
     setResourceVersion(meeting.version);
     operationKeyRef.current = workReviewOperationKey("meeting-projects");
   }, [linkedIds, meeting.version]);
@@ -899,14 +797,13 @@ function WorkMeetingProjectEditor({
     return <p className={styles.inlineNotice} role="status">项目能力暂时无法在这次会议中使用。</p>;
   }
 
-  const unchanged = selectedIds.length === linkedIds.length
-    && selectedIds.every((id) => linkedIds.includes(id));
+  const unchanged = selectedIds.length === savedIds.length
+    && selectedIds.every((id) => savedIds.includes(id));
   return (
     <section aria-labelledby="meeting-projects-title" className={styles.meetingProjects}>
       <div className={styles.meetingProjectsHeading}>
         <div>
           <h2 id="meeting-projects-title">所属项目</h2>
-          <p>项目只用于整理这次会议；不会改变原文或会议结果。</p>
         </div>
         <Link className={styles.secondaryButton} href="/work-review/projects">管理项目</Link>
       </div>
@@ -954,12 +851,22 @@ function WorkMeetingProjectEditor({
             }).then((result) => {
               operationKeyRef.current = workReviewOperationKey("meeting-projects");
               setResourceVersion(result.resourceVersion);
-              setSelectedIds(result.projects.map((project) => project.id));
+              const ids = result.projects.map(project => project.id);
+              setSelectedIds(ids);
+              setSavedIds(ids);
               setNotice("会议所属项目已保存。");
               onChanged();
-            }).catch((saveError: unknown) => {
+            }).catch(async (saveError: unknown) => {
               if (isDefinitiveWorkReviewApiError(saveError)) {
                 operationKeyRef.current = workReviewOperationKey("meeting-projects");
+              }
+              if (saveError instanceof WorkReviewApiError && saveError.status === 409) {
+                try {
+                  const fresh = await api.getMeeting(meeting.id);
+                  setResourceVersion(fresh.meeting.version);
+                  setSavedIds((fresh.meeting.projects ?? []).map(project => project.id));
+                  setLatestProjects((fresh.meeting.projects ?? []).map(p => p.name));
+                } catch { /* Keep the original conflict and the draft selection. */ }
               }
               setError(errorMessage(saveError));
             }).finally(() => setBusy(false));
@@ -968,7 +875,7 @@ function WorkMeetingProjectEditor({
         >{busy ? "正在保存…" : "保存项目"}</button>
         {notice ? <p aria-live="polite" className={styles.projectSaveNotice}>{notice}</p> : null}
       </div>
-      {error ? <p className={styles.formError} role="alert">{error}</p> : null}
+      {error ? <p className={styles.formError} role="alert">{error}{latestProjects && " 当前关联：" + (latestProjects.join("、") || "无") + "。请核对后再保存。"}</p> : null}
     </section>
   );
 }
@@ -1005,6 +912,29 @@ export function WorkMeetingDetailView({
   projectsEnabled?: boolean;
 }>) {
   const [tab, setTab] = useState("results");
+  const [settings, setSettings] = useState(false);
+  const origin = useRef<{ source:EvidenceSelection; y:number } | null>(null);
+  const returning = useRef(false);
+  const go = (value:string) => {
+    if (value === tab) return;
+    returning.current = value === "results" && Boolean(origin.current);
+    if (value !== "transcript" && value !== "results") origin.current = null;
+    setTab(value);
+  };
+  useLayoutEffect(() => {
+    const point = origin.current;
+    if (!point) return;
+    if (tab === "transcript") {
+      const segment = document.getElementById("segment-" + point.source.segmentId);
+      segment?.scrollIntoView?.({block:"center"});
+      segment?.focus({preventScroll:true});
+    } else if (tab === "results" && returning.current) {
+      point.source.trigger?.focus({preventScroll:true});
+      window.scrollTo({top:point.y,behavior:"instant"});
+      origin.current = null;
+      returning.current = false;
+    }
+  }, [tab]);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletePolicy, setDeletePolicy] = useState<WorkMeetingDeletePolicy | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -1026,25 +956,28 @@ export function WorkMeetingDetailView({
     sourceRevision: followUpSourceRevision
   });
   return (
-    <main className={styles.page}>
-      <Link className={styles.backLink} href="/work-review/meetings">← 返回会议</Link>
-      <header className={styles.meetingHeader}>
-        <div><h1>{detail.meeting.title}</h1><p><time dateTime={detail.meeting.meetingDate}>{detail.meeting.meetingDate}</time>{duration ? <span>{duration}</span> : null}</p></div>
-        <WorkMeetingStatus meeting={detail.meeting} />
+    <main className={a.page}>
+      <Link className={a.back} href="/work-review/meetings">← 返回会议</Link>
+      <header className={a.meetHead}>
+        <div><div className={a.headingRow}><h1>{detail.meeting.title}</h1><WorkMeetingStatus meeting={detail.meeting} /></div>
+          <p className={a.meetingMeta}><time dateTime={detail.meeting.meetingDate}>{detail.meeting.meetingDate}</time>
+            {duration && <span>{duration}</span>}{(detail.meeting.projects ?? []).map(p => <span key={p.id}>{p.name}</span>)}</p>
+        </div>
+        {projectsEnabled && api && <>
+          <button type="button" className={a.secondary} aria-expanded={settings} aria-controls="meeting-settings" onClick={() => setSettings(value => !value)}><ArchiveIcon name="settings" />项目与设置</button>
+          <div className={a.settingsBox} id="meeting-settings" hidden={!settings}>
+            <WorkMeetingProjectEditor api={api} agentEnabled={featureFlags.todoEnabled} meeting={detail.meeting} onChanged={onProjectsChanged ?? (() => undefined)} />
+          </div></>}
       </header>
-      {projectsEnabled && api ? (
-        <WorkMeetingProjectEditor api={api} agentEnabled={featureFlags.todoEnabled} meeting={detail.meeting} onChanged={onProjectsChanged ?? (() => undefined)} />
-      ) : null}
-      {mutationError && !deleteOpen ? <p className={styles.formError} role="alert">{mutationError}</p> : null}
-      {reviewCompleted && followUp.sourceStats ? <WorkMeetingResultStats stats={followUp.sourceStats} /> : null}
-      <ProductTabs
-        ariaLabel="会议详情"
+      {mutationError && !deleteOpen && <p className={styles.formError} role="alert">{mutationError}</p>}
+      <ArchiveTabs
         items={[
           {
             id: "results",
             label: "会议结果",
             panel: (
               <ReviewPanel
+                active={tab === "results"}
                 api={api}
                 busyCandidateId={busyCandidateId}
                 detail={detail}
@@ -1053,7 +986,7 @@ export function WorkMeetingDetailView({
                 onComplete={onComplete}
                 onRetry={onRetry}
                 onReview={onReview}
-                onSelectTranscript={() => setTab("transcript")}
+                onSelectTranscript={source => { if (source) origin.current = { source, y:window.scrollY }; go("transcript"); }}
                 onOpenTodo={setSelectedTodoId}
                 onTodoCreated={onTodoCreated}
                 projectsEnabled={projectsEnabled}
@@ -1068,19 +1001,24 @@ export function WorkMeetingDetailView({
           {
             id: "transcript",
             label: "完整原文",
-            panel: <TranscriptPanel detail={detail} onUpdateSpeakerAlias={onUpdateSpeakerAlias} />
+            panel: <>{origin.current && <button type="button" className={a.link} onClick={() => go("results")}>← 返回当前条目</button>}<TranscriptPanel detail={detail} onUpdateSpeakerAlias={onUpdateSpeakerAlias} /></>
           },
           ...(featureFlags.followUpEnabled ? [{
             id: "follow-up",
             label: "会后纪要",
-            panel: <WorkMeetingFollowUpPanel eligible={reviewCompleted} followUp={followUp} />
+            panel: <>{reviewCompleted && followUp.sourceStats && <WorkMeetingResultStats stats={followUp.sourceStats} />}<WorkMeetingFollowUpPanel eligible={reviewCompleted} followUp={followUp} /></>
           }] : [])
         ]}
-        onChange={setTab}
+        onChange={go}
         value={tab}
       />
-      <footer className={styles.meetingFooter}>
-        <p>删除会议会移除原文、候选和已确认结果，并阻止晚到处理重新发布内容。</p>
+      <footer className={a.footer}>
+        <details className={a.scope}><summary>修改范围</summary>
+          <p>编辑并确认会保存正式会议结果。会议原文保留原始发言标签，别名仅用于本次会议显示。</p>
+          {projectsEnabled && <p>关联项目用于归档这次会议。</p>}
+          {featureFlags.todoEnabled && <p>待办单独创建，计划日期和完成状态保存在待办中。会议承诺保留确认时的内容。</p>}
+          {featureFlags.followUpEnabled && <p>纪要保存在本次会议，可由你复制并发送。</p>}
+        </details>
         <button className={styles.dangerButton} onClick={() => { setDeletePolicy(null); setDeleteOpen(true); }} type="button">删除这次会议</button>
       </footer>
       <ProductDialog
@@ -1154,6 +1092,8 @@ export function WorkMeetingDetail({
   const [busyCandidateId, setBusyCandidateId] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const operationKeysRef = useRef(new Map<string, string>());
+  const reviewLock = useRef(false);
+  const reviewReceipt = useRef<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1164,6 +1104,11 @@ export function WorkMeetingDetail({
         const next = await api.getMeeting(meetingId, controller.signal);
         if (controller.signal.aborted) return;
         setDetail(next);
+        if (reviewReceipt.current && !next.candidates.some(c => c.id === reviewReceipt.current && c.status === "pending_review")) {
+          reviewReceipt.current = null;
+          reviewLock.current = false;
+          setBusyCandidateId(null);
+        }
         setLoadError(null);
         continuePolling = isProcessing(next, featureFlags.analysisEnabled);
         if (continuePolling) timer = setTimeout(() => void load(), 2_000);
@@ -1171,6 +1116,7 @@ export function WorkMeetingDetail({
         if (controller.signal.aborted || error instanceof DOMException && error.name === "AbortError") return;
         setLoadError(errorMessage(error));
         if (isDefinitiveOperationError(error)) continuePolling = false;
+        if (error instanceof WorkReviewApiError && [401,403,404,410].includes(error.status)) setDetail(null);
         if (continuePolling) timer = setTimeout(() => void load(), 4_000);
       }
     };
@@ -1195,7 +1141,8 @@ export function WorkMeetingDetail({
     }
   };
   const review: ReviewHandler = async (candidate, input) => {
-    if (busyCandidateId) return;
+    if (reviewLock.current) throw new Error("正在处理上一条核对操作。");
+    reviewLock.current = true;
     setBusyCandidateId(candidate.id);
     setMutationError(null);
     const logicalKey = `review:${candidate.id}:${candidate.version}:${JSON.stringify(input)}`;
@@ -1205,14 +1152,19 @@ export function WorkMeetingDetail({
         expectedVersion: candidate.version,
         operationKey: keyForOperation(logicalKey, `review-${candidate.id}`)
       });
+      reviewReceipt.current = candidate.id;
       settleOperation(logicalKey);
       refresh();
     } catch (error) {
       settleOperation(logicalKey, error);
+      if (error instanceof WorkReviewApiError && error.status === 409) refresh();
       setMutationError(errorMessage(error));
       throw error;
     } finally {
-      setBusyCandidateId(null);
+      if (!reviewReceipt.current) {
+        reviewLock.current = false;
+        setBusyCandidateId(null);
+      }
     }
   };
 
@@ -1230,12 +1182,14 @@ export function WorkMeetingDetail({
   }
 
   return (
+    <>
+    {loadError && <div className={a.readRetry} role="alert">{loadError} <button className={a.secondary} type="button" onClick={refresh}>重新读取会议</button></div>}
     <WorkMeetingDetailView
       api={api}
       busyCandidateId={busyCandidateId}
       detail={detail}
       featureFlags={featureFlags}
-      mutationError={mutationError ?? loadError}
+      mutationError={mutationError}
       onComplete={async () => {
         setMutationError(null);
         const logicalKey = `complete:${meetingId}:${detail.meeting.version}`;
@@ -1304,5 +1258,6 @@ export function WorkMeetingDetail({
       }}
       projectsEnabled={projectsEnabled}
     />
+    </>
   );
 }

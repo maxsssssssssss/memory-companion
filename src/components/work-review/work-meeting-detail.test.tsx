@@ -451,7 +451,7 @@ describe("WorkMeetingDetailView", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /^行动事项.*展开$/u }));
+    expect(screen.getByRole("button",{name:/^已确认/})).toHaveAttribute("aria-expanded","true");
     fireEvent.click(screen.getByRole("button", { name: "加入我的待办" }));
     const dialog = screen.getByRole("dialog", { name: "从会议结果创建待办" });
     fireEvent.click(within(dialog).getByRole("button", { name: "创建待办" }));
@@ -501,7 +501,7 @@ describe("WorkMeetingDetailView", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /^行动事项.*展开$/u }));
+    expect(screen.getByRole("button",{name:/^已确认/})).toHaveAttribute("aria-expanded","true");
     fireEvent.click(screen.getByRole("button", { name: "加入我的待办" }));
     const dialog = screen.getByRole("dialog", { name: "从会议结果创建待办" });
     fireEvent.click(within(dialog).getByRole("button", { name: /^关联项目：/u }));
@@ -526,6 +526,7 @@ describe("WorkMeetingDetailView", () => {
     const client=api(current);
     const props={...handlers,api:client,featureFlags:{...flags,todoEnabled:true,followUpEnabled:false},projectsEnabled:true};
     const rendered=render(<WorkMeetingDetailView {...props} detail={current}/>);
+    fireEvent.click(screen.getByText("项目与设置"));
     expect(screen.getByRole("link",{name:"与「Alpha 发布」历史对比"})).toHaveAttribute("href","/work-review/projects/wrp_alpha?meeting=wrm_1");
     expect(screen.getByRole("link",{name:"与「Beta 研究」历史对比"})).toHaveAttribute("href","/work-review/projects/wrp_beta?meeting=wrm_1");
     rendered.rerender(<WorkMeetingDetailView {...props} detail={{...current,meeting:{...current.meeting,projects:[]}}}/>);
@@ -561,6 +562,7 @@ describe("WorkMeetingDetailView", () => {
       />
     );
 
+    fireEvent.click(screen.getByText("项目与设置"));
     fireEvent.click(await screen.findByRole("button", { name: /^选择项目：/u }));
     fireEvent.click(await screen.findByRole("checkbox", { name: "Beta 研究" }));
     fireEvent.click(screen.getByRole("button", { name: "保存项目" }));
@@ -616,7 +618,7 @@ describe("WorkMeetingDetailView", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /^行动事项.*展开$/u }));
+    expect(screen.getByRole("button",{name:/^已确认/})).toHaveAttribute("aria-expanded","true");
     const suggestionCard = screen.getByRole("heading", { name: "可以准备回滚说明" }).closest("article");
     const linkedCard = screen.getByRole("heading", { name: "整理最终清单" }).closest("article");
     const decisionCard = screen.getByRole("heading", { name: "不接入 Slack" }).closest("article");
@@ -653,12 +655,12 @@ describe("WorkMeetingDetailView", () => {
       "最终决定 / 暂定方向",
       "明确承诺",
       "未解决问题",
-      "方案变化",
-      "完成本次会议整理"
+      "方案变化"
     ]);
     expect(screen.getByRole("button", { name: "确认是最终决定" })).toBeVisible();
     for (const name of [/^明确承诺.*展开$/u, /^未解决问题.*展开$/u, /^方案变化.*展开$/u]) fireEvent.click(screen.getByRole("button", { name }));
-    expect(screen.getByRole("button", { name: "只是任务分配" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "确认承诺" })).toBeVisible();
+    expect(screen.queryByRole("button", {name:"只是任务分配"})).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "确认仍未解决" })).toBeVisible();
     expect(screen.getByRole("button", { name: "确认变化过程" })).toBeVisible();
     expect(screen.getByText("明确承诺", { selector: "dd" })).toBeVisible();
@@ -672,11 +674,11 @@ describe("WorkMeetingDetailView", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "查看原文和上下文" })[0]);
 
     const dialog = screen.getByRole("dialog", { name: "来源核对" });
-    expect(within(dialog).getByText("第一版发布范围确认")).toBeVisible();
+    expect(within(dialog).getByText("先验证上传流程")).toBeVisible();
     expect(within(dialog).queryByText("Speaker 2")).not.toBeInTheDocument();
     expect(within(dialog).getByText("Alex")).toBeVisible();
     expect(within(dialog).getByText(evidence.text)).toBeVisible();
-    expect(within(dialog).getByText(/已发布的会议原文/u)).toBeVisible();
+    expect(within(dialog).getByText("查看上下文")).toBeVisible();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "来源核对" })).not.toBeInTheDocument();
   });
@@ -833,15 +835,18 @@ describe("WorkMeetingDetailView", () => {
     const reviewCandidate = vi.fn<WorkReviewApi["reviewCandidate"]>()
       .mockRejectedValueOnce(new WorkReviewApiError(408, "request_timeout"))
       .mockResolvedValue(undefined);
+    let resolveReadback!: (next: WorkMeetingDetail) => void;
+    const readback = new Promise<WorkMeetingDetail>(resolve => { resolveReadback = resolve; });
+    const getMeeting = vi.fn<WorkReviewApi["getMeeting"]>().mockResolvedValueOnce(current).mockReturnValue(readback);
     render(
       <WorkMeetingDetailController
-        api={api(current, { reviewCandidate })}
+        api={api(current, { reviewCandidate, getMeeting })}
         featureFlags={flags}
         meetingId="wrm_1"
       />
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: /^讨论内容.*展开$/u }));
+    expect(await screen.findByRole("button",{name:/^讨论内容/})).toHaveAttribute("aria-expanded","true");
     const reviewButton = await screen.findByRole("button", { name: "确认讨论内容" });
     fireEvent.click(reviewButton);
     await waitFor(() => expect(reviewCandidate).toHaveBeenCalledTimes(1));
@@ -852,8 +857,12 @@ describe("WorkMeetingDetailView", () => {
     const replayKey = reviewCandidate.mock.calls[1]![2].operationKey;
     expect(replayKey).toBe(firstKey);
 
-    await screen.findByRole("button", { name: "确认讨论内容" });
-    fireEvent.click(screen.getByRole("button", { name: "确认讨论内容" }));
+    const processing = await screen.findByRole("button", { name: "正在处理…" });
+    expect(processing).toBeDisabled();
+    fireEvent.click(processing);
+    expect(reviewCandidate).toHaveBeenCalledTimes(2);
+    await act(async () => resolveReadback({ ...current, candidates: [candidate("discussion_topic", "candidate_next", "核对第二项")] }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认讨论内容" }));
     await waitFor(() => expect(reviewCandidate).toHaveBeenCalledTimes(3));
     expect(reviewCandidate.mock.calls[2]![2].operationKey).not.toBe(firstKey);
   });
@@ -871,7 +880,7 @@ describe("WorkMeetingDetailView", () => {
       />
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: /^讨论内容.*展开$/u }));
+    expect(await screen.findByRole("button",{name:/^讨论内容/})).toHaveAttribute("aria-expanded","true");
     const reviewButton = await screen.findByRole("button", { name: "确认讨论内容" });
     fireEvent.click(reviewButton);
     await waitFor(() => expect(reviewCandidate).toHaveBeenCalledTimes(1));
@@ -1026,9 +1035,9 @@ describe("WorkMeetingDetailView", () => {
     render(<WorkMeetingDetailView {...handlers} detail={completed} featureFlags={flags} />);
 
     expect(screen.getByText("本次会议已经整理完成")).toBeVisible();
-    expect(screen.getByText(/不会自动创建待办、Memory 或跨会议资产/u)).toBeVisible();
+    expect(handlers.onTodoCreated).not.toHaveBeenCalled();
     expect(screen.getByText("最终决定", { selector: "dd" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: /^方案变化.*展开$/u }));
+    expect(screen.getByRole("button",{name:/^已确认/})).toHaveAttribute("aria-expanded","true");
     expect(screen.getByRole("list", { name: "已确认的方案变化过程" })).toHaveTextContent("下周一上线");
     expect(screen.queryByRole("button", { name: "完成本次会议整理" })).not.toBeInTheDocument();
   });
@@ -1074,13 +1083,14 @@ describe("WorkMeetingDetailView", () => {
       "完整原文",
       "会后纪要"
     ]);
+    fireEvent.click(screen.getByRole("tab", { name:"会后纪要" }));
     expect(await screen.findByRole("region", { name: "本次会议整理统计" })).toHaveTextContent("4项会议结果已确认");
     expect(screen.getByRole("region", { name: "本次会议整理统计" })).toHaveTextContent("1项等待他人已创建");
 
     fireEvent.click(screen.getByRole("tab", { name: "待办" }));
     expect(screen.getByText("等待客户确认发布时间")).toBeVisible();
-    expect(screen.getByText("2026-09-05")).toBeVisible();
-    expect(screen.getByText("2026-09-12")).toBeVisible();
+    expect(within(screen.getByRole("tabpanel",{name:"待办"})).getByText("2026-09-05")).toBeVisible();
+    expect(within(screen.getByRole("tabpanel",{name:"待办"})).getByText("2026-09-12")).toBeVisible();
     expect(screen.getByText("当前待办状态：已完成")).toBeVisible();
     expect(screen.getByRole("button", { name: /等待客户确认发布时间/u }).querySelector("dl")).toBeNull();
     expect(screen.queryByText(/承诺已经履行/u)).not.toBeInTheDocument();

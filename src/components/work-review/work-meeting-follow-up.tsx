@@ -8,7 +8,8 @@ import {
   useState
 } from "react";
 
-import { ProductDialog, ProductState } from "@/components/product-system/product-primitives";
+import { ProductState } from "@/components/product-system/product-primitives";
+import { ArchiveDialog as ProductDialog } from "./work-archive";
 import {
   isDefinitiveWorkReviewApiError,
   WorkReviewApiError,
@@ -436,7 +437,6 @@ export function WorkMeetingFollowUpPanel({
             <h2>会后纪要</h2>
             <span>草稿</span>
           </div>
-          <p>这份草稿不会自动发送。编辑只影响纪要，不会改写会议结果、原文或待办。</p>
         </div>
         <span className={styles.followUpVersion}>版本 {draft.version + 1}</span>
       </header>

@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { ProductDialog, ProductEvidence, ProductState } from "@/components/product-system/product-primitives";
+import { ProductEvidence, ProductState } from "@/components/product-system/product-primitives";
+import { ArchiveDialog as ProductDialog } from "./work-archive";
 import {
   WorkReviewApiError,
   type WorkReviewApi,
