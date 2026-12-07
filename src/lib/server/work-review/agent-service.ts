@@ -46,7 +46,7 @@ export function projectWorkAgentTask(db:Database.Database,task:AgentTask):WorkAg
   const repo=new WorkAgentRepository(db),artifact=repo.read(task);
   let invalid=artifact?.state==="invalidated";
   if(!artifact)try{repo.context(task);}catch{invalid=true;}
-  const view:WorkAgentTaskView={task:{id:task.id,version:task.version,goal:invalid?"此前会议比较（来源已变化）":task.goal,
+  const view:WorkAgentTaskView={meetingId:invalid?undefined:repo.scope(task).meetingId,task:{id:task.id,version:task.version,goal:invalid?"此前会议比较（来源已变化）":task.goal,
     status:task.status,usage:task.usage,budget:task.budget,wait:task.wait,endReason:task.endReason,recovery:task.recovery,
     approval:task.approval},artifact};
   if(invalid){
@@ -189,7 +189,7 @@ export function readWorkAgentProject(db:Database.Database,accountId:string,proje
     }
   }
   timeline.sort((a,b)=>a.date.localeCompare(b.date)); // Stable order within a day is display order, not inferred chronology.
-  return {project:{id:project.id,name:project.name},threads,timeline,openLoops,tasks};
+  return {project:{id:project.id,name:project.name,status:project.status,description:project.description},threads,timeline,openLoops,tasks};
 }
 export async function advanceWorkAgent(accountId:string,taskId:string) {
   const db=getWorkReviewDatabase(),{runtime}=openWorkAgentRuntime(db);

@@ -36,10 +36,21 @@ export type WorkReviewFeatureFlags = Readonly<{
   verifierEnabled: boolean;
 }>;
 
+import type { WorkAgendaItem } from "@/lib/domain/work-preparation";
 import type { WorkProjectScopeFilter } from "@/lib/domain/work-project";
 
 type MeetingReturn = { scope: WorkProjectScopeFilter; rowId: string; scrollY: number; account: string };
+export type ProjectPosition = {
+  projectId: string; y: number; expanded: string[]; link: string | null; linkScope?: string; filter?: string;
+};
+type ProjectReturn = {
+  account: string; address: string; position: ProjectPosition;
+  preparation: string; preparationGoal: string; comparisonGoal: string;
+  agendaDrafts: Map<string, {version: number; items: WorkAgendaItem[]}>;
+  selections: Map<string, string[]>;
+};
 type WorkReviewContextValue = Readonly<{
+  projectReturn?: React.RefObject<ProjectReturn | null>;
   meetingReturn?: React.RefObject<MeetingReturn | null>;
   api: WorkReviewApi;
   capabilities: WorkReviewCapabilities;
@@ -73,6 +84,7 @@ export function WorkReviewShell({
   dailyReflectionEnabled: boolean;
 }>) {
   const router = useRouter();
+  const projectReturn = useRef<ProjectReturn | null>(null);
   const meetingReturn = useRef<MeetingReturn | null>(null);
   const client = useMemo(() => api ?? createWorkReviewApi(), [api]);
   const [auth, setAuth] = useState<
@@ -166,7 +178,7 @@ export function WorkReviewShell({
   return (
     <WorkReviewContext.Provider value={{
       api: client,
-      meetingReturn,
+      meetingReturn, projectReturn,
       capabilities,
       capabilitiesStatus,
       featureFlags,

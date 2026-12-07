@@ -13,13 +13,17 @@ export function ArchiveFolder({ title, id, children }: Readonly<{ title: string;
 
 type IndexPage = Readonly<{ id: string; label: string; panel: ReactNode }>;
 
-export function ArchiveTabs({ items, value, onChange, ariaLabel = "会议详情", toolbar }: Readonly<{
-  ariaLabel?: string; toolbar?: ReactNode;
+export function ArchiveTabs({ items, value, onChange, ariaLabel = "会议详情", toolbar, separateFolders = false }: Readonly<{
+  ariaLabel?: string; toolbar?: ReactNode; separateFolders?: boolean;
   items: readonly IndexPage[]; value: string; onChange: (id: string) => void;
 }>) {
   const prefix = useId();
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set([value]));
   if (!visited.has(value)) setVisited(new Set([...visited, value]));
+  const panels = items.map(item => <div key={item.id} id={prefix + item.id + "-page"} aria-labelledby={prefix + item.id}
+        role="tabpanel" hidden={value !== item.id} className={a.indexPage}>
+        {visited.has(item.id) ? item.panel : null}
+      </div>);
   return <div className={a.folder}>
     <div role="tablist" aria-label={ariaLabel} className={a.indexes}>
       {items.map((item, i) => <button key={item.id} type="button" role="tab"
@@ -33,13 +37,10 @@ export function ArchiveTabs({ items, value, onChange, ariaLabel = "会议详情"
           document.getElementById(prefix + next.id)?.focus({ preventScroll: true });
         }}>{item.label}</button>)}
     </div>
-    <div className={a.cover}><div className={a.paper}>
+    {separateFolders ? panels : <div className={a.cover}><div className={a.paper}>
       {toolbar}
-      {items.map(item => <div key={item.id} id={prefix + item.id + "-page"} aria-labelledby={prefix + item.id}
-        role="tabpanel" hidden={value !== item.id} className={a.indexPage}>
-        {visited.has(item.id) ? item.panel : null}
-      </div>)}
-    </div></div>
+      {panels}
+    </div></div>}
   </div>;
 }
 

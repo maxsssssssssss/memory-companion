@@ -3,9 +3,13 @@ import {afterEach,describe,expect,it,vi} from "vitest";
 import {WorkAgentPage} from "./work-agent-page";
 import type {WorkAgentProjectView,WorkAgentTaskView} from "@/lib/domain/work-agent";
 // P3 has its own actual-editor suite. Keep these P1/P2 fixtures scoped to their API.
-vi.mock("./work-preparation-panel",()=>({WorkPreparationPanel:()=>null}));
+vi.mock("./work-preparation-panel",()=>{const reload=async()=>{};return {
+  PreparationMaterial:()=>null,usePreparationArchive:()=>({reload,data:{preparations:[],tasks:[],meetings:[]},drafts:new Map()})
+};});
+async function showFacts(){fireEvent.click(await screen.findByRole("tab",{name:"工作脉络"}));}
+function openComparison(){fireEvent.click(screen.getByText(/^项目比较 · /,{selector:"summary"}));}
 
-afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+afterEach(()=>{cleanup();history.replaceState(null,"","/");vi.unstubAllGlobals();});
 function view():WorkAgentProjectView {
   const task:WorkAgentTaskView={task:{id:"task-example-1234",version:1,goal:"整理本次会议后续工作",status:"waiting",wait:{kind:"work_selection",refId:"preview_1",message:"选择修改"},
     budget:{maxCalls:16,maxInputChars:48000,maxOutputTokens:8000,maxComputeMs:600000,maxSteps:16,maxNoProgress:3},usage:{calls:2,inputTokens:null,outputTokens:null,unknownUsageCalls:2,computeMs:10,steps:2}},
@@ -30,6 +34,7 @@ describe("Work Agent actual confirmation page",()=>{
     data.openLoops.push({id:"logs",title:"日志期限",kind:"question",status:"unresolved",basis:"record",text:"日志期限仍未解决",sources:[source],reasons:["尚无解决关系。"],linkedTodos:[]});
     const fetcher=vi.fn(async(url:string)=>url.includes("findingId=")?Response.json({source:{...source,body:"正式采用B",evidence:[{segmentId:"s",text:"原文：配额不足，正式采用B。",startSeconds:0,endSeconds:20,timestampQuality:"synthetic"}]}}):Response.json(data));
     vi.stubGlobal("fetch",fetcher);render(<WorkAgentPage projectId="project_1"/>);
+    await showFacts();
     const timeline=await screen.findByRole("region",{name:"决策时间线"});
     fireEvent.click(within(timeline).getByText("查看历史与来源（2 条）"));
     fireEvent.click(within(timeline).getByText("2026-10-27",{selector:"time"}).closest("summary")!);
@@ -51,7 +56,7 @@ describe("Work Agent actual confirmation page",()=>{
     vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.includes("project_2")?new Promise<Response>(resolve=>{release=resolve;}):Response.json(data)));
     const page=render(<WorkAgentPage projectId="project_1"/>);
     expect(screen.getByText("正在读取项目成果…")).toBeInTheDocument();
-    await screen.findByText("还没有可展示的历史");expect(screen.getByText("暂未发现需要关注的记录")).toBeInTheDocument();
+    await showFacts();await screen.findByText("还没有可展示的历史");expect(screen.getByText("暂未发现需要关注的记录")).toBeInTheDocument();
     page.rerender(<WorkAgentPage projectId="project_2"/>);
     expect(screen.queryByText("合成工单项目")).not.toBeInTheDocument();
     release(Response.json({error:"forbidden"},{status:404}));
@@ -63,7 +68,7 @@ describe("Work Agent actual confirmation page",()=>{
     const next=view();next.project={id:"project_2",name:"另一个项目"};next.tasks=[];
     vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.includes("findingId=")?new Promise<Response>(resolve=>{release=resolve;}):Response.json(url.includes("project_2")?next:view())));
     const page=render(<WorkAgentPage projectId="project_1"/>);
-    await screen.findByText("合成工单项目");fireEvent.click(screen.getAllByRole("button",{name:"查看原文 1"})[0]);
+    await screen.findByText("合成工单项目");openComparison();fireEvent.click(screen.getAllByRole("button",{name:"查看原文 1"})[0]);
     page.rerender(<WorkAgentPage projectId="project_2"/>);await screen.findByText("另一个项目");
     await act(async()=>release(Response.json({source:{meetingTitle:"旧项目原文",meetingDate:"2026-10-27",body:"旧项目内容",evidence:[]}})));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();expect(screen.queryByText("旧项目内容")).not.toBeInTheDocument();
@@ -86,14 +91,14 @@ describe("Work Agent actual confirmation page",()=>{
       return Response.json(data);
     }));
     const rendered=render(<WorkAgentPage projectId="project_1"/>);
-    await screen.findByText("B正式替代A",{exact:false});
+    await screen.findByRole("checkbox",{name:"调整原部署待办"});openComparison();await screen.findByText("B正式替代A",{exact:false});
     expect(screen.getByText(/内容：A方案部署/)).toBeInTheDocument();
     expect(screen.getByText(/内容：B方案部署/)).toBeInTheDocument();
     expect(screen.getByRole("checkbox",{name:"完成供应商等待"})).toBeDisabled();
     expect(screen.getByText(/完成操作与依据矛盾/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button",{name:"选中全部"}));
     expect(screen.getByRole("checkbox",{name:"完成供应商等待"})).not.toBeChecked();
-    fireEvent.click(screen.getByRole("button",{name:"核对选中的 1 项修改"}));
+    fireEvent.click(screen.getByRole("button",{name:"预览所选修改 →"}));
     await screen.findByRole("button",{name:"确认保存选中的修改"});
     expect(writes).toHaveLength(1);expect(writes[0]).toMatchObject({selection:{keys:["deploy"]}});
     fireEvent.click(screen.getByRole("button",{name:"确认保存选中的修改"}));
@@ -103,7 +108,8 @@ describe("Work Agent actual confirmation page",()=>{
     expect(screen.getByText("已确认并保存",{exact:true})).toBeInTheDocument();
     expect(screen.queryByText("待用户确认",{exact:true})).not.toBeInTheDocument();
     expect(writes[1]).toMatchObject({action:"approval",fingerprint:"c".repeat(64),decision:"approve"});
-    expect(screen.getByText("供应商等待仍需核实")).toBeInTheDocument();
+    await showFacts();await screen.findByText("供应商等待仍需核实");
+    fireEvent.click(screen.getByRole("tab",{name:"会后核对"}));
     rendered.unmount();render(<WorkAgentPage projectId="project_1"/>);
     await screen.findByText("已保存 1 项，未采用 1 项");expect(writes).toHaveLength(2);
   });
@@ -129,7 +135,7 @@ describe("Work Agent actual confirmation page",()=>{
     data.openLoops.push({id:"question_thread",kind:"question",threadId:"question_thread",title:"回滚问题",status:"unresolved",basis:"confirmed_relation",text:"回滚问题：问题仍未解决；关联待办已完成。",reasons:[],sources:[],linkedTodos:[]});
     vi.stubGlobal("fetch",vi.fn(async()=>Response.json(data)));
     render(<WorkAgentPage projectId="project_1"/>);
-    await screen.findByRole("heading",{name:"回滚测试 · 工作记录"});
+    await showFacts();await screen.findByRole("heading",{name:"回滚测试 · 工作记录"});
     expect(screen.getByRole("heading",{name:"回滚问题 · 问题未解决"})).toBeInTheDocument();
     expect(screen.getAllByText("关联待办：回滚测试 · 已完成")).toHaveLength(2);
     expect(screen.getByText(/独立问题仍未解决/)).toBeInTheDocument();
@@ -144,7 +150,7 @@ describe("Work Agent actual confirmation page",()=>{
     expect(screen.queryByRole("button",{name:"确认保存选中的修改"})).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button",{name:"查看原文 1"})[0]);
     await waitFor(()=>expect(screen.getByText(/会议、待办或任务状态已变化/)).toBeInTheDocument());
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toHaveTextContent("重新读取原文");
     expect(fetcher.mock.calls.some(([url])=>url.endsWith("findingId=finding_b"))).toBe(true);
   });
 });

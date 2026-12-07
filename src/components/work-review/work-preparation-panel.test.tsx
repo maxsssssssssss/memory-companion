@@ -18,7 +18,7 @@ describe("P3 actual preparation editor",()=>{
     await screen.findByRole("form",{name:"编辑会议议程"});expect(screen.getAllByText("Agent 讨论建议 · 待核实")).toHaveLength(3);
     expect(screen.getByText(/状态更新于.*会议时间：未指定/)).toBeInTheDocument();
     const facts=screen.getByLabelText("系统业务记录 1");expect(facts).toHaveTextContent("尚无完成确认记录");expect(facts).not.toHaveTextContent("B已经上线");
-    expect(screen.getByText(/下方标题、讨论重点和预期结果是待核实的讨论建议/)).toBeInTheDocument();
+    expect(facts).not.toContainElement(screen.getByDisplayValue("B已经上线，需要检查运行情况"));
     expect(screen.getByDisplayValue("B已经上线，需要检查运行情况")).toBeInTheDocument();
   });
   it("shows an explicitly linked meeting date separately from the status timestamp",async()=>{

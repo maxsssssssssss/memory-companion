@@ -46,6 +46,24 @@ describe("Project creation integration", () => {
       .toThrow(WorkReviewConflictError);
   });
 
+  it("checks new project links at creation after replaying existing receipts", () => {
+    const { database, options, projects, project } = setup();
+    const meetings = new WorkReviewRepository(database, options);
+    const todos = new WorkTodoRepository(database, options);
+    const meeting = { accountId: "account_a", idempotencyKey: "first", sourceUploadId: "upload",
+      contentHash: "a".repeat(64), meetingDate: "2026-09-03", projectIds: [project.id] };
+    const todo = { accountId: meeting.accountId, operationKey: "todo", title: "Prepare", kind: "self" as const,
+      notes: null, ownerLabel: null, currentDueDate: null, isImportant: false, myDayDate: null, projectIds: [project.id] };
+    meetings.reserveMeeting(meeting);
+    todos.createManualTodo(todo);
+    projects.updateProject({ accountId: meeting.accountId, projectId: project.id, expectedVersion: project.version,
+      operationKey: "archive", status: "archived" });
+    expect(meetings.reserveMeeting(meeting).reused).toBe(true);
+    expect(todos.createManualTodo(todo).reused).toBe(true);
+    expect(() => meetings.reserveMeeting({ ...meeting, idempotencyKey: "new", sourceUploadId: "new-upload" })).toThrow();
+    expect(() => todos.createManualTodo({ ...todo, operationKey: "new-todo" })).toThrow();
+  });
+
   it("creates and deletes Todo links atomically without inheriting Meeting projects", () => {
     const { database, options, projects, project } = setup();
     const todos = new WorkTodoRepository(database, options);

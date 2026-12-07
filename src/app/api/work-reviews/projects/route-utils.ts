@@ -36,6 +36,7 @@ export function workProjectRouteError(error: unknown) {
       "project_name_conflict",
       "project_operation_conflict",
       "project_link_limit",
+      "project_archived",
       "project_not_archived"
     ]);
     return workProjectPrivateJson(

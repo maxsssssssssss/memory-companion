@@ -89,11 +89,12 @@ export interface WorkAgentOpenLoop {
   todoId?: string; threadId?: string; taskId?: string;
 }
 export interface WorkAgentTaskView {
+  meetingId?: string;
   task: Pick<AgentTask, "id" | "version" | "goal" | "status" | "usage" | "budget" | "wait" | "endReason" | "recovery" | "approval">;
   artifact: WorkAgentArtifact | null;
 }
 export interface WorkAgentProjectView {
-  project: { id: string; name: string }; tasks: WorkAgentTaskView[];
+  project: { id: string; name: string; status?: "active" | "archived"; description?: string | null }; tasks: WorkAgentTaskView[];
   threads: WorkThreadView[];
   timeline: WorkAgentTimelineItem[];
   openLoops: WorkAgentOpenLoop[];

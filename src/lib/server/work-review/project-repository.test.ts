@@ -248,6 +248,24 @@ describe("WorkProjectRepository", () => {
       .toEqual([expect.objectContaining({ id: alpha.id, status: "archived", version: 1 })]);
   });
 
+  it("keeps archived links removable and replayable but rejects an archived addition atomically", () => {
+    seedMeeting("account_a", "meeting_a");
+    seedTodo("account_a", "todo_a");
+    const project = createProject("Alpha", "create-alpha").project;
+    const input = { accountId: "account_a", meetingId: "meeting_a", expectedVersion: 0,
+      operationKey: "link-alpha", projectIds: [project.id] };
+    repository.setMeetingProjects(input);
+    repository.updateProject({ accountId: input.accountId, projectId: project.id, status: "archived",
+      expectedVersion: 0, operationKey: "archive" });
+    expect(repository.setMeetingProjects(input).reused).toBe(true);
+    expect(repository.setMeetingProjects({ ...input, expectedVersion: 1, operationKey: "keep" }).changed).toBe(false);
+    expect(() => repository.setTodoProjects({ ...input, todoId: "todo_a", operationKey: "new-link" })).toThrow("project_archived");
+    expect(repository.listTodoProjects(input.accountId, "todo_a")).toEqual([]);
+    repository.setMeetingProjects({ ...input, expectedVersion: 1, projectIds: [], operationKey: "remove" });
+    expect(() => repository.setMeetingProjects({ ...input, expectedVersion: 2, operationKey: "re-add" })).toThrow("project_archived");
+    expect(repository.listMeetingProjects(input.accountId, input.meetingId)).toEqual([]);
+  });
+
   it("filters all, project, and unassigned without duplicating multi-project resources", () => {
     seedMeeting("account_a", "meeting_assigned");
     seedMeeting("account_a", "meeting_unassigned");
