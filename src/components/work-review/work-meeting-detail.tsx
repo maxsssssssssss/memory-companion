@@ -12,6 +12,7 @@ import {
   useRef,
   useState
 } from "react";
+import { createPortal } from "react-dom";
 
 import { ArchiveDialog as ProductDialog } from "./work-archive";
 import {
@@ -161,36 +162,26 @@ function CandidateEditor({
   onClose,
   onSubmit
 }: Readonly<{
-  editor: EditorState | null;
+  editor: EditorState;
   visible: boolean;
   onRead: (item: WorkEvidenceView, owner: WorkMeetingCandidate) => void;
   error: string | null;
   onClose: () => void;
   onSubmit: ReviewHandler;
 }>) {
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [kind, setKind] = useState<WorkMeetingCandidateKind>("discussion_topic");
-  const [owner, setOwner] = useState("");
-  const [dueAt, setDueAt] = useState("");
+  const { candidate } = editor;
+  const [title, setTitle] = useState(candidate.title);
+  const [body, setBody] = useState(candidate.body);
+  const [kind, setKind] = useState(editor.kind);
+  const [owner, setOwner] = useState(candidate.candidateOwner ?? "");
+  const [dueAt, setDueAt] = useState(candidate.dueAt?.slice(0, 10) ?? "");
+  const [finality, setFinality] = useState<string>(candidate.decisionFinality ?? "");
+  const [basis, setBasis] = useState<string>(candidate.actionBasis ?? "");
   const [saving, setSaving] = useState(false);
-  const [finality, setFinality] = useState("");
-  const [basis, setBasis] = useState("");
-
-  useEffect(() => {
-    if (!editor) return;
-    setTitle(editor.candidate.title);
-    setBody(editor.candidate.body);
-    setKind(editor.kind);
-    setFinality(editor.candidate.decisionFinality ?? "");
-    setBasis(editor.candidate.actionBasis ?? "");
-    setOwner(editor.candidate.candidateOwner ?? "");
-    setDueAt(editor.candidate.dueAt?.slice(0, 10) ?? "");
-  }, [editor]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!editor || saving) return;
+    if (saving) return;
     setSaving(true);
     try {
       const snapshot = {
@@ -228,32 +219,32 @@ function CandidateEditor({
         </>
       )}
       onClose={() => { if (!saving) onClose(); }}
-      open={Boolean(editor) && visible}
+      open={visible}
       title="编辑会议结果"
     >
-      {editor ? (
-        <form className={styles.editorForm} id="work-candidate-editor" onSubmit={submit}>
-          <button type="button" data-editor-evidence className={a.link} disabled={saving} onClick={() => onRead(editor.candidate.evidence[0],editor.candidate)}><ArchiveIcon name="source" />核对这条原文</button>
-          <label><span>类型</span><select name="candidateKind" onChange={(event) => setKind(event.target.value as WorkMeetingCandidateKind)} value={kind}>
-            {Object.entries(KIND_LABELS)
-              .filter(([value]) => value !== "plan_change"
-                || (editor.candidate.planChangeStages?.length ?? 0) >= 2)
-              .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select></label>
-          {kind === "decision" && <label><span>决定状态</span><select value={finality} onChange={e => setFinality(e.target.value)}><option value="">未明确</option>{Object.entries(DECISION_FINALITY_LABELS).map(([v,label]) => <option key={v} value={v}>{label}</option>)}</select></label>}
-          {kind === "action_item" && <label><span>行动依据</span><select value={basis} onChange={e => setBasis(e.target.value)}><option value="">未明确</option>{Object.entries(ACTION_BASIS_LABELS).map(([v,label]) => <option key={v} value={v}>{label}</option>)}</select></label>}
-          <label><span>标题</span><input autoComplete="off" maxLength={200} name="candidateTitle" onChange={(event) => setTitle(event.target.value)} required value={title} /></label>
-          <label><span>内容</span><textarea autoComplete="off" maxLength={4000} name="candidateBody" onChange={(event) => setBody(event.target.value)} required rows={6} value={body} /></label>
-          {kind === "commitment" || kind === "action_item" ? (
-            <div className={styles.editorColumns}>
-              <label><span>候选负责人</span><input autoComplete="off" name="candidateOwner" onChange={(event) => setOwner(event.target.value)} value={owner} /></label>
-              <label><span>候选截止日期</span><input autoComplete="off" name="candidateDueAt" onChange={(event) => setDueAt(event.target.value)} type="date" value={dueAt} /></label>
-            </div>
-          ) : null}
+      <form className={styles.editorForm} id="work-candidate-editor" onSubmit={submit}>
+        {candidate.evidence.length > 0 && (
+          <button type="button" data-editor-evidence className={a.link} disabled={saving} onClick={() => onRead(candidate.evidence[0], candidate)}><ArchiveIcon name="source" />核对这条原文</button>
+        )}
+        <label><span>类型</span><select name="candidateKind" onChange={(event) => setKind(event.target.value as WorkMeetingCandidateKind)} value={kind}>
+          {Object.entries(KIND_LABELS)
+            .filter(([value]) => value !== "plan_change"
+              || (editor.candidate.planChangeStages?.length ?? 0) >= 2)
+            .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        {kind === "decision" && <label><span>决定状态</span><select value={finality} onChange={e => setFinality(e.target.value)}><option value="">未明确</option>{Object.entries(DECISION_FINALITY_LABELS).map(([v,label]) => <option key={v} value={v}>{label}</option>)}</select></label>}
+        {kind === "action_item" && <label><span>行动依据</span><select value={basis} onChange={e => setBasis(e.target.value)}><option value="">未明确</option>{Object.entries(ACTION_BASIS_LABELS).map(([v,label]) => <option key={v} value={v}>{label}</option>)}</select></label>}
+        <label><span>标题</span><input autoComplete="off" maxLength={200} name="candidateTitle" onChange={(event) => setTitle(event.target.value)} required value={title} /></label>
+        <label><span>内容</span><textarea autoComplete="off" maxLength={4000} name="candidateBody" onChange={(event) => setBody(event.target.value)} required rows={6} value={body} /></label>
+        {kind === "commitment" || kind === "action_item" ? (
+          <div className={styles.editorColumns}>
+            <label><span>候选负责人</span><input autoComplete="off" name="candidateOwner" onChange={(event) => setOwner(event.target.value)} value={owner} /></label>
+            <label><span>候选截止日期</span><input autoComplete="off" name="candidateDueAt" onChange={(event) => setDueAt(event.target.value)} type="date" value={dueAt} /></label>
+          </div>
+        ) : null}
 
-          {error ? <p className={styles.formError} role="alert">{error}</p> : null}
-        </form>
-      ) : null}
+        {error ? <p className={styles.formError} role="alert">{error}</p> : null}
+      </form>
     </ProductDialog>
   );
 }
@@ -272,7 +263,7 @@ function CandidateCard({
 }: Readonly<{
   busy: boolean;
   candidate: WorkMeetingCandidate;
-  onEdit: (editor: EditorState) => void;
+  onEdit: (editor: EditorState, trigger: HTMLButtonElement) => void;
   onEvidence: (evidence: WorkEvidenceView) => void;
   onReview: ReviewHandler;
 }>) {
@@ -336,7 +327,7 @@ function CandidateCard({
       <div aria-label="核对操作" className={styles.candidateActions}>
         <button type="button" className={styles.primaryButton} disabled={busy}
           onClick={() => void onReview(candidate, candidate.kind === "decision" ? {action:"edit_and_accept",title:candidate.title,body:candidate.body,structuredData:structuredDataForKind(candidate,"decision",{decisionFinality:"final"})} : {action:"accept"}).catch(() => undefined)}>{busy ? "正在处理…" : CONFIRM_LABELS[candidate.kind]}</button>
-        <button className={styles.secondaryButton} disabled={busy} onClick={() => onEdit({ candidate, kind: candidate.kind })} type="button">
+        <button className={styles.secondaryButton} disabled={busy} onClick={event => onEdit({ candidate, kind: candidate.kind }, event.currentTarget)} type="button">
           编辑或改类型
         </button>
         <button className={styles.tertiaryButton} disabled={busy} onClick={() => void onReview(candidate, { action: "ignore" }).catch(() => undefined)} type="button">
@@ -431,6 +422,7 @@ function FindingCard({
 function ReviewPanel({
   active,
   api,
+  dialogHost,
   busyCandidateId,
   detail,
   featureFlags,
@@ -445,6 +437,7 @@ function ReviewPanel({
 }: Readonly<{
   active: boolean;
   api?: WorkReviewApi;
+  dialogHost: HTMLElement | null;
   busyCandidateId: string | null;
   detail: WorkMeetingDetail;
   featureFlags: WorkReviewFeatureFlags;
@@ -461,6 +454,14 @@ function ReviewPanel({
   const [closing, setClosing] = useState(false);
   const restoreEditor = useRef(false);
   const [editor, setEditor] = useState<EditorState | null>(null);
+  const editTrigger = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (editor || !editTrigger.current) return;
+    // The modal's immediate opener may have unmounted during a trip to the transcript.
+    const trigger = editTrigger.current;
+    editTrigger.current = null;
+    if (trigger.isConnected && !trigger.disabled) trigger.focus({ preventScroll: true });
+  }, [editor]);
   const [expandedSections, setExpandedSections] = useState<Record<string,boolean>>({});
   useLayoutEffect(() => { if (!active) { setSource(null); setClosing(false); } }, [active]);
   const [completing, setCompleting] = useState(false);
@@ -603,7 +604,8 @@ function ReviewPanel({
                 <span>{section.title}</span><small>{candidates.length} 条</small><span className={a.sr}>{expanded ? "收起" : "展开"}</span>
               </button></h2>
               <div hidden={!expanded} id={sectionId+"-items"}>{candidates.map(candidate => <CandidateCard key={candidate.id}
-                busy={busyCandidateId === candidate.id} candidate={candidate} onEdit={setEditor}
+                busy={busyCandidateId === candidate.id} candidate={candidate}
+                onEdit={(next, trigger) => { editTrigger.current = trigger; setEditor(next); }}
                 onEvidence={item => openSource(item,candidate)} onReview={review} />)}</div>
             </section>;
           })}
@@ -627,14 +629,18 @@ function ReviewPanel({
       ) : null}
       {source && <WorkEvidenceLeaf api={api} detail={detail} selected={source} closing={closing} onClose={closeSource}
         onExited={() => setSource(null)} onLocate={selected => { setSource(null); setClosing(false); onSelectTranscript(selected); }} />}
-      <CandidateEditor
-        editor={editor}
-        visible={active && !source}
-        onRead={openSource}
-        error={mutationError}
-        onClose={() => setEditor(null)}
-        onSubmit={review}
-      />
+      {editor && dialogHost && createPortal(
+        <CandidateEditor
+          editor={editor}
+          visible={active && !source}
+          onRead={openSource}
+          error={mutationError}
+          onClose={() => setEditor(null)}
+          onSubmit={review}
+        />,
+        dialogHost,
+        editor.candidate.id
+      )}
     </div>
   );
 }
@@ -674,7 +680,10 @@ function TranscriptPanel({
     <div className={styles.transcriptPanel}>
       {speakers.length ? (
         <section aria-labelledby="work-speaker-alias-title" className={styles.speakerAliases}>
-          <div><h2 id="work-speaker-alias-title"><button aria-controls="work-speaker-settings" aria-expanded={showSpeakerSettings} className={styles.sectionToggle} onClick={() => setShowSpeakerSettings((value) => !value)} type="button"><span>发言人显示名称</span><span className={styles.sectionToggleState}>{showSpeakerSettings ? "收起" : "设置"}</span></button></h2></div>
+          <button aria-controls="work-speaker-settings" aria-expanded={showSpeakerSettings} className={styles.speakerToggle}
+            id="work-speaker-alias-title" onClick={() => setShowSpeakerSettings(value => !value)} type="button">
+            <ArchiveIcon name="settings" /><span>发言人显示名称</span><span>{showSpeakerSettings ? "收起" : "设置"}</span>
+          </button>
           <div className={styles.speakerAliasGrid} hidden={!showSpeakerSettings} id="work-speaker-settings">
             {speakers.map((speaker) => (
               <form
@@ -911,6 +920,7 @@ export function WorkMeetingDetailView({
   onUpdateSpeakerAlias: (rawLabel: string, displayName: string, expectedVersion: number) => Promise<void>;
   projectsEnabled?: boolean;
 }>) {
+  const [dialogHost, setDialogHost] = useState<HTMLElement | null>(null);
   const [tab, setTab] = useState("results");
   const [settings, setSettings] = useState(false);
   const origin = useRef<{ source:EvidenceSelection; y:number } | null>(null);
@@ -956,7 +966,7 @@ export function WorkMeetingDetailView({
     sourceRevision: followUpSourceRevision
   });
   return (
-    <main className={a.page}>
+    <main className={a.page} ref={setDialogHost}>
       <Link className={a.back} href="/work-review/meetings">← 返回会议</Link>
       <header className={a.meetHead}>
         <div><div className={a.headingRow}><h1>{detail.meeting.title}</h1><WorkMeetingStatus meeting={detail.meeting} /></div>
@@ -978,6 +988,7 @@ export function WorkMeetingDetailView({
             panel: (
               <ReviewPanel
                 active={tab === "results"}
+                dialogHost={dialogHost}
                 api={api}
                 busyCandidateId={busyCandidateId}
                 detail={detail}

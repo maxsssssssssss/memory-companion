@@ -114,10 +114,8 @@
 
 .sectionHeading { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
 .sectionHeading h2,
-.reviewSection > h2,
-.speakerAliases h2 { margin: 0; font-size: 21px; font-weight: 760; letter-spacing: -.015em; }
-.sectionHeading p,
-.speakerAliases > div:first-child p { max-width: 66ch; margin: 7px 0 0; color: var(--db-text-secondary); font-size: 13px; line-height: 1.65; }
+.reviewSection > h2 { margin: 0; font-size: 21px; font-weight: 760; letter-spacing: -.015em; }
+.sectionHeading p { max-width: 66ch; margin: 7px 0 0; color: var(--db-text-secondary); font-size: 13px; line-height: 1.65; }
 
 .uploadForm { display: grid; grid-template-columns: minmax(0, 1fr) minmax(190px, .52fr); margin-top: 28px; gap: 18px; }
 .uploadForm label,
@@ -303,8 +301,8 @@ a.secondaryButton { display: inline-flex; align-items: center; justify-content: 
 .meetingResultStats p { display: flex; align-items: baseline; margin: 0; gap: 6px; color: var(--db-text-secondary); font-size: 12px; line-height: 1.5; }
 .meetingResultStats strong { color: var(--db-accent); font-size: 15px; font-variant-numeric: tabular-nums; }
 
-.reviewPanel,
-.transcriptPanel { display: grid; gap: 32px; }
+.reviewPanel { display: grid; gap: 32px; }
+.transcriptPanel { display: grid; width: min(100%, 820px); margin-inline: auto; gap: 4px; }
 .stateActions { display: flex; flex-wrap: wrap; gap: 8px; }
 .reviewSection { display: grid; gap: 14px; }
 .reviewItems { display: grid; gap: 14px; }
@@ -365,18 +363,25 @@ a.secondaryButton { display: inline-flex; align-items: center; justify-content: 
 .editorColumns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .editorForm > p { margin: 0; color: var(--db-text-muted); font-size: 11px; line-height: 1.55; }
 
-.speakerAliases { display: grid; padding: 22px; gap: 18px; border: 1px solid var(--db-border); border-radius: var(--db-radius-card); background: var(--db-surface); }
+.speakerAliases { display: grid; }
+.speakerToggle {
+  display: inline-flex; justify-self: end; align-items: center; min-height: 44px;
+  gap: 8px; padding: 4px 3px; border: 0; background: transparent;
+  color: var(--archive-muted); font: inherit; font-size: 14px; cursor: pointer;
+}
+.speakerToggle span:last-child { color: var(--archive-ink); text-decoration: underline; text-underline-offset: 3px; }
+.speakerAliasGrid:not([hidden]) { padding-block: 8px 18px; }
 .speakerAliasGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .speakerAliasGrid form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
-.transcriptRegion { width: min(100%, var(--db-reading-width)); margin-inline: auto; }
+.transcriptRegion { min-width: 0; }
 .transcriptRegion ol { display: grid; margin: 0; padding: 0; list-style: none; }
-.transcriptRegion li { display: grid; grid-template-columns: 132px minmax(0, 1fr); padding: 18px 0; gap: 20px; border-top: 1px solid var(--db-border); content-visibility: auto; contain-intrinsic-size: 88px; }
-.transcriptRegion li:focus { outline: 3px solid var(--db-focus); outline-offset: 4px; }
+.transcriptRegion li { display: grid; grid-template-columns: 108px minmax(0, 1fr); padding: 18px 4px; gap: 20px; border-top: 1px solid var(--archive-line); scroll-margin-block: 16px; content-visibility: auto; contain-intrinsic-size: 88px; }
+.transcriptRegion li:focus { outline: 2px solid var(--db-focus); outline-offset: 2px; background: #f0f4f8; }
 .transcriptRegion li > div { display: grid; align-content: start; gap: 5px; }
-.transcriptRegion time { color: var(--db-accent); font-size: 11px; font-variant-numeric: tabular-nums; font-weight: 760; }
-.transcriptRegion span { color: var(--db-text-muted); font-size: 11px; overflow-wrap: anywhere; }
+.transcriptRegion time { color: var(--archive-muted); font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 400; }
+.transcriptRegion span { color: var(--archive-muted); font-size: 14px; overflow-wrap: anywhere; }
 .transcriptRegion span b { color: var(--db-text-secondary); font-weight: 700; }
-.transcriptRegion p { margin: 0; color: var(--db-text); font-size: 15px; line-height: 1.75; overflow-wrap: anywhere; }
+.transcriptRegion p { margin: 0; color: var(--archive-text); font-size: 18px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .meetingTodosPanel { display: grid; gap: 18px; }
 .meetingTodosPanel > header { max-width: 68ch; }
@@ -527,7 +532,8 @@ a.secondaryButton { display: inline-flex; align-items: center; justify-content: 
   .speakerAliasGrid { grid-template-columns: 1fr; }
   .speakerAliasGrid form { grid-template-columns: 1fr; }
   .speakerAliasGrid button { width: 100%; }
-  .transcriptRegion li { grid-template-columns: 1fr; gap: 8px; }
+  .transcriptRegion li { grid-template-columns: 1fr; gap: 5px; }
+  .transcriptRegion p { font-size: 17px; }
   .transcriptRegion li > div { grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 10px; }
   .meetingTodoHeading { align-items: flex-start; flex-direction: column; gap: 6px; }
   .meetingTodosPanel dl { grid-template-columns: 1fr; gap: 10px; }

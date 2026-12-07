@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Profiler } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -404,6 +405,24 @@ function api(current: WorkMeetingDetail, overrides: Partial<WorkReviewApi> = {})
 }
 
 describe("WorkMeetingDetailView", () => {
+  it("commits the selected candidate and its type-specific fields on the first editor render", () => {
+    const current = detail();
+    const action = { ...candidate("action_item", "action", "整理检查清单"),
+      actionBasis: "explicit_commitment" as const, candidateOwner: "Alex", dueAt: "2026-09-05T00:00:00.000Z" };
+    current.candidates = [action];
+    const commits: unknown[] = [];
+    const record = () => {
+      const form = document.querySelector<HTMLFormElement>("#work-candidate-editor");
+      if (form) commits.push([...new FormData(form).values()]);
+    };
+    render(<Profiler id="meeting" onRender={record}>
+      <WorkMeetingDetailView {...handlers} detail={current} featureFlags={flags} />
+    </Profiler>);
+    fireEvent.click(screen.getByRole("button", { name: "编辑或改类型" }));
+    expect(commits[0]).toEqual([action.kind, action.title, action.body, "Alex", "2026-09-05"]);
+    expect(screen.getByLabelText("行动依据")).toHaveValue("explicit_commitment");
+  });
+
   it("keeps folded groups mounted and leaves review state unchanged", () => {
     render(<WorkMeetingDetailView {...handlers} detail={detail()} featureFlags={flags} />);
     const toggle = screen.getByRole("button", { name: /^明确承诺.*展开$/u });

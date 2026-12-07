@@ -169,6 +169,10 @@
 .info [aria-label="关联项目"] > * { font-size:13px; font-weight:500; border-radius:3px; }
 .shell [role="dialog"] { --db-font-display:var(--archive-serif); }
 .shell [role="dialog"] > header h2 { font-weight:400; }
+.page [role="dialog"]:has(form[id="work-candidate-editor"]) { grid-template-rows: auto minmax(0, 1fr) auto; }
+@media (max-height: 540px) {
+  .page [role="dialog"]:has(form[id="work-candidate-editor"]) { max-height: calc(100dvh - 40px); }
+}
 .page .footer button { color:#80514b; background:transparent; border:0; font-size:14px; font-weight:400; }
 @media(min-width:851px) {
   .page .pending > p,.page .pending > header,.page .pending dl { max-width:62%; }
