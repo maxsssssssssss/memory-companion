@@ -192,3 +192,12 @@
 .scope { margin-right:auto; max-width:64ch; color:var(--archive-muted); font-size:15px; line-height:1.65; }
 .scope summary { width:fit-content; padding:7px 0; cursor:pointer; }
 .scope p { margin:6px 0; }
+
+.presence [role="dialog"] { animation: sheetIn 200ms var(--archive-ease) both; }
+.presence[data-leaving] { pointer-events:none; }
+.presence[data-leaving] [role="dialog"] { animation: sheetOut 170ms ease-in both; }
+.presence[data-leaving] :has(> [role="dialog"]) { z-index:28; pointer-events:none; animation: fadeSheet 170ms ease-in both; }
+@keyframes sheetIn { from {opacity:0; transform:translateY(6px)} to {opacity:1; transform:none} }
+@keyframes sheetOut { from {transform:none} to {transform:translateY(5px)} }
+@keyframes fadeSheet { to {opacity:0} }
+@media(prefers-reduced-motion:reduce) { .presence [role="dialog"],.presence[data-leaving] :has(> [role="dialog"]) { animation:none !important; } }

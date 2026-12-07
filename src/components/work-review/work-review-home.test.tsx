@@ -116,12 +116,18 @@ function v2Methods(overrides: Partial<WorkReviewApi> = {}): Partial<WorkReviewAp
   };
 }
 
+function openUpload() {
+  fireEvent.click(screen.getByRole("button", { name: "上传会议录音" }));
+}
+
 describe("WorkReviewHome", () => {
   it("shows a single existing-audio upload with the real format boundary and consent copy", async () => {
     render(<WorkReviewHome api={api()} featureFlags={flags} />);
 
     expect(await screen.findByText("还没有会议记录")).toBeVisible();
-    expect(screen.getByRole("heading", { name: "工作复盘" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "会议" })).toBeVisible();
+    expect(screen.queryByLabelText("会议录音")).not.toBeInTheDocument();
+    openUpload();
     expect(screen.getByText(/请确保你有权上传和处理/u)).toBeVisible();
     expect(screen.queryByRole("button", { name: /麦克风|开始录音/u })).not.toBeInTheDocument();
     const file = screen.getByLabelText("会议录音") as HTMLInputElement;
@@ -131,6 +137,15 @@ describe("WorkReviewHome", () => {
     expect(file.accept).not.toContain(".mov");
     expect(await screen.findByText(/文件不超过/u)).toHaveTextContent("300 MB");
     expect(screen.getByText(/文件不超过/u)).toHaveTextContent("4 小时");
+  });
+
+  it("opens the routed upload entry without posting and returns to the directory on cancel", async () => {
+    const uploadMeeting = vi.fn<WorkReviewApi["uploadMeeting"]>();
+    render(<WorkReviewHome api={api({uploadMeeting})} featureFlags={flags} initialUpload />);
+    expect(screen.getByRole("dialog", {name:"上传会议录音"})).toBeVisible();
+    fireEvent.click(screen.getByRole("button",{name:"取消"}));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(uploadMeeting).not.toHaveBeenCalled();
   });
 
   it("uses the server capacity contract for an explicit preflight size rejection", async () => {
@@ -145,6 +160,7 @@ describe("WorkReviewHome", () => {
       />
     );
 
+    openUpload();
     expect(await screen.findByText(/文件不超过/u)).toHaveTextContent("10 字节");
     expect(screen.getByText(/文件不超过/u)).toHaveTextContent("65 秒");
     const file = new File(["12345678901"], "meeting.mp3", { type: "audio/mpeg" });
@@ -161,6 +177,7 @@ describe("WorkReviewHome", () => {
       .mockResolvedValueOnce({ maxUploadBytes: 25, maxAudioDurationSeconds: 120 });
     render(<WorkReviewHome api={api({ getRuntimeConfig })} featureFlags={flags} />);
 
+    openUpload();
     expect(await screen.findByText(/暂时无法读取当前上传限制/u)).toBeVisible();
     expect(screen.queryByText(/当前上限/u)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "重新读取限制" }));
@@ -180,12 +197,13 @@ describe("WorkReviewHome", () => {
     });
     render(<WorkReviewHome api={api({ uploadMeeting })} featureFlags={flags} />);
     expect(await screen.findByText("还没有会议记录")).toBeVisible();
+    openUpload();
     const selected = new File(["fixture"], "meeting.mp3", { type: "audio/mpeg" });
 
     fireEvent.change(screen.getByLabelText("会议录音"), { target: { files: [selected] } });
     fireEvent.change(screen.getByLabelText(/会议名称/u), { target: { value: "发布范围确认" } });
     const submit = screen.getByRole("button", { name: "上传并开始整理" });
-    fireEvent.submit(submit.closest("form") as HTMLFormElement);
+    fireEvent.submit((submit as HTMLButtonElement).form as HTMLFormElement);
 
     await waitFor(() => expect(uploadMeeting).toHaveBeenCalledTimes(1));
     expect(uploadMeeting.mock.calls[0][0]).toMatchObject({
@@ -217,11 +235,7 @@ describe("WorkReviewHome", () => {
       />
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: /^所属项目（可选）：/u }));
-    const projectCheckbox = await screen.findByRole("checkbox", { name: "Alpha 发布" });
-    fireEvent.click(projectCheckbox);
-    expect(projectCheckbox).toBeChecked();
-
+    await screen.findByRole("option", {name:"Alpha 发布"});
     fireEvent.change(screen.getByLabelText("项目范围"), {
       target: { value: "project:wrp_alpha" }
     });
@@ -230,9 +244,14 @@ describe("WorkReviewHome", () => {
       expect.any(AbortSignal)
     ));
 
+    openUpload();
+    fireEvent.click(await screen.findByRole("button", { name: /^所属项目（可选）：/u }));
+    const projectCheckbox = await screen.findByRole("checkbox", { name: "Alpha 发布" });
+    fireEvent.click(projectCheckbox);
+    expect(projectCheckbox).toBeChecked();
     const selected = new File(["fixture"], "project-meeting.mp3", { type: "audio/mpeg" });
     fireEvent.change(screen.getByLabelText("会议录音"), { target: { files: [selected] } });
-    fireEvent.submit(screen.getByRole("button", { name: "上传并开始整理" }).closest("form")!);
+    fireEvent.submit((screen.getByRole("button", { name: "上传并开始整理" }) as HTMLButtonElement).form!);
 
     await waitFor(() => expect(uploadMeeting).toHaveBeenCalledTimes(1));
     expect(uploadMeeting.mock.calls[0]![0]).toMatchObject({
@@ -254,21 +273,23 @@ describe("WorkReviewHome", () => {
       });
     const first = render(<WorkReviewHome api={api({ uploadMeeting })} featureFlags={flags} />);
     await screen.findByText("还没有会议记录");
+    openUpload();
     const fileOptions = { type: "audio/mpeg", lastModified: 1_777_777_777_000 };
     fireEvent.change(screen.getByLabelText("会议录音"), {
       target: { files: [new File(["fixture"], "meeting.mp3", fileOptions)] }
     });
-    fireEvent.submit(screen.getByRole("button", { name: "上传并开始整理" }).closest("form") as HTMLFormElement);
+    fireEvent.submit((screen.getByRole("button", { name: "上传并开始整理" }) as HTMLButtonElement).form as HTMLFormElement);
     await screen.findByRole("alert");
     const firstKey = uploadMeeting.mock.calls[0][0].idempotencyKey;
 
     first.unmount();
     render(<WorkReviewHome api={api({ uploadMeeting })} featureFlags={flags} />);
     await screen.findByText("还没有会议记录");
+    openUpload();
     fireEvent.change(screen.getByLabelText("会议录音"), {
       target: { files: [new File(["fixture"], "renamed.mp3", fileOptions)] }
     });
-    fireEvent.submit(screen.getByRole("button", { name: "上传并开始整理" }).closest("form") as HTMLFormElement);
+    fireEvent.submit((screen.getByRole("button", { name: "上传并开始整理" }) as HTMLButtonElement).form as HTMLFormElement);
 
     await waitFor(() => expect(uploadMeeting).toHaveBeenCalledTimes(2));
     expect(uploadMeeting.mock.calls[1][0].idempotencyKey).toBe(firstKey);
@@ -292,7 +313,7 @@ describe("WorkReviewHome", () => {
     );
 
     expect(await screen.findByText("还没有会议记录")).toBeVisible();
-    expect(screen.getByRole("button", { name: "上传并开始整理" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "上传会议录音" })).toBeDisabled();
     expect(screen.getByText(/会议录音上传暂不可用/u)).toBeVisible();
   });
 });

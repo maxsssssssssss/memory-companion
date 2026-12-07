@@ -167,7 +167,7 @@ export function WorkReviewToday({ api: apiOverride }: Readonly<{ api?: WorkRevie
         <div className={a.headingRow}><h1>今天</h1><time dateTime={today}>{fullDayLabel(today)}</time></div>
         <div className={a.actions}>
           <button className={a.primary} onClick={() => { setDialogError(null); setDialog({ mode:"create" }); }} type="button"><ArchiveIcon name="plus" />新建待办</button>
-          <Link className={a.link} href="/work-review/meetings"><ArchiveIcon name="upload" />上传会议录音</Link>
+          <Link className={a.link} href="/work-review/meetings?upload=1"><ArchiveIcon name="upload" />上传会议录音</Link>
         </div>
       </header>
       {loadError && <ProductState action={<button className={a.secondary} onClick={refresh} type="button">重新加载</button>} description={loadError} title="暂时无法更新今天安排" tone="error" />}

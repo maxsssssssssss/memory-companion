@@ -11,6 +11,7 @@ const editableTodoFields = ["title", "kind", "ownerLabel", "currentDueDate", "no
 type PendingTodoEdit = { kind: "fields"; body: UpdateWorkTodoInput } | { kind: "projects"; body: SetWorkResourceProjectsRequest };
 type TodoEditSession = {
   current: WorkTodo;
+  baseline: WorkTodo;
   fingerprint: string | null;
   pending: PendingTodoEdit | null;
   refreshRequired: boolean;
@@ -24,7 +25,7 @@ export function useWorkTodoEdit(api: WorkReviewApi, todo: WorkTodo | null) {
   useEffect(() => { sessionRef.current = null; }, [api, todo]);
   return async (draft: WorkTodoDraft) => {
     if (!todo) return;
-    const session = sessionRef.current ??= { current: todo, fingerprint: null, pending: null, refreshRequired: false, fieldsSaved: false };
+    const session = sessionRef.current ??= { current: todo, baseline: todo, fingerprint: null, pending: null, refreshRequired: false, fieldsSaved: false };
     const fingerprint = JSON.stringify(draft);
     if (session.fingerprint !== fingerprint) {
       if (session.pending) session.refreshRequired = true;
@@ -39,28 +40,34 @@ export function useWorkTodoEdit(api: WorkReviewApi, todo: WorkTodo | null) {
       if (session.refreshRequired) await refresh();
       // An uncertain project request must be replayed before considering fields again.
       if (session.pending?.kind !== "projects") {
-        const changed = editableTodoFields.some((field) => draft[field] !== session.current[field]);
+        const fields = editableTodoFields.filter(field => draft[field] !== session.baseline[field] && draft[field] !== session.current[field]);
+        if (fields.includes("kind") && !fields.includes("ownerLabel")) fields.push("ownerLabel");
+        const changed = fields.length > 0;
         if (session.pending?.kind === "fields" || changed) {
           const pending = session.pending?.kind === "fields" ? session.pending : {
             kind: "fields" as const,
-            body: { ...Object.fromEntries(editableTodoFields.map((field) => [field, draft[field]])), expectedVersion: session.current.version, operationKey: workTodoOperationKey("edit-todo") }
+            body: { ...Object.fromEntries(fields.map((field) => [field, draft[field]])), expectedVersion: session.current.version, operationKey: workTodoOperationKey("edit-todo") }
           };
           session.pending = pending;
           const updated = await api.updateTodo(todo.id, pending.body);
           // Ordinary Todo PATCH does not always include relation enrichment.
           // Missing projects is not an authoritative empty relation set.
           session.current = { ...updated, projects: updated.projects ?? session.current.projects };
+          session.baseline = { ...session.baseline, ...Object.fromEntries(editableTodoFields.map(field => [field, draft[field]])) };
           session.pending = null;
           session.fieldsSaved = true;
         }
       }
       const currentIds = session.current.projects?.map((project) => project.id) ?? [];
-      const projectsChanged = draft.projectIds !== undefined && (currentIds.length !== draft.projectIds.length || draft.projectIds.some((id) => !currentIds.includes(id)));
+      const originalIds = todo.projects?.map(project => project.id) ?? [];
+      const wanted = draft.projectIds;
+      const targetIds = wanted && [...currentIds.filter(id => !originalIds.includes(id) || wanted.includes(id)), ...wanted.filter(id => !originalIds.includes(id) && !currentIds.includes(id))];
+      const projectsChanged = targetIds && (currentIds.length !== targetIds.length || targetIds.some(id => !currentIds.includes(id)));
       if (session.pending?.kind === "projects" || projectsChanged) {
         if (!api.setTodoProjects) throw new WorkReviewApiError(503, "work_review_unavailable");
         const pending = session.pending?.kind === "projects" ? session.pending : {
           kind: "projects" as const,
-          body: { expectedVersion: session.current.version, operationKey: workTodoOperationKey("edit-todo-projects"), projectIds: draft.projectIds! }
+          body: { expectedVersion: session.current.version, operationKey: workTodoOperationKey("edit-todo-projects"), projectIds: targetIds! }
         };
         session.pending = pending;
         const linked = await api.setTodoProjects(todo.id, pending.body);
@@ -72,6 +79,19 @@ export function useWorkTodoEdit(api: WorkReviewApi, todo: WorkTodo | null) {
       if (isDefinitiveWorkReviewApiError(error)) session.pending = null;
       session.refreshRequired = true;
       try { await refresh(); } catch { /* Retain refreshRequired; no write until a later successful read. */ }
+      if (!session.refreshRequired && session.pending && session.current.version > session.pending.body.expectedVersion) {
+        const pending = session.pending;
+        const reflected = pending.kind === "fields"
+          ? editableTodoFields.every(field => !(field in pending.body) || pending.body[field] === session.current[field])
+          : pending.body.projectIds.length === session.current.projects?.length && pending.body.projectIds.every(id => session.current.projects?.some(project => project.id === id));
+        if (reflected) {
+          session.pending = null;
+          if (pending.kind === "projects") return;
+          session.fieldsSaved = true;
+          session.baseline = { ...session.baseline, ...Object.fromEntries(editableTodoFields.map(field => [field, draft[field]])) };
+          if (draft.projectIds === undefined || draft.projectIds.every(id => session.current.projects?.some(p => p.id === id)) && draft.projectIds.length === (session.current.projects?.length ?? 0)) return;
+        }
+      }
       const reason = error instanceof WorkReviewApiError ? error.message : "请求结果暂时无法确认，请重试。";
       const prefix = projectFailure && session.fieldsSaved ? "待办内容已保存，项目关联尚未确认保存。" : projectFailure ? "项目关联尚未确认保存。" : "";
       const recovery = session.refreshRequired ? "未能读取最新状态，请重试。" : "已读取最新状态，请确认表单内容后再保存。";

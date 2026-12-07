@@ -8,6 +8,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState
 } from "react";
 
@@ -35,7 +36,11 @@ export type WorkReviewFeatureFlags = Readonly<{
   verifierEnabled: boolean;
 }>;
 
+import type { WorkProjectScopeFilter } from "@/lib/domain/work-project";
+
+type MeetingReturn = { scope: WorkProjectScopeFilter; rowId: string; scrollY: number; account: string };
 type WorkReviewContextValue = Readonly<{
+  meetingReturn?: React.RefObject<MeetingReturn | null>;
   api: WorkReviewApi;
   capabilities: WorkReviewCapabilities;
   capabilitiesStatus: "loading" | "ready" | "error";
@@ -68,6 +73,7 @@ export function WorkReviewShell({
   dailyReflectionEnabled: boolean;
 }>) {
   const router = useRouter();
+  const meetingReturn = useRef<MeetingReturn | null>(null);
   const client = useMemo(() => api ?? createWorkReviewApi(), [api]);
   const [auth, setAuth] = useState<
     | { status: "checking" }
@@ -160,6 +166,7 @@ export function WorkReviewShell({
   return (
     <WorkReviewContext.Provider value={{
       api: client,
+      meetingReturn,
       capabilities,
       capabilitiesStatus,
       featureFlags,

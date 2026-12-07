@@ -227,7 +227,21 @@ describe("Work Review Todo UI", () => {
     }
   });
 
-  it("uses a fresh project operation after changing an uncertain payload and refreshing its version", async () => {
+  it("retries only edited fields after a competing write", async () => {
+    const current = todo({version:3});
+    const winner = {...current, version:4, notes:"另一窗口的备注", isImportant:true};
+    const updateTodo = vi.fn<WorkReviewApi["updateTodo"]>()
+      .mockRejectedValueOnce(new WorkReviewApiError(409,"version_conflict"))
+      .mockResolvedValue({...winner,version:5,title:"我的草稿"});
+    const client = api({updateTodo,getTodo:vi.fn().mockResolvedValue(detail(winner))});
+    const {result} = renderHook(() => useWorkTodoEdit(client,current));
+    const draft = {...current,title:"我的草稿"};
+    await expect(result.current(draft)).rejects.toThrow();
+    await result.current(draft);
+    expect(updateTodo.mock.calls[1][1]).toEqual({title:"我的草稿",expectedVersion:4,operationKey:expect.any(String)});
+  });
+
+  it("recognizes a committed project change after a lost receipt without replaying it", async () => {
     const alpha = project("wrp_alpha", "Alpha");
     const current = todo({ projects: [] });
     const client = api(v2Methods({
@@ -236,11 +250,9 @@ describe("Work Review Todo UI", () => {
         .mockResolvedValue({ resourceVersion: 2, projects: [] })
     }));
     const { result } = renderHook(() => useWorkTodoEdit(client, current));
-    await expect(result.current({ ...current, projectIds: [alpha.id] })).rejects.toThrow();
-    await result.current({ ...current, projectIds: [] });
-    const [first, second] = vi.mocked(client.setTodoProjects!).mock.calls.map((call) => call[1]);
-    expect(second).toMatchObject({ expectedVersion: 1, projectIds: [] });
-    expect(second.operationKey).not.toBe(first.operationKey);
+    await result.current({ ...current, projectIds: [alpha.id] });
+    expect(client.getTodo).toHaveBeenCalledTimes(1);
+    expect(client.setTodoProjects).toHaveBeenCalledTimes(1);
     expect(client.updateTodo).not.toHaveBeenCalled();
   });
   it.each(["list", "today", "meeting"])("saves a title from the project-enabled %s form through the strict PATCH and reopens it", async (surface) => {
@@ -308,7 +320,7 @@ describe("Work Review Todo UI", () => {
     render(<WorkTodoListPage api={api({ createTodo, listTodos })} />);
     expect(await screen.findByText("核对发布清单")).toBeVisible();
 
-    for (const label of ["计划中", "等待他人", "已完成", "全部"] as const) {
+    for (const label of ["计划中", "等待他人", "已完成", "未完成"] as const) {
       fireEvent.click(screen.getByRole("tab", { name: label }));
     }
     await waitFor(() => {
@@ -320,7 +332,7 @@ describe("Work Review Todo UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "新建待办" }));
     const dialog = screen.getByRole("dialog", { name: "新建待办" });
     expect(within(dialog).getByRole("radio", { name: "我的待办" })).toBeChecked();
-    expect(within(dialog).getByRole("checkbox", { name: "加入今天" })).not.toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: "加入今天" })).toBeChecked();
     fireEvent.change(within(dialog).getByLabelText("标题"), { target: { value: "准备周会材料" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "创建待办" }));
 
@@ -330,7 +342,7 @@ describe("Work Review Todo UI", () => {
       title: "准备周会材料",
       kind: "self",
       ownerLabel: null,
-      myDayDate: null
+      myDayDate: workReviewLocalDay()
     });
     expect(payload).not.toHaveProperty("accountId");
     expect(payload).not.toHaveProperty("ownershipOverrideConfirmed");

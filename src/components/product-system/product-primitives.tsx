@@ -165,6 +165,7 @@ export function ProductDialog({
   onClose,
   open,
   keepMounted = false,
+  interactive,
   title
 }: Readonly<{
   children: ReactNode;
@@ -172,6 +173,7 @@ export function ProductDialog({
   onClose: () => void;
   open: boolean;
   keepMounted?: boolean;
+  interactive?: boolean;
   title: string;
 }>) {
   const titleId = useId();
@@ -179,7 +181,7 @@ export function ProductDialog({
   const restoreFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || interactive === false) return;
     restoreFocusRef.current = document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null;
@@ -216,9 +218,9 @@ export function ProductDialog({
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       document.body.style.overflow = previousOverflow;
-      restoreFocusRef.current?.focus();
+      restoreFocusRef.current?.focus(interactive === undefined ? undefined : { preventScroll: true });
     };
-  }, [onClose, open]);
+  }, [interactive, onClose, open]);
 
   if (!open && !keepMounted) return null;
   return (
