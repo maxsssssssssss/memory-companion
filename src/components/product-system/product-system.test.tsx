@@ -275,6 +275,30 @@ describe("product system", () => {
     expect(opener).toHaveFocus();
   });
 
+  it("returns Escape and focus one level at a time when reading a citation above a sheet", () => {
+    const closeSheet = vi.fn();
+    function Citation() {
+      const [open, setOpen] = useState(false);
+      return <>
+        <button type="button" onClick={() => setOpen(true)}>打开引用</button>
+        <ProductDialog open={open} onClose={() => setOpen(false)} title="引用原文">
+          <p>来源段落</p>
+        </ProductDialog>
+      </>;
+    }
+    render(<ProductDialog open onClose={closeSheet} title="本周问答"><Citation /></ProductDialog>);
+    const trigger = screen.getByRole("button", { name: "打开引用" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "引用原文" })).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(document.body.style.overflow).toBe("hidden");
+    expect(closeSheet).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(closeSheet).toHaveBeenCalledOnce();
+  });
+
   it("traps focus using visible controls and disclosure summaries, not closed details content", () => {
     render(<ProductDialog open onClose={() => {}} title="折叠内容">
       <button>可见操作</button>

@@ -69,9 +69,9 @@ async function setup(context: BrowserContext, page: Page, baseURL: string, mode 
   await page.clock.install({ time: new Date(now) });
   await page.clock.pauseAt(new Date(new Date(now).getTime() + 1_000));
   await page.goto("/work-review/weekly");
-  await page.getByRole("tab", { name: "问问本周", exact: true }).click();
+  await page.getByRole("button", { name: "问问本周", exact: true }).click();
   await expect(assistant(page)).toBeVisible();
-  await expect(page.getByText(`${sample.scope.weekStart} 至 ${sample.scope.weekEnd}`, { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "问问本周" }).getByText("2026 / 09.14—09.20 · 全部项目", { exact: true })).toBeVisible();
   return { ...state, state, check: () => {
     expect(core.externalRequests).toEqual([]); expect(core.unknownRequests).toEqual([]);
     expect(core.pageErrors).toEqual([]); expect(core.fixtureErrors).toEqual([]);
@@ -96,7 +96,7 @@ test("saved v3 answer renders four Chinese states, deduplicates reads and opens 
   expect(fixture.state.sourceGets).toEqual(sample.sourceRefs);
   for (let index = 0; index < 3; index++) {
     await assistant(page).getByRole("button", { name: `来源 ${index + 1}`, exact: true }).click();
-    const dialog = page.getByRole("dialog");
+    const dialog = page.getByRole("dialog",{name:"查看来源"});
     await expect(dialog.getByRole("link", { name: "打开待办", exact: true })).toHaveAttribute("href", "/work-review/todos");
     expect(fixture.state.sourceGets.at(-1)).toBe(sample.sourceRefs[index]);
     const source = sample.sources[index].source;
@@ -104,7 +104,7 @@ test("saved v3 answer renders four Chinese states, deduplicates reads and opens 
       await expect(dialog.getByText(source.current.title, { exact: true })).toBeVisible();
       await page.screenshot({ path: info.outputPath("saved-v3-todo-source.png"), fullPage: true });
     } else if ("eventType" in source) await expect(dialog.getByText(source.eventType, { exact: true })).toBeVisible();
-    await dialog.getByRole("button", { name: "返回周回顾", exact: true }).click();
+    await dialog.getByRole("button", { name: "返回上一层", exact: true }).click();
   }
   expect(fixture.state.sourceGets).toEqual([...sample.sourceRefs, ...sample.sourceRefs]);
   fixture.check();
@@ -119,7 +119,7 @@ test("ordinary answer and status-looking user question add no metadata reads and
   await expect.poll(() => fixture.state.gets).toBe(2);
   expect(fixture.state.sourceGets).toEqual([]);
   await assistant(page).getByRole("button", { name: "来源 1", exact: true }).click();
-  await expect(page.getByRole("dialog").getByText(ORIGINAL, { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog",{name:"查看来源"}).getByText(ORIGINAL, { exact: true })).toBeVisible();
   expect(fixture.state.sourceGets).toEqual([SOURCE_REF]); fixture.check();
 });
 
@@ -150,7 +150,7 @@ test("ten-second metadata deadline ignores late results while update and fresh s
   await expect(assistant(page).locator("p").first()).toHaveText(sample.text);
   expect(fixture.state.sourceGets).toHaveLength(3);
   await assistant(page).getByRole("button", { name: "来源 1", exact: true }).click();
-  await expect(page.getByRole("dialog").getByRole("link", { name: "打开待办", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog",{name:"查看来源"}).getByRole("link", { name: "打开待办", exact: true })).toBeVisible();
   expect(fixture.state.sourceGets).toHaveLength(4); fixture.check();
 });
 
@@ -158,7 +158,9 @@ test("scope switch discards pending metadata and the previous answer", async ({ 
   const fixture = await setup(context, page, baseURL!, "pending");
   await expect.poll(() => fixture.state.sourceGets.length).toBe(3);
   fixture.state.alternateScope = true;
+  await page.getByRole("button", {name:"关闭",exact:true}).click();
   await page.getByLabel("项目范围").selectOption("project:ui_project_a");
+  await page.getByRole("button",{name:"问问本周",exact:true}).click();
   await expect(page.getByText("还没有问答记录", { exact: true })).toBeVisible();
   await Promise.all(fixture.state.releases.map(release => release()));
   await page.clock.runFor(15_000);

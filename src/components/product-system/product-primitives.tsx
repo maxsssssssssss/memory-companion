@@ -159,6 +159,11 @@ export function ProductTabs({
   );
 }
 
+// A document may have a reading dialog above another sheet. Only the top
+// dialog owns Escape and Tab; keep the original scroll lease until all close.
+const openDialogs: HTMLElement[] = [];
+let originalBodyOverflow = "";
+
 export function ProductDialog({
   children,
   footer,
@@ -185,13 +190,16 @@ export function ProductDialog({
     restoreFocusRef.current = document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     const panel = panelRef.current;
+    if (!panel) return;
+    if (!openDialogs.length) originalBodyOverflow = document.body.style.overflow;
+    openDialogs.push(panel);
+    document.body.style.overflow = "hidden";
     const focusable = panel ? dialogFocusable(panel)[0] : null;
     (focusable ?? panel)?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || openDialogs.at(-1) !== panel) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();
@@ -217,8 +225,12 @@ export function ProductDialog({
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
-      document.body.style.overflow = previousOverflow;
-      restoreFocusRef.current?.focus(interactive === undefined ? undefined : { preventScroll: true });
+      const ownedFocus = openDialogs.at(-1) === panel;
+      openDialogs.splice(openDialogs.indexOf(panel), 1);
+      if (!openDialogs.length) document.body.style.overflow = originalBodyOverflow;
+      if (ownedFocus && restoreFocusRef.current?.isConnected) {
+        restoreFocusRef.current.focus(interactive === undefined ? undefined : { preventScroll: true });
+      }
     };
   }, [interactive, onClose, open]);
 

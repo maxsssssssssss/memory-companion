@@ -74,5 +74,6 @@ daily-brief  memory-companion 项目交接文档 v1.0.md
 
 # Local Office Review archive acceptance data, credentials, and browser profiles
 /tmp/archive-*
+/tmp/weekly-paper-*/
 /tmp/native-zoom-profile/
 /.next-archive-dev/
