@@ -39,7 +39,7 @@ function authenticatedApi(capabilities?: {
 }
 
 describe("WorkReviewShell Todo flag", () => {
-  it("keeps Meetings available while Todo and optional capabilities are disabled", async () => {
+  it("keeps Today and Meetings available while Todo and optional capabilities are disabled", async () => {
     render(
       <WorkReviewShell
         analysisEnabled
@@ -51,10 +51,11 @@ describe("WorkReviewShell Todo flag", () => {
         uploadEnabled
         verifierEnabled
       >
-        <p>legacy-home</p>
+        <p>today-home</p>
       </WorkReviewShell>
     );
-    expect(await screen.findByText("legacy-home")).toBeVisible();
+    expect(await screen.findByText("today-home")).toBeVisible();
+    expect(screen.getByRole("link", { name: "今天" })).toHaveAttribute("href", "/work-review");
     expect(screen.getByRole("link", { name: "会议" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "待办" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "项目" })).not.toBeInTheDocument();

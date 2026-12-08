@@ -548,11 +548,13 @@ describe("WorkMeetingDetailView", () => {
     fireEvent.click(screen.getByText("项目与设置"));
     expect(screen.getByRole("link",{name:"与「Alpha 发布」历史对比"})).toHaveAttribute("href","/work-review/projects/wrp_alpha?meeting=wrm_1");
     expect(screen.getByRole("link",{name:"与「Beta 研究」历史对比"})).toHaveAttribute("href","/work-review/projects/wrp_beta?meeting=wrm_1");
+    expect(screen.getByRole("link",{name:"关联会议准备 · Alpha 发布"})).toHaveAttribute("href","/work-review/projects/wrp_alpha?meeting=wrm_1&section=prepare");
     rendered.rerender(<WorkMeetingDetailView {...props} detail={{...current,meeting:{...current.meeting,projects:[]}}}/>);
     expect(screen.getByText("先关联项目，再进行项目内会后比较。")).toBeVisible();
     expect(screen.queryByRole("link",{name:/历史对比/})).not.toBeInTheDocument();
-    await act(async()=>{rendered.rerender(<WorkMeetingDetailView {...props} detail={detail({reviewStatus:"in_progress"})}/>);});
+    await act(async()=>{rendered.rerender(<WorkMeetingDetailView {...props} detail={detail({reviewStatus:"in_progress",projects:current.meeting.projects})}/>);});
     expect(screen.queryByRole("heading",{name:"与项目历史对比"})).not.toBeInTheDocument();
+    expect(screen.getByRole("link",{name:"准备本会议 · Alpha 发布"})).toHaveAttribute("href","/work-review/projects/wrp_alpha?prepareMeeting=wrm_1&section=prepare");
   });
 
   it("saves Meeting projects with the latest resource version returned by Core", async () => {
@@ -740,6 +742,29 @@ describe("WorkMeetingDetailView", () => {
         })
       );
     });
+  });
+
+  it("preserves an exact candidate deadline when editing other fields", async () => {
+    const current = detail();
+    const dueAt = "2026-09-05T10:00:00.000Z";
+    current.candidates = [{
+      ...candidate("commitment", "exact_deadline", "整理测试录音"),
+      dueAt,
+    }];
+    render(<WorkMeetingDetailView {...handlers} detail={current} featureFlags={flags} />);
+    fireEvent.click(screen.getByRole("button", { name: "编辑或改类型" }));
+    const editor = screen.getByRole("dialog", { name: "编辑会议结果" });
+    expect(within(editor).getByLabelText("候选截止日期")).toHaveValue("2026-09-05");
+    fireEvent.change(within(editor).getByLabelText("候选负责人"), { target: { value: "Alex" } });
+    fireEvent.click(within(editor).getByRole("button", { name: "保存并确认" }));
+
+    await waitFor(() => expect(handlers.onReview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "exact_deadline" }),
+      expect.objectContaining({
+        action: "edit_and_accept",
+        structuredData: expect.objectContaining({ candidateOwner: "Alex", dueAt }),
+      }),
+    ));
   });
 
   it("keeps the complete transcript available when analysis fails", () => {

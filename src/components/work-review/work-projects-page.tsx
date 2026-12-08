@@ -263,7 +263,7 @@ export function WorkProjectsPage({ api: apiOverride }: Readonly<{
         {project.description && <p className={styles.description}>{project.description}</p>}
         {context?.featureFlags.todoEnabled !== false && <footer className={styles.cardFoot}>
           <Link className={styles.view} href={href}>查看项目 <span aria-hidden="true">→</span></Link>
-          <Link className={a.secondary} href={href + "#work-preparation"}>{active?"准备下次会议":"查看会议准备"}</Link>
+          <Link className={a.secondary} href={href + "?section=prepare"}>{active?"准备下次会议":"查看会议准备"}</Link>
         </footer>}
       </article></div>
     </li>;

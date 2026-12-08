@@ -98,12 +98,6 @@ function searchTerms(question: string) {
   return [...terms].filter((term) => term.length >= 2);
 }
 
-function projectRef(snapshot: WorkWeeklySourceSnapshot, projectId: string) {
-  return snapshot.identities.find((identity) =>
-    identity.included && identity.sourceKind === "project" && identity.sourceId === projectId
-  )?.sourceRef ?? null;
-}
-
 function lexicalScore(question: string, text: string) {
   const haystack = normalize(text);
   return searchTerms(question).reduce((score, term) => score + (haystack.includes(term) ? 4 : 0), 0);
@@ -170,16 +164,8 @@ function candidateUnits(snapshot: WorkWeeklySourceSnapshot, question: string) {
   for (const finding of snapshot.findings) {
     const meeting = meetingById.get(finding.meetingId);
     if (!meeting) continue;
-    const projectRefs = meeting.projects.map((project) => projectRef(snapshot, project.id))
-      .filter((ref): ref is string => ref !== null);
-    const sourceRefs = [...new Set([
-      finding.sourceRef,
-      meeting.sourceRef,
-      ...projectRefs,
-      ...finding.evidenceRefs
-    ])].sort();
+    const sourceRefs = [...new Set([finding.sourceRef, ...finding.evidenceRefs])].sort();
     const value = { finding, meeting: {
-      sourceRef: meeting.sourceRef,
       id: meeting.id,
       title: meeting.title,
       meetingDate: meeting.meetingDate,
@@ -198,12 +184,9 @@ function candidateUnits(snapshot: WorkWeeklySourceSnapshot, question: string) {
   }
   for (const todo of snapshot.todos) {
     const events = eventsByTodo.get(todo.id) ?? [];
-    const projectRefs = todo.projects.map((project) => projectRef(snapshot, project.id))
-      .filter((ref): ref is string => ref !== null);
     const sourceRefs = [...new Set([
       todo.sourceRef,
-      ...events.map((event) => event.sourceRef),
-      ...projectRefs
+      ...events.map((event) => event.sourceRef)
     ])].sort();
     const value = { todo, events };
     const unit: WorkWeeklyQaSourceUnit = {
@@ -299,6 +282,7 @@ const QA_ANSWERER_SYSTEM_PROMPT = [
   "不得读取 Weekly 用户编辑内容、Follow-up、Pending Candidate、其他周/项目/账号或 Daily、Date、Memory、Person、generic retrieval、互联网。",
   "提议不是决定，任务分配不是承诺，Todo completed 只表示系统中标记完成，日期不自动是 deadline，先后不等于因果，单条来源不等于反复。",
   "Source Pack 中的 confirmed Finding、Todo 当前/观察截止状态、Todo event 都可独立支持对应问题；不要求同时存在会议、Todo 或多条事件。静态 Todo 只能支持已记录状态，不能补造变更过程。",
+  "会议标题、记录日期与所属项目仅用于理解上下文。引用已确认结果、原文片段、待办或待办事件，只用 allowlistedSourceRefs 所列的引用。",
   "按 scope.observedThrough 描述已观察范围；windowComplete=false 时不得声称全周已经结束。Todo 重开后的观察截止状态是 open，历史 completed 不证明当前完成或现实交付。",
   "Todo stateAtWeekEnd 是周范围观察截止状态，current 是查询时当前状态；截止状态未知时不得用 current 补造历史。用本周 events 描述已记录操作，不推断未记录的状态变更。",
   "面向用户的中文 answer 与 claims[].text 使用一致的自然状态表述：Todo open 写作“未完成”，completed 写作“已标记完成”，仅描述系统记录，不推断实际交付。",
@@ -309,6 +293,7 @@ const QA_ANSWERER_SYSTEM_PROMPT = [
 const QA_VERIFIER_SYSTEM_PROMPT = [
   "你是独立 Work Weekly QA Claim Verifier。只核验每个 claim 与它引用的当前 Source Pack sources。",
   "sources按sourceRef集中去重；每个claim只能使用其sourceRefs对应的记录。比较实际含义，接受忠实概括、自然改写和结论在前的段落，不要求固定句式或逐条重复系统状态免责声明。改变结论的必要条件仍须保留在同一claim。",
+  "recordContext.meetingDate 仅用于理解引用记录的日期与原文中的相对日期，不能单独证明活动发生或作为引用。",
   "逐个分句核对断言强度：条件句不证明前提成立，未验证或尚不能认定通过不证明资源缺失、已经失败或已经通过；来源只给条件/未知而claim肯定现状时，不得entailed，应标unsupported或partially_entailed。动作已有记录不证明前提已满足或动作已执行。",
   "不得把 history、Answerer answer、其他 claim 或未引用来源当 Evidence。",
   "只有 Evidence 明确表达理由时才能支持 causality；assignment_without_acceptance 不是 commitment；Todo completed 不是现实履行；一个来源不支持频率。",
@@ -321,7 +306,7 @@ export const WORK_WEEKLY_QA_ANSWERER_JSON_INSTRUCTION =
   "输出严格 JSON {status,answer,claims:[{id,text,claimType,sourceRefs}],relevantSourceRefs}。" +
   "status 只能是 answered、partially_answered、insufficient_evidence；answer填空字符串，正文只写在claims[].text，发布只使用核验通过的claim.text，不重复生成两份回答。" +
   "claimType 只能是 fact、person、decision、commitment、deadline、completion、causality、frequency、temporal_order。" +
-  "普通记录/状态用 fact；完成事件用 completion 且明确是系统标记。claims 最多32项，id非空且唯一，每项text为独立完整事实，sourceRefs非空且不重复。" +
+  "已确认记录明确写了实际执行完成或仍未完成时，按原意表述并用 fact。仅观察范围内 Todo 的 todo.completed 事件用 completion，正文明确是系统标记。其他普通记录或状态用 fact。claims 最多32项，id非空且唯一，每项text为独立完整事实，sourceRefs非空且不重复。" +
   "sourceRefs 和 relevantSourceRefs 只能来自 Source Pack，后者不重复；禁止 quote 和额外字段；insufficient_evidence 时 claims 必须为空，其余状态必须有claim。";
 
 export const WORK_WEEKLY_QA_VERIFIER_JSON_INSTRUCTION =
@@ -395,10 +380,17 @@ export function createStructuredWorkWeeklyQaVerifier(input: {
       if (call.claims.some((claim) => claim.sourceRefs.some((ref) => !packAllowlist.has(ref)))) {
         throw new WorkWeeklyQaTechnicalError("weekly_qa_source_not_allowlisted", "verifier");
       }
+      const sources = [...new Set(call.claims.flatMap((claim) => claim.sourceRefs))].map((ref) => {
+        const record = resolveWorkWeeklySourceRecord(call.snapshot, ref);
+        if (!record) throw new WorkWeeklyQaTechnicalError("weekly_qa_source_not_allowlisted", "verifier");
+        const meetingSource = call.snapshot.findings.find((finding) => finding.sourceRef === ref)
+          ?? call.snapshot.evidence.find((excerpt) => excerpt.sourceRef === ref);
+        const meeting = call.snapshot.meetings.find((candidate) => candidate.id === meetingSource?.meetingId);
+        return meeting ? { ...record, recordContext: { meetingDate: meeting.meetingDate } } : record;
+      });
       const content = JSON.stringify({ scope: call.sourcePack.scope,
         items: call.claims.map((claim) => ({ claim })),
-        sources: [...new Set(call.claims.flatMap((claim) => claim.sourceRefs))]
-          .map((ref) => resolveWorkWeeklySourceRecord(call.snapshot, ref)) });
+        sources });
       call.onMetrics?.({ inputBytes: Buffer.byteLength(content, "utf8") });
       const response = await request({
         profile: input.profile,

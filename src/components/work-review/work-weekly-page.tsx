@@ -637,9 +637,12 @@ function WeeklyQaPanel({
             const basedOnOldSnapshot = message.sourceSnapshotDigest !== review.sourceSnapshotDigest;
             const suppressAssistantText = message.role === "assistant"
               && (!verifierEnabled || invalidated || message.verifierProfile === null);
+            const showsPartialAnswer = message.role === "assistant" && !suppressAssistantText
+              && message.answerStatus === "partially_answered" && Boolean(message.text?.trim());
+            const messageLabel = message.role === "user" ? "你" : showsPartialAnswer ? "部分回答" : "本周回答";
             return (
               <li data-role={message.role} key={message.id}>
-                <header><span>{message.role === "user" ? "你" : "本周回答"}</span><MessageTime timestamp={message.createdAt}/></header>
+                <header><span>{messageLabel}</span><MessageTime timestamp={message.createdAt}/></header>
                 {basedOnOldSnapshot ? <p className={styles.oldSnapshotNotice}>基于旧的数据版本</p> : null}
                 {message.role === "assistant" && message.answerStatus === "insufficient_evidence" ? (
                   <p>在本周已确认的工作记录中，没有找到足够依据回答这个问题。</p>

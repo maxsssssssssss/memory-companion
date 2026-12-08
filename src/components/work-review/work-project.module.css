@@ -277,12 +277,7 @@
     align-items: stretch;
     flex-direction: column;
   }
-
-  .projectPageHeader > button { width: 100%; }
-  .projectRow { gap: 15px; }
-  .projectActions,
   .dialogActions { display: grid; width: 100%; grid-template-columns: 1fr; }
-  .projectActions > *,
   .dialogActions > *,
   .pickerFailure button { width: 100%; }
   .projectChoices { grid-template-columns: 1fr; }
@@ -291,8 +286,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .projectPageHeader *,
-  .projectSection *,
   .projectPicker * { scroll-behavior: auto !important; transition: none !important; }
 }
 

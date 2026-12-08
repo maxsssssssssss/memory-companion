@@ -103,6 +103,15 @@ function api(overrides: Partial<WorkReviewV2CoreApi> = {}): WorkReviewApi {
 }
 
 describe("Work Review Project UI", () => {
+  it("links directly to the preparation tab for active and archived projects", async () => {
+    const archived = project({ id: "wrp_old", name: "旧版迁移", status: "archived" });
+    render(<WorkProjectsPage api={api({ listProjects: vi.fn().mockResolvedValue([project(), archived]) })} />);
+
+    expect(await screen.findByRole("link", { name: "准备下次会议" })).toHaveAttribute("href", "/work-review/projects/wrp_alpha?section=prepare");
+    fireEvent.click(screen.getByRole("tab", { name: /已归档/u }));
+    expect(screen.getByRole("link", { name: "查看会议准备" })).toHaveAttribute("href", "/work-review/projects/wrp_old?section=prepare");
+  });
+
   it("confirms deletion only for archived projects, allows cancel and waits for server success", async () => {
     const archived = project({ id: "archived", name: "旧项目", status: "archived" });
     let finish!: () => void;

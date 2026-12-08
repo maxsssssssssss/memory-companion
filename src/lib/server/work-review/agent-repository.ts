@@ -4,7 +4,7 @@ import { WorkAgentComparison, type WorkAgentArtifact, WorkAgentChange, type Work
   type WorkAgentPreview, type WorkAgentScope } from "@/lib/domain/work-agent";
 import { AgentFailure } from "@/lib/server/agent/types";
 import { WorkTodoRepository } from "./todo-repository";
-import { readWorkAgentContext, readWorkAgentSource, readWorkThreads, requireWorkAgentProject, workAgentHash, workAgentId } from "./agent-context";
+import { isWorkAgentSourceUnavailable, readWorkAgentContext, readWorkAgentSource, readWorkThreads, requireWorkAgentProject, workAgentHash, workAgentId } from "./agent-context";
 import { reviewWorkAgentChange } from "./agent-consistency";
 
 type ArtifactRow = {
@@ -51,7 +51,8 @@ export class WorkAgentRepository {
           return source;
         });
         if (row.state !== "applied") context = this.context(task);
-      } catch {
+      } catch (error) {
+        if (!isWorkAgentSourceUnavailable(error)) throw error;
         this.invalidate(row.id); row = this.row(task)!; sources = [];
       }
     }

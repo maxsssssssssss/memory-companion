@@ -153,6 +153,7 @@ function TodoForm({
     <ProductDialog
       footer={(
         <div className={styles.dialogActions}>
+          {localError || error ? <p className={workStyles.formError} role="alert">{localError ?? error}</p> : null}
           <button className={workStyles.secondaryButton} disabled={saving} onClick={onClose} type="button">取消</button>
           <button className={workStyles.primaryButton} disabled={saving} form="work-todo-editor" type="submit">
             {saving ? "正在保存…" : mode === "edit" ? "保存修改" : "创建待办"}
@@ -225,7 +226,6 @@ function TodoForm({
         {mode === "edit" && todo?.origin === "meeting_finding" ? (
           api && <WorkTodoSource api={api} todo={todo}/>
         ) : null}
-        {localError || error ? <p className={workStyles.formError} role="alert">{localError ?? error}</p> : null}
       </form>
     </ProductDialog>
     </div>

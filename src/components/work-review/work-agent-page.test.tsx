@@ -1,6 +1,8 @@
 import {act,fireEvent,render,screen,waitFor,within,cleanup} from "@testing-library/react";
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {WorkAgentPage} from "./work-agent-page";
+import {ProjectReadingDialog} from "./work-project-evidence";
+import WorkProjectRoute from "@/app/work-review/projects/[projectId]/page";
 import type {WorkAgentProjectView,WorkAgentTaskView} from "@/lib/domain/work-agent";
 // P3 has its own actual-editor suite. Keep these P1/P2 fixtures scoped to their API.
 vi.mock("./work-preparation-panel",()=>{const reload=async()=>{};return {
@@ -8,6 +10,26 @@ vi.mock("./work-preparation-panel",()=>{const reload=async()=>{};return {
 };});
 async function showFacts(){fireEvent.click(await screen.findByRole("tab",{name:"工作脉络"}));}
 function openComparison(){fireEvent.click(screen.getByText(/^项目比较 · /,{selector:"summary"}));}
+
+function projectTranscript() {
+  const source = {
+    findingId: "finding_b", meetingId: "meeting_3", meetingTitle: "合成会议", meetingDate: "2026-10-27",
+    fingerprint: "a".repeat(64),
+    evidence: [{ segmentId: "segment_1", publicationId: "publication_1", text: "引用片段", startSeconds: 0, endSeconds: 20 }]
+  };
+  const transcript = "合成全文的定位片段";
+  const full = {
+    meeting: {
+      id: source.meetingId, title: source.meetingTitle, meetingDate: source.meetingDate,
+      sourceUploadId: "upload_1", version: 1, canonicalPublicationId: "publication_1",
+      ingestionStatus: "transcript_ready", analysisStatus: "review_ready", reviewStatus: "completed",
+      createdAt: "2026-10-27T08:00:00Z", updatedAt: "2026-10-27T08:00:00Z"
+    },
+    transcriptSegments: [{ id: "segment_1", uploadId: "upload_1", startSeconds: 0, endSeconds: 20, text: transcript }],
+    candidates: [], findings: [], speakerAliases: []
+  };
+  return {source,transcript,full};
+}
 
 afterEach(()=>{cleanup();history.replaceState(null,"","/");vi.unstubAllGlobals();});
 function view():WorkAgentProjectView {
@@ -26,6 +48,23 @@ function view():WorkAgentProjectView {
   return {project:{id:"project_1",name:"合成工单项目"},tasks:[task],threads:[],timeline:[],openLoops:[{id:"todo_2",kind:"todo",todoId:"todo_2",title:"供应商等待",status:"waiting",basis:"record",text:"供应商等待仍需核实",reasons:["等待记录尚未完成。"],sources:[],linkedTodos:[]}]};
 }
 describe("Work Agent actual confirmation page",()=>{
+  it("opens the requested project tab before the browser URL has changed", async () => {
+    history.replaceState(null, "", "/work-review/projects?section=review");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(view())));
+    const route = await WorkProjectRoute({ params: Promise.resolve({ projectId: "project_1" }),
+      searchParams: Promise.resolve({ section: "prepare" }) });
+    render(route);
+    expect(await screen.findByRole("tab", { name: "会前准备", selected: true })).toBeInTheDocument();
+  });
+
+  it("keeps the legacy preparation hash working on direct entry", async () => {
+    history.replaceState(null, "", "/work-review/projects/project_1#work-preparation");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(view())));
+    const route = await WorkProjectRoute({ params: Promise.resolve({ projectId: "project_1" }), searchParams: Promise.resolve({}) });
+    render(route);
+    expect(await screen.findByRole("tab", { name: "会前准备", selected: true })).toBeInTheDocument();
+  });
+
   it("expands dated facts and radar evidence, filters waiting work, and marks invalid history",async()=>{
     const data=view();data.tasks=[];
     const source={findingId:"finding_b",meetingId:"meeting_3",meetingTitle:"合成M3",meetingDate:"2026-10-27"};
@@ -72,6 +111,82 @@ describe("Work Agent actual confirmation page",()=>{
     page.rerender(<WorkAgentPage projectId="project_2"/>);await screen.findByText("另一个项目");
     await act(async()=>release(Response.json({source:{meetingTitle:"旧项目原文",meetingDate:"2026-10-27",body:"旧项目内容",evidence:[]}})));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();expect(screen.queryByText("旧项目内容")).not.toBeInTheDocument();
+  });
+  it("rechecks open project transcript on focus and distinguishes a read failure from lost access", async () => {
+    const {source,transcript,full} = projectTranscript();
+    let sourceStatus = 200;
+    let transcriptStatus = 200;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.includes("findingId=")) return sourceStatus === 200
+        ? Response.json({ source })
+        : Response.json({ error: "work_agent_source_changed" }, { status: sourceStatus });
+      if (url.includes("/meetings/")) return transcriptStatus === 200
+        ? Response.json(full)
+        : Response.json({ error: "internal_error" }, { status: transcriptStatus });
+      return Response.json(view());
+    }));
+    render(<WorkAgentPage projectId="project_1"/>);
+    await screen.findByText("合成工单项目");
+    openComparison();
+    fireEvent.click(screen.getAllByRole("button", { name: "查看原文 1" })[0]);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("button", { name: /查看上下文/ }));
+    expect(await within(dialog).findByText(transcript)).toBeInTheDocument();
+
+    transcriptStatus = 500;
+    source.fingerprint = "b".repeat(64);
+    fireEvent.focus(window);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("暂时无法读取");
+    expect(within(dialog).queryByText(transcript)).not.toBeInTheDocument();
+    transcriptStatus = 200;
+    fireEvent.click(within(dialog).getByRole("button", { name: "重新读取原文" }));
+    expect(await within(dialog).findByText(transcript)).toBeInTheDocument();
+
+    sourceStatus = 409;
+    fireEvent.focus(window);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("状态已变化");
+    expect(within(dialog).queryByText(transcript)).not.toBeInTheDocument();
+  });
+  it("revalidates a visible open transcript without a focus event and stops on close", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const {source,transcript,full} = projectTranscript();
+    let sourceReads = 0, fullReads = 0, revoked = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.includes("findingId=")) {
+        sourceReads++;
+        return revoked ? Response.json({error:"work_agent_source_changed"}, {status:409}) : Response.json({source});
+      }
+      fullReads++;
+      return Response.json(full);
+    }));
+    const props = {url:"/api/work-reviews/projects/project_1/agent", revision:0, onClose:vi.fn()};
+    try {
+      const page = render(<ProjectReadingDialog {...props} reading={{id:source.findingId, segment:"segment_1"}}/>);
+      const advance = (ms:number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      await advance(0);
+      const original = screen.getByText(transcript);
+      await advance(5000);
+      expect([sourceReads,fullReads]).toEqual([2,1]);
+      expect(screen.getByText(transcript)).toBe(original);
+
+      visibility.mockReturnValue("hidden");
+      await advance(5000);
+      expect([sourceReads,fullReads]).toEqual([2,1]);
+      visibility.mockReturnValue("visible");
+      revoked = true;
+      await advance(5000);
+      expect([sourceReads,fullReads]).toEqual([3,1]);
+      expect(screen.getByRole("alert")).toHaveTextContent("状态已变化");
+      expect(screen.queryByText(transcript)).not.toBeInTheDocument();
+
+      page.rerender(<ProjectReadingDialog {...props} reading={null}/>);
+      await advance(10000);
+      expect([sourceReads,fullReads]).toEqual([3,1]);
+    } finally {
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
   });
   it("shows old/new state, submits only selected items and requires a final confirmation",async()=>{
     let data=view();const writes:Record<string,unknown>[]=[];

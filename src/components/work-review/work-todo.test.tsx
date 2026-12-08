@@ -14,12 +14,34 @@ import { UpdateWorkTodoRequestSchema } from "@/lib/domain/work-todo";
 import { WorkReviewContext } from "./work-review-shell";
 import { WorkReviewToday } from "./work-review-today";
 import { WorkTodoDetail } from "./work-todo-detail";
+import { WorkTodoDialog } from "./work-todo-dialog";
 import { WorkTodoListPage } from "./work-todo-list";
 import { useWorkTodoEdit, workReviewLocalDay } from "./work-todo-utils";
 
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+});
+
+it("places a todo save error next to the save controls", () => {
+  const props = {
+    mode: "edit" as const,
+    onClose: vi.fn(),
+    onSubmit: vi.fn(),
+    open: true,
+    today: "2026-12-08",
+    todo: todo()
+  };
+  const { rerender } = render(<WorkTodoDialog {...props} />);
+  const editor = within(screen.getByRole("dialog", { name: "编辑待办" }));
+  expect(editor.queryByRole("alert")).toBeNull();
+
+  const error = "待办内容已保存，项目关联尚未确认保存。";
+  rerender(<WorkTodoDialog {...props} error={error} />);
+  const alert = editor.getByRole("alert");
+  const save = editor.getByRole("button", { name: "保存修改" });
+  expect(alert).toHaveTextContent(error);
+  expect(alert.closest("footer")).toContainElement(save);
 });
 
 function todo(overrides: Partial<WorkTodo> = {}): WorkTodo {
@@ -116,7 +138,7 @@ const featureFlags = {
   todoMeetingProjectionEnabled: true,
   uploadEnabled: true,
   verifierEnabled: true
-} as const;
+};
 
 function project(id: string, name: string): WorkProject {
   return {
@@ -161,13 +183,13 @@ function v2Methods(overrides: Partial<WorkReviewApi> = {}): Partial<WorkReviewAp
   };
 }
 
-function renderTodoListWithProjects(client: WorkReviewApi, today = false) {
+function renderTodoListWithProjects(client: WorkReviewApi, today = false, flags = featureFlags) {
   return render(
     <WorkReviewContext.Provider value={{
       api: client,
       capabilities: projectsEnabled,
       capabilitiesStatus: "ready",
-      featureFlags,
+      featureFlags: flags,
       refreshCapabilities: vi.fn(),
       user: { id: "account_1", email: "person@example.com", name: "Person" }
     }}>
@@ -236,7 +258,7 @@ describe("Work Review Todo UI", () => {
     const client = api({updateTodo,getTodo:vi.fn().mockResolvedValue(detail(winner))});
     const {result} = renderHook(() => useWorkTodoEdit(client,current));
     const draft = {...current,title:"我的草稿"};
-    await expect(result.current(draft)).rejects.toThrow();
+    await expect(result.current(draft)).rejects.toThrow("这条待办已在其他页面更新。已读取最新状态");
     await result.current(draft);
     expect(updateTodo.mock.calls[1][1]).toEqual({title:"我的草稿",expectedVersion:4,operationKey:expect.any(String)});
   });
@@ -284,6 +306,19 @@ describe("Work Review Todo UI", () => {
     fireEvent.click(await screen.findByRole("button", { name: "标题已修改" }));
     expect(await screen.findByRole("heading", { name: "标题已修改" })).toBeVisible();
   });
+  it.each([true, false])("keeps Today in the archive when Todo is disabled (upload %s)", (uploadEnabled) => {
+    const client = api();
+    renderTodoListWithProjects(client, true, { ...featureFlags, todoEnabled: false, uploadEnabled });
+
+    expect(screen.getByRole("heading", { name: "今天", level: 1 })).toBeVisible();
+    expect(screen.getByText("待办功能当前未开放。")).toBeVisible();
+    const upload = screen.queryByRole("link", { name: "上传会议录音" });
+    if (uploadEnabled) expect(upload).toHaveAttribute("href", "/work-review/meetings?upload=1");
+    else expect(upload).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "新建待办" })).not.toBeInTheDocument();
+    expect(client.listTodos).not.toHaveBeenCalled();
+  });
+
   it("keeps Today explicit and offers due or overdue work without auto-adding it", async () => {
     const today = workReviewLocalDay();
     const explicit = todo({ id: "wrt_today", title: "今天明确安排", myDayDate: today });

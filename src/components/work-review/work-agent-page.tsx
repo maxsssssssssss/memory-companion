@@ -14,15 +14,15 @@ import {projectRequest,useProjectRead} from "./work-project-read";
 import a from "./work-archive.module.css";
 import s from "./work-agent.module.css";
 
-type Props={projectId:string;meetingId?:string;prepareMeetingId?:string};
 type Section="prepare"|"review"|"history";
+type Props={projectId:string;meetingId?:string;prepareMeetingId?:string;initialSection?:Section};
 const indexes:Record<Section,string>={prepare:"会前准备",review:"会后核对",history:"工作脉络"};
 const running=(status:string)=>status==="running"||status==="ready";
-function locationFor(props:Props) {
+function locationFor(initialSection:Props["initialSection"],prepareMeetingId:Props["prepareMeetingId"]) {
   const url=typeof window==="undefined"?null:new URL(window.location.href);
-  const section=url?.searchParams.get("section");
+  const section=initialSection??url?.searchParams.get("section");
   const tab:Section=section && Object.hasOwn(indexes,section) ? section as Section :
-    props.prepareMeetingId || url?.hash==="#work-preparation" ? "prepare" :
+    prepareMeetingId || url?.hash==="#work-preparation" ? "prepare" :
     url?.hash==="#work-timeline"||url?.hash==="#work-radar"?"history":"review";
   return {tab,round:url?.searchParams.get("round")??"",prep:url?.searchParams.get("prep")??""};
 }
@@ -34,7 +34,7 @@ function remember(name:string,value:string) {
 }
 export function WorkAgentPage(props:Props) {return <ProjectArchive key={props.projectId} {...props}/>;}
 
-function ProjectArchive({projectId,meetingId,prepareMeetingId}:Props) {
+function ProjectArchive({projectId,meetingId,prepareMeetingId,initialSection}:Props) {
   const url="/api/work-reviews/projects/"+encodeURIComponent(projectId)+"/agent";
   const context=useContext(WorkReviewContext);
   const returnRef=context?.projectReturn, account=context?.user.id;
@@ -42,7 +42,7 @@ function ProjectArchive({projectId,meetingId,prepareMeetingId}:Props) {
     const last=returnRef?.current;
     return last?.account===account && last?.position.projectId===projectId && last.address===window.location.href ? last : null;
   });
-  const [entry]=useState(()=>locationFor({projectId,meetingId,prepareMeetingId}));
+  const [entry]=useState(()=>locationFor(initialSection,prepareMeetingId));
   const [tab,setTab]=useState<Section>(entry.tab), [round,setRound]=useState(entry.round);
   const [compareOpen,setCompareOpen]=useState(false);
   const [targetMeeting,setTargetMeeting]=useState(meetingId??"");
@@ -118,7 +118,12 @@ function ProjectArchive({projectId,meetingId,prepareMeetingId}:Props) {
   useEffect(()=>{if(!hasRunning)return;const t=setInterval(()=>void agent.reload(),1500);return()=>clearInterval(t);},[hasRunning,agent.reload]);
   useEffect(()=>{
     const focus=()=>{if(document.visibilityState!=="hidden"){void refresh();setRevision(n=>n+1);}};
-    window.addEventListener("focus",focus);return()=>window.removeEventListener("focus",focus);
+    window.addEventListener("focus",focus);
+    document.addEventListener("visibilitychange",focus);
+    return()=>{
+      window.removeEventListener("focus",focus);
+      document.removeEventListener("visibilitychange",focus);
+    };
   },[refresh]);
 
   function switchTo(next:Section, force=false){
@@ -215,7 +220,7 @@ function ProjectArchive({projectId,meetingId,prepareMeetingId}:Props) {
             {content[id]}</div></>
       }))}/>
     </div>
-    <ProjectReadingDialog url={url} reading={reading} onClose={closeReading}/>
+    <ProjectReadingDialog url={url} reading={reading} onClose={closeReading} revision={revision}/>
     <ArchivePresence open={!!retract}>{retract&&<ArchiveDialog open title="撤回错误关联" onClose={()=>{if(!busy)setRetract(null);}} footer={<button type="button" className={a.primary} disabled={busy} onClick={async()=>{if(await mutate({action:"retract",eventId:retract}))setRetract(null);}}>确认撤回关联</button>}>
       <p>保留撤回历史，当前状态转为待核实。原会议记录保持原样。</p>{writeError&&<p role="alert">{writeError}</p>}</ArchiveDialog>}</ArchivePresence>
   </main>;

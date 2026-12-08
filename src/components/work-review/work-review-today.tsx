@@ -57,6 +57,22 @@ function TodayRow({ todo, planned, busy, onOpen, onAction, recent }: Readonly<{
   </li>;
 }
 
+function TodayHeader({ today, uploadEnabled, onCreate }: Readonly<{
+  today: string;
+  uploadEnabled: boolean;
+  onCreate?: () => void;
+}>) {
+  return (
+    <header className={a.todayHead}>
+      <div className={a.headingRow}><h1>今天</h1><time dateTime={today}>{fullDayLabel(today)}</time></div>
+      <div className={a.actions}>
+        {onCreate && <button className={a.primary} onClick={onCreate} type="button"><ArchiveIcon name="plus" />新建待办</button>}
+        {uploadEnabled && <Link className={a.link} href="/work-review/meetings?upload=1"><ArchiveIcon name="upload" />上传会议录音</Link>}
+      </div>
+    </header>
+  );
+}
+
 export function WorkReviewToday({ api: apiOverride }: Readonly<{ api?: WorkReviewApi }> = {}) {
   const context = useContext(WorkReviewContext);
   const api = apiOverride ?? context?.api;
@@ -64,6 +80,30 @@ export function WorkReviewToday({ api: apiOverride }: Readonly<{ api?: WorkRevie
   const capabilities = context?.capabilities ?? DISABLED_WORK_REVIEW_CAPABILITIES;
   const projectsEnabled = capabilities.projects && Boolean(asWorkReviewV2Api(api));
   const today = useMemo(() => workReviewLocalDay(), []);
+  const uploadEnabled = context?.featureFlags.uploadEnabled !== false;
+
+  return (
+    <main className={a.page}>
+      {context?.featureFlags.todoEnabled === false ? (
+        <>
+          <TodayHeader today={today} uploadEnabled={uploadEnabled} />
+          <ArchiveFolder id="today-list-title" title="今天安排">
+            <p className={a.empty}>待办功能当前未开放。</p>
+          </ArchiveFolder>
+        </>
+      ) : (
+        <TodaySchedule api={api} projectsEnabled={projectsEnabled} today={today} uploadEnabled={uploadEnabled} />
+      )}
+    </main>
+  );
+}
+
+function TodaySchedule({ api, projectsEnabled, today, uploadEnabled }: Readonly<{
+  api: WorkReviewApi;
+  projectsEnabled: boolean;
+  today: string;
+  uploadEnabled: boolean;
+}>) {
   const [records, setRecords] = useState<{ today: WorkTodo[]; dueToday: WorkTodo[]; overdue: WorkTodo[] } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -162,14 +202,8 @@ export function WorkReviewToday({ api: apiOverride }: Readonly<{ api?: WorkRevie
       busy={busyTodoId === todo.id} recent={recent === todo.id} onOpen={setSelectedTodoId} onAction={mutate} />)}</ul>;
   }
   return (
-    <main className={a.page}>
-      <header className={a.todayHead}>
-        <div className={a.headingRow}><h1>今天</h1><time dateTime={today}>{fullDayLabel(today)}</time></div>
-        <div className={a.actions}>
-          <button className={a.primary} onClick={() => { setDialogError(null); setDialog({ mode:"create" }); }} type="button"><ArchiveIcon name="plus" />新建待办</button>
-          <Link className={a.link} href="/work-review/meetings?upload=1"><ArchiveIcon name="upload" />上传会议录音</Link>
-        </div>
-      </header>
+    <>
+      <TodayHeader today={today} uploadEnabled={uploadEnabled} onCreate={() => { setDialogError(null); setDialog({ mode:"create" }); }} />
       {loadError && <ProductState action={<button className={a.secondary} onClick={refresh} type="button">重新加载</button>} description={loadError} title="暂时无法更新今天安排" tone="error" />}
       <div className={a.columns}>
         <ArchiveFolder id="today-list-title" title="今天安排">
@@ -237,6 +271,6 @@ export function WorkReviewToday({ api: apiOverride }: Readonly<{ api?: WorkRevie
         open={Boolean(selectedTodoId)}
         todoId={selectedTodoId}
       />
-    </main>
+    </>
   );
 }

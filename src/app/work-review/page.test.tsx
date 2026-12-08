@@ -20,15 +20,9 @@ afterEach(() => {
   state.todoEnabled = false;
 });
 
-describe("WorkReviewPage Todo flag compatibility", () => {
-  it("keeps the existing WorkReviewHome when Todo is disabled", () => {
-    render(<WorkReviewPage />);
-    expect(screen.getByText("legacy-work-review-home")).toBeVisible();
-    expect(screen.queryByText("work-review-today")).not.toBeInTheDocument();
-  });
-
-  it("uses Today as the root only when Todo is enabled", () => {
-    state.todoEnabled = true;
+describe("WorkReviewPage", () => {
+  it.each([false, true])("uses Today with the Todo capability enabled = %s", (todoEnabled) => {
+    state.todoEnabled = todoEnabled;
     render(<WorkReviewPage />);
     expect(screen.getByText("work-review-today")).toBeVisible();
     expect(screen.queryByText("legacy-work-review-home")).not.toBeInTheDocument();

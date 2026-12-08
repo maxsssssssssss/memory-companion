@@ -95,16 +95,11 @@ export function usePreparationArchive(projectId:string, meetingId?:string, prepa
     drafts,mutate,reload,clearError:()=>setError(null)};
 }
 
-export function WorkPreparationPanel(props:PreparationProps) {
-  const model=usePreparationArchive(props.projectId,props.meetingId,props.prepareMeetingId);
-  return <PreparationMaterial {...props} model={model} side="both"/>;
-}
-
 export function PreparationMaterial({model,side,prepareMeetingId,onSource,onFollowUp,onSelect,archived=false}:PreparationProps & {
-  model:ReturnType<typeof usePreparationArchive>;side:"before"|"after"|"both";onSelect?:(id:string)=>void;archived?:boolean;
+  model:ReturnType<typeof usePreparationArchive>;side:"before"|"after";onSelect?:(id:string)=>void;archived?:boolean;
 }){
   const {data,error,busy,goal,setGoal,chosen,active,select,mutate,reload,linkMeeting,setLinkMeeting}=model;
-  const before=side!=="after", after=side!=="before";
+  const before=side==="before";
   const start=(newGoal=goal)=>mutate({mode:"prepare",goal:newGoal,...(prepareMeetingId?{meetingId:prepareMeetingId}:{})},"POST");
   const agendaTitle=(id:string)=>chosen?.agenda.find(a=>a.id===id)?.title??"议题";
   return <section aria-label={before?"会议准备":"会前会后对照材料"}>
@@ -115,7 +110,7 @@ export function PreparationMaterial({model,side,prepareMeetingId,onSource,onFoll
       <button className={styles.primaryButton} disabled={busy||!!active||archived||!goal.trim()} type="submit">生成会议准备</button></form></>}
     {error?<ProductState title="会议准备需要核对" description={error} tone="error" action={<button type="button" className={styles.secondaryButton} onClick={()=>void reload().then(model.clearError)}>重新读取</button>}/>:null}
     {!data&&!error?<ProductState title="正在读取会议准备…" tone="loading"/>:null}
-    {data?.tasks.filter(t=>!["ended","cancelled"].includes(t.status) && (side==="both" || (before ? t.mode==="prepare" : t.mode==="review"))).map(task=><div key={task.id} role="status"><p>{task.mode==="prepare"?"会前准备":"会后对照"} · {taskStates[task.status]}{task.message?` · ${task.message}`:""}</p><div className={local.actions}>
+    {data?.tasks.filter(t=>!["ended","cancelled"].includes(t.status) && t.mode===(before ? "prepare" : "review")).map(task=><div key={task.id} role="status"><p>{task.mode==="prepare"?"会前准备":"会后对照"} · {taskStates[task.status]}{task.message?` · ${task.message}`:""}</p><div className={local.actions}>
       {["ready","running"].includes(task.status)?<button className={styles.secondaryButton} type="button" disabled={busy} onClick={()=>void mutate({id:task.id,expectedVersion:task.version,action:"pause"})}>暂停整理</button>:null}
       {task.status==="paused"?<button className={styles.secondaryButton} type="button" disabled={busy} onClick={()=>void mutate({id:task.id,expectedVersion:task.version,action:"resume"})}>继续原整理</button>:null}
       {task.status==="needs_attention"||task.status==="running"?<button className={styles.secondaryButton} type="button" disabled={busy} onClick={()=>void mutate({id:task.id,expectedVersion:task.version,action:"inspect"})}>检查已保存结果</button>:null}
@@ -151,7 +146,7 @@ export function PreparationMaterial({model,side,prepareMeetingId,onSource,onFoll
         <><p>是否将这场会议与之前的会议准备关联？仅列出当前项目已明确关联的会议。</p><label>选择实际会议<select value={linkMeeting} onChange={e=>setLinkMeeting(e.target.value)}><option value="">请选择会议</option>{data?.meetings.map(m=><option value={m.id} key={m.id}>{m.title} · {m.meetingDate}{m.reviewed?" · 已核对":" · 尚未完成核对"}</option>)}</select></label>
         <button className={styles.secondaryButton} type="button" disabled={busy||chosen.status==="draft"||!linkMeeting} onClick={()=>void mutate({id:chosen.id,expectedVersion:chosen.version,action:"link",meetingId:linkMeeting})}>确认关联会议</button></>}
       </>}
-      {after && <><p className={local.notice}>{chosen.meetingTitle ?? "尚未关联实际会议"} · 准备版本 {chosen.version} · {states[chosen.status]}</p>
+      {!before && <><p className={local.notice}>{chosen.meetingTitle ?? "尚未关联实际会议"} · 准备版本 {chosen.version} · {states[chosen.status]}</p>
       {chosen.sourceInvalid && <p role="alert">部分原始来源已失效，请重新核对。</p>}
       {["awaiting_review","reviewed"].includes(chosen.status)&&!chosen.review && <p role="status">此前对照依据已失效，请重新核对。</p>}
       {chosen.meetingId&&chosen.meetingAvailable&&chosen.status!=="draft"?<div className={local.actions}>

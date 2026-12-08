@@ -3,7 +3,7 @@ import type { AgentTask } from "@/lib/domain/agent";
 import { WorkAgendaItem, WorkPreparationDraft, WorkPreparationGeneration, WorkPreparationReview, type WorkAgendaSuggestion, type WorkPreparation, type WorkPreparationBinding,
   type WorkPreparationContext, WORK_PREPARATION_SCENARIO } from "@/lib/domain/work-preparation";
 import { AgentFailure } from "@/lib/server/agent/types";
-import { readWorkAgentContext, readWorkAgentSource, requireWorkAgentProject, workAgentHash, workAgentTodoInScope } from "./agent-context";
+import { isWorkAgentSourceUnavailable, readWorkAgentContext, readWorkAgentSource, requireWorkAgentProject, workAgentHash, workAgentTodoInScope } from "./agent-context";
 import { readWorkPreparationContext, workPreparationAgendaFacts } from "./preparation-context";
 import { WorkReviewRepository } from "./repository";
 import { WorkProjectRepository } from "./project-repository";
@@ -36,7 +36,15 @@ export class WorkPreparationRepository {
     if(reviewed&&meeting.reviewStatus!=="completed")changed("请先完成整场会议核对。");return meeting;
   }
   private validBindings(accountId:string,projectId:string,bindings:WorkPreparationBinding[]){
-    return bindings.map(b=>{try{const source=readWorkAgentSource(this.database,accountId,projectId,b.findingId);return source.fingerprint===b.fingerprint?source:null;}catch{return null;}});
+    return bindings.map(binding=>{
+      try {
+        const source=readWorkAgentSource(this.database,accountId,projectId,binding.findingId);
+        return source.fingerprint===binding.fingerprint?source:null;
+      } catch(error) {
+        if(!isWorkAgentSourceUnavailable(error))throw error;
+        return null;
+      }
+    });
   }
   read(accountId:string,projectId:string,id:string,context?:WorkPreparationContext):WorkPreparation {
     const row=this.row(accountId,projectId,id),bindings=JSON.parse(row.bindings_json) as WorkPreparationBinding[];
@@ -49,7 +57,11 @@ export class WorkPreparationRepository {
     const storedAgenda=JSON.parse(row.agenda_json) as WorkPreparation["agenda"];
     const sourceInvalid=invalidIds.size>0||storedAgenda.some(a=>a.todoIds.some(id=>!validTodos.has(id)));
     let meetingTitle:string|null=null,meetingDate:string|null=null,meetingAvailable=!row.meeting_id;
-    if(row.meeting_id)try{const m=this.meeting(accountId,projectId,row.meeting_id);meetingTitle=m.title;meetingDate=m.meetingDate;meetingAvailable=true;}catch{/* Retain the user's link; never infer a replacement. */}
+    if(row.meeting_id)try{const m=this.meeting(accountId,projectId,row.meeting_id);meetingTitle=m.title;meetingDate=m.meetingDate;meetingAvailable=true;}
+    catch(error){
+      if(!isWorkAgentSourceUnavailable(error))throw error;
+      // Retain the user's link when the meeting is unavailable.
+    }
     let review=decode<SavedReview>(row.review_json);
     if(review){
       const evidence=this.validBindings(accountId,projectId,review.bindings);
@@ -57,7 +69,10 @@ export class WorkPreparationRepository {
       else {
         sources.push(...evidence.filter(s=>s!==null));
         try{review.stale=readWorkAgentContext(this.database,accountId,projectId,row.meeting_id!).fingerprint!==review.contextFingerprint;}
-        catch{review.stale=true;}
+        catch(error){
+          if(!isWorkAgentSourceUnavailable(error))throw error;
+          review.stale=true;
+        }
       }
     }
     const agenda=storedAgenda.map(stored=>{

@@ -230,6 +230,48 @@ describe("Work Weekly QA", () => {
     expect(verifier).not.toHaveBeenCalled();
   });
 
+  it.each([WORK_WEEKLY_TEST_REFS.meeting, "work:project:project_a"])(
+    "keeps project and meeting context out of QA citation authority: %s", async (contextRef) => {
+      const snapshot = workWeeklyTestSnapshot();
+      const project = { id: "project_a", name: "发布项目", status: "active" as const, version: 1 };
+      const projectRef = "work:project:project_a";
+      snapshot.scope = { ...snapshot.scope, scopeKind: "project", projectId: project.id };
+      snapshot.projects.push(project);
+      snapshot.meetings[0]!.projects.push(project);
+      snapshot.todos[0]!.projects.push(project);
+      snapshot.identities.push({
+        sourceRef: projectRef, sourceKind: "project", sourceId: project.id, version: project.version,
+        digest: null, publicationId: null, segmentId: null, included: true
+      });
+      snapshot.allowlistedSourceRefs.push(projectRef);
+      const question = "本周项目决定和待办是什么？";
+      const sourcePack = buildWorkWeeklyQaSourcePack({ accountId: snapshot.accountId, weeklyReviewId: "weekly_a", snapshot, question });
+      const refs = [WORK_WEEKLY_TEST_REFS.decision, contextRef];
+      const answerer = createStructuredWorkWeeklyQaAnswerer({
+        profile: workWeeklyProfile("qa_answerer"),
+        requestStructuredJson: async () => ({
+          status: "answered", answer: "", relevantSourceRefs: refs,
+          claims: [{ id: "decision", text: "采用方案 B", claimType: "decision", sourceRefs: refs }]
+        })
+      });
+      const verify = vi.fn();
+
+      await expect(answerWorkWeeklyQuestion({
+        accountId: snapshot.accountId, weeklyReviewId: "weekly_a", snapshot, question, answerer,
+        verifier: { profile: workWeeklyProfile("qa_verifier"), verify }
+      })).rejects.toMatchObject({ code: "weekly_qa_source_not_allowlisted", stage: "answerer" });
+      expect(verify).not.toHaveBeenCalled();
+      expect(sourcePack.allowlistedSourceRefs).toEqual(expect.arrayContaining([
+        WORK_WEEKLY_TEST_REFS.decision, WORK_WEEKLY_TEST_REFS.evidenceDecision,
+        WORK_WEEKLY_TEST_REFS.todo, WORK_WEEKLY_TEST_REFS.todoCompleted
+      ]));
+      expect(sourcePack.allowlistedSourceRefs).not.toContain(contextRef);
+      expect(sourcePack.units.find((unit) => unit.primarySourceRef === WORK_WEEKLY_TEST_REFS.decision)?.value)
+        .toMatchObject({ meeting: { title: snapshot.meetings[0]!.title, projects: [project] } });
+      expect(JSON.stringify(sourcePack.units)).not.toContain(contextRef);
+    }
+  );
+
   it("rejects Provider quote fields instead of treating model text as a citation", async () => {
     const verifier = vi.fn();
     const answerer = createStructuredWorkWeeklyQaAnswerer({

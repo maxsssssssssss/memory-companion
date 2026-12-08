@@ -174,7 +174,9 @@ function CandidateEditor({
   const [body, setBody] = useState(candidate.body);
   const [kind, setKind] = useState(editor.kind);
   const [owner, setOwner] = useState(candidate.candidateOwner ?? "");
-  const [dueAt, setDueAt] = useState(candidate.dueAt?.slice(0, 10) ?? "");
+  const originalDueAt = candidate.dueAt ?? null;
+  const originalDueDate = originalDueAt?.slice(0, 10) ?? "";
+  const [dueDate, setDueDate] = useState(originalDueDate);
   const [finality, setFinality] = useState<string>(candidate.decisionFinality ?? "");
   const [basis, setBasis] = useState<string>(candidate.actionBasis ?? "");
   const [saving, setSaving] = useState(false);
@@ -184,6 +186,7 @@ function CandidateEditor({
     if (saving) return;
     setSaving(true);
     try {
+      const editedDueAt = dueDate === originalDueDate ? originalDueAt : dueDateToIso(dueDate);
       const snapshot = {
         title: title.trim(),
         body: body.trim(),
@@ -191,7 +194,7 @@ function CandidateEditor({
           ...(kind === "decision" && finality ? { decisionFinality:finality } : {}),
           ...(kind === "action_item" && basis ? { actionBasis:basis } : {}),
           candidateOwner: kind === "commitment" || kind === "action_item" ? owner.trim() || null : null,
-          dueAt: kind === "commitment" || kind === "action_item" ? dueDateToIso(dueAt) : null
+          dueAt: kind === "commitment" || kind === "action_item" ? editedDueAt : null
         })
       };
       const review: WorkCandidateReviewDraft = kind === editor.candidate.kind
@@ -239,7 +242,7 @@ function CandidateEditor({
         {kind === "commitment" || kind === "action_item" ? (
           <div className={styles.editorColumns}>
             <label><span>候选负责人</span><input autoComplete="off" name="candidateOwner" onChange={(event) => setOwner(event.target.value)} value={owner} /></label>
-            <label><span>候选截止日期</span><input autoComplete="off" name="candidateDueAt" onChange={(event) => setDueAt(event.target.value)} type="date" value={dueAt} /></label>
+            <label><span>候选截止日期</span><input autoComplete="off" name="candidateDueAt" onChange={(event) => setDueDate(event.target.value)} type="date" value={dueDate} /></label>
           </div>
         ) : null}
 
@@ -829,7 +832,7 @@ function WorkMeetingProjectEditor({
       ) : null}
       {agentEnabled ? <div><h3>会议准备与会后对照</h3><p>{meeting.projects?.length ? "选择本次处理的项目，可准备本会议，或关联此前保存的准备材料。" : "先明确关联项目，才能使用项目会议准备。"}</p>
         {(meeting.projects ?? []).map(project => <Link className={styles.secondaryButton} key={`preparation-${project.id}`}
-          href={`/work-review/projects/${encodeURIComponent(project.id)}?${meeting.reviewStatus === "completed" ? "meeting" : "prepareMeeting"}=${encodeURIComponent(meeting.id)}#work-preparation`}>
+          href={`/work-review/projects/${encodeURIComponent(project.id)}?${meeting.reviewStatus === "completed" ? "meeting" : "prepareMeeting"}=${encodeURIComponent(meeting.id)}&section=prepare`}>
           {meeting.reviewStatus === "completed" ? "关联会议准备" : "准备本会议"} · {project.name}
         </Link>)}</div> : null}
       <WorkProjectPicker

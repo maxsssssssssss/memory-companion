@@ -92,7 +92,10 @@ export function useWorkTodoEdit(api: WorkReviewApi, todo: WorkTodo | null) {
           if (draft.projectIds === undefined || draft.projectIds.every(id => session.current.projects?.some(p => p.id === id)) && draft.projectIds.length === (session.current.projects?.length ?? 0)) return;
         }
       }
-      const reason = error instanceof WorkReviewApiError ? error.message : "请求结果暂时无法确认，请重试。";
+      let reason = "请求结果暂时无法确认，请重试。";
+      if (error instanceof WorkReviewApiError) {
+        reason = error.code === "version_conflict" ? "这条待办已在其他页面更新。" : error.message;
+      }
       const prefix = projectFailure && session.fieldsSaved ? "待办内容已保存，项目关联尚未确认保存。" : projectFailure ? "项目关联尚未确认保存。" : "";
       const recovery = session.refreshRequired ? "未能读取最新状态，请重试。" : "已读取最新状态，请确认表单内容后再保存。";
       throw new WorkTodoEditError(`${prefix}${reason}${recovery}`, { cause: error });

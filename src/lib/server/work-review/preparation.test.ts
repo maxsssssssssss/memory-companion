@@ -11,6 +11,7 @@ import {WorkPreparationRepository} from "./preparation-repository";
 import {openWorkPreparationRuntime,startWorkPreparation,readWorkPreparations,confirmWorkPreparation} from "./preparation-service";
 import {openWorkAgentRuntime,readWorkAgentProject} from "./agent-service";
 import {WorkAgentRepository} from "./agent-repository";
+import {WorkReviewRepository} from "./repository";
 import {AgentFailure} from "@/lib/server/agent/types";
 import {AgentStore} from "@/lib/server/agent/store";
 import {WorkAgendaItem,WorkPreparationGeneration,type WorkPreparation} from "@/lib/domain/work-preparation";
@@ -104,6 +105,18 @@ describe("P3 formal repositories + shared Runtime",{timeout:30000},()=>{
     p=save(p,agenda);const newer=await generate("只准备最重要的三项");
     expect(newer.id).not.toBe(p.id);expect(repo.read(f.accountId,f.project.id,p.id).agenda).toEqual(p.agenda);
     expect(readWorkPreparations(db,f.accountId,f.project.id).preparations).toHaveLength(2);
+  });
+  it("preserves the saved agenda and its source snapshot after a temporary read failure", async () => {
+    const preparation = save(await generate());
+    const read = () => repo.read(f.accountId, f.project.id, preparation.id);
+    const before = read();
+    expect(before.snapshot).not.toBeNull();
+    const error = Object.assign(new Error("database temporarily busy"), { code: "SQLITE_BUSY" });
+    const readPublication = vi.spyOn(WorkReviewRepository.prototype, "readCanonicalPublication");
+    readPublication.mockImplementationOnce(() => { throw error; });
+
+    expect(read).toThrow(error);
+    expect(read()).toEqual({ ...before, statusAsOf: expect.any(String) });
   });
   it("keeps edited plans but invalidates source summaries and cannot reopen A after source unlink",async()=>{
     let p=save(await generate());const agenda=p.agenda.map(a=>{const {userEdited:_,sourceInvalid:__,...r}=a;return {...r,question:"我保存的讨论重点"};});p=save(p,agenda);

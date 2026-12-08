@@ -15,8 +15,8 @@ const ITEMS = [
 
 export function WorkReviewNav({ projectsEnabled, todoEnabled, weeklyEnabled }: Readonly<{ projectsEnabled: boolean; todoEnabled: boolean; weeklyEnabled: boolean }>) {
   const pathname = usePathname();
-  const items = ITEMS.filter((item) => item.label === "会议"
-    || (item.label === "待办" || item.label === "今天") && todoEnabled
+  const items = ITEMS.filter((item) => item.label === "今天" || item.label === "会议"
+    || item.label === "待办" && todoEnabled
     || item.label === "项目" && projectsEnabled
     || item.label === "周回顾" && weeklyEnabled);
   return (

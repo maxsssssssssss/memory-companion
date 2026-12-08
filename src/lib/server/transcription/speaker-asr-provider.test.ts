@@ -393,10 +393,14 @@ describe("speaker-asr transcription provider", () => {
     });
   });
 
-  it("keeps an unmatched Daily Reflection sentence unassigned without changing its timestamps", async () => {
+  it.each([
+    "daily_reflection_capability",
+    "work_review_capability"
+  ] as const)("keeps a sentence spanning two speakers unassigned under %s without changing its timestamps", async (audioAccessPolicy) => {
     process.env.SPEAKER_ASR_BASE_URL = "http://speaker-asr.test:8300";
     process.env.SPEAKER_ASR_AUDIO_BASE_URL = "https://daydiary.example.com";
     process.env.DAILY_REFLECTION_AUDIO_CAPABILITY_SECRET = capabilitySecret;
+    process.env.WORK_REVIEW_AUDIO_CAPABILITY_SECRET = capabilitySecret;
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({
       code: 0,
       data: {
@@ -429,7 +433,7 @@ describe("speaker-asr transcription provider", () => {
     };
 
     const transcript = await speakerAsrChunkTranscriptionAdapter.transcribeChunk({
-      chunk, userId: "user_1", audioAccessPolicy: "daily_reflection_capability",
+      chunk, userId: "user_1", audioAccessPolicy,
       signal: new AbortController().signal
     });
 

@@ -1269,6 +1269,28 @@ describe("Work Review Weekly UI", () => {
     await waitFor(() => expect(clearWeeklyQa).toHaveBeenCalledWith("wrw_1", expect.objectContaining({ expectedVersion: 4 }), expect.any(AbortSignal)));
   });
 
+  it("labels the shown historical fragment of a partially answered question", async () => {
+    const text = "另有一条12月7日的独立记录：林宁承诺负责部署杉木发布版本，截止2026年12月9日18:00，当时部署尚未完成。";
+    const messages = [
+      qaMessage({ id: "wrqm_partial", text, answerStatus: "partially_answered" }),
+      qaMessage({ id: "wrqm_hidden_partial", text: "已失效的片段", answerStatus: "partially_answered",
+        invalidatedAt: "2026-12-08T07:20:00.000Z" }),
+      qaMessage({ id: "wrqm_complete", text: "另一条完整回答" })
+    ];
+    const getWeeklyQa = vi.fn<WorkReviewV2CoreApi["getWeeklyQa"]>().mockResolvedValue({ thread: thread(), messages });
+    renderWeekly(api({ getWeeklyQa }));
+    await screen.findByText("有效概览");
+    fireEvent.click(screen.getByRole("button", { name: "问问本周" }));
+
+    const fragment = await screen.findByText(text);
+    const partial = within(fragment.closest("li")!);
+    expect(partial.getByText("部分回答")).toBeVisible();
+    expect(partial.getByRole("button", { name: "来源 1" })).toBeVisible();
+    expect(screen.getAllByText("部分回答")).toHaveLength(1);
+    expect(screen.queryByText("已失效的片段")).not.toBeInTheDocument();
+    expect(within(screen.getByText("另一条完整回答").closest("li")!).getByText("本周回答")).toBeVisible();
+  });
+
   it("gates old QA immediately while a new URL scope is loading", async () => {
     const oldReview = review();
     let rejectNextScope!: (reason: unknown) => void;
