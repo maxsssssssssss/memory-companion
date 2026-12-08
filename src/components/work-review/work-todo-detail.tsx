@@ -1,17 +1,19 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 
-import { ProductDialog, ProductEvidence, ProductState } from "@/components/product-system/product-primitives";
+import { ProductState } from "@/components/product-system/product-primitives";
+import { ArchiveInteractive, ArchivePresence, ArchiveDialog as ProductDialog } from "./work-archive";
 import {
+  isDefinitiveWorkReviewApiError,
   WorkReviewApiError,
   type WorkReviewApi,
   type WorkTodo,
-  type WorkTodoDetailResponse,
-  type WorkTodoSourceResponse
+  type WorkTodoDetailResponse
 } from "@/lib/client/work-review-api";
 
-import { formatEvidenceTime } from "./work-review-shared";
+import { WorkTodoSource } from "./work-todo-source";
+import d from "./work-directory.module.css";
 import { WorkProjectBadges } from "./work-project-picker";
 import workStyles from "./work-review.module.css";
 import styles from "./work-todo.module.css";
@@ -29,33 +31,38 @@ function formatDateTime(value: string) {
   return new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
 }
 
-export function WorkTodoDetail({
-  api,
-  onChanged,
-  onClose,
-  onEdit,
-  open,
-  todoId
-}: Readonly<{
+type DetailProps = Readonly<{
   api: WorkReviewApi;
   onChanged: () => void;
   onClose: () => void;
   onEdit?: (todo: WorkTodo) => void;
   open: boolean;
   todoId: string | null;
-}>) {
+}>;
+export function WorkTodoDetail(props: DetailProps) {
+  return <ArchivePresence open={props.open && Boolean(props.todoId)}><TodoDetail key={props.todoId} {...props} open /></ArchivePresence>;
+}
+function TodoDetail({
+  api,
+  onChanged,
+  onClose,
+  onEdit,
+  open,
+  todoId
+}: DetailProps) {
   const [detail, setDetail] = useState<WorkTodoDetailResponse | null>(null);
-  const [source, setSource] = useState<WorkTodoSourceResponse | null>(null);
-  const [mode, setMode] = useState<"detail" | "source" | "delete">("detail");
+  const interactive = useContext(ArchiveInteractive);
+  const [attempt, setAttempt] = useState(0);
+  const [mode, setMode] = useState<"detail" | "delete">("detail");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const deleting = useRef(false);
   const deleteKeyRef = useRef(workTodoOperationKey("delete-todo"));
 
   useEffect(() => {
-    if (!open || !todoId) return;
+    if (!open || !todoId || !interactive) return;
     const controller = new AbortController();
     setDetail(null);
-    setSource(null);
     setMode("detail");
     setError(null);
     deleteKeyRef.current = workTodoOperationKey("delete-todo");
@@ -66,22 +73,7 @@ export function WorkTodoDetail({
       setError(detailError(loadError));
     });
     return () => controller.abort();
-  }, [api, open, todoId]);
-
-  const showSource = async () => {
-    if (!todoId || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const next = await api.getTodoSource(todoId);
-      setSource(next);
-      setMode("source");
-    } catch (loadError) {
-      setError(detailError(loadError));
-    } finally {
-      setBusy(false);
-    }
-  };
+  }, [api, attempt, interactive, open, todoId]);
 
   const footer = mode === "delete" ? (
     <div className={styles.dialogActions}>
@@ -90,7 +82,8 @@ export function WorkTodoDetail({
         className={workStyles.dangerButton}
         disabled={busy || !detail}
         onClick={() => {
-          if (!detail || busy) return;
+          if (!detail || deleting.current) return;
+          deleting.current = true;
           setBusy(true);
           setError(null);
           void api.deleteTodo(detail.todo.id, {
@@ -99,15 +92,21 @@ export function WorkTodoDetail({
           }).then(() => {
             onChanged();
             onClose();
-          }).catch((deleteError: unknown) => setError(detailError(deleteError))).finally(() => setBusy(false));
+          }).catch(async (deleteError: unknown) => {
+            if (!isDefinitiveWorkReviewApiError(deleteError) || deleteError instanceof WorkReviewApiError && deleteError.status === 409) {
+              try {
+                const latest = await api.getTodo(detail.todo.id);
+                setDetail(latest);
+                if (latest.todo.version !== detail.todo.version) deleteKeyRef.current = workTodoOperationKey("delete-todo");
+              } catch (readError) {
+                if (readError instanceof WorkReviewApiError && readError.status === 404) { onChanged(); onClose(); return; }
+              }
+            }
+            setError(detailError(deleteError));
+          }).finally(() => {deleting.current = false; setBusy(false);});
         }}
         type="button"
       >{busy ? "正在删除…" : "确认删除待办"}</button>
-    </div>
-  ) : mode === "source" ? (
-    <div className={styles.dialogActions}>
-      <button className={workStyles.secondaryButton} onClick={() => setMode("detail")} type="button">返回待办详情</button>
-      <button className={workStyles.primaryButton} onClick={onClose} type="button">关闭</button>
     </div>
   ) : (
     <div className={styles.dialogActions}>
@@ -118,39 +117,15 @@ export function WorkTodoDetail({
   );
 
   return (
-    <ProductDialog footer={footer} onClose={onClose} open={open} title={mode === "source" ? "会议来源" : mode === "delete" ? "删除待办" : "待办详情"}>
+    <div className={d.sheet}><ProductDialog footer={footer} onClose={() => { if (!busy) onClose(); }} open={open} title={mode === "delete" ? "删除待办" : "待办详情"}>
       {error ? <p className={workStyles.formError} role="alert">{error}</p> : null}
       {mode === "delete" ? (
         <div className={styles.deleteTodoCopy}>
           <p>删除只会移除这条待办，不会删除来源会议、会议结果或会议转写。</p>
           <strong>{detail?.todo.title}</strong>
         </div>
-      ) : mode === "source" ? (
-        source ? (
-          <div className={styles.sourceQuickView}>
-            {source.sourceChanged ? <p className={styles.sourceChanged}>来源会议结果后来被修改。当前待办没有自动改变。</p> : null}
-            <dl className={styles.detailGrid}>
-              <div><dt>来源会议</dt><dd>{source.meeting.title}</dd></div>
-              <div><dt>会议日期</dt><dd><time dateTime={source.meeting.meetingDate}>{source.meeting.meetingDate}</time></dd></div>
-              <div><dt>来源类型</dt><dd>{source.finding.kind === "commitment" ? "明确承诺" : "行动事项"}</dd></div>
-            </dl>
-            <section className={styles.findingSource} aria-labelledby="todo-source-finding-title">
-              <h3 id="todo-source-finding-title">{source.finding.title}</h3>
-              <p>{source.finding.body}</p>
-            </section>
-            <div className={styles.sourceEvidenceList}>
-              {source.evidenceContexts.map((evidence, index) => (
-                <ProductEvidence key={`${evidence.publicationId}:${evidence.segmentId}`} label={`${evidence.isDirectEvidence ? "会议原文" : "前后文"} ${index + 1}/${source.evidenceContexts.length}`} meta={formatEvidenceTime(evidence.startSeconds, evidence.endSeconds)}>
-                  {evidence.displaySpeakerLabel ? <span className={styles.sourceSpeaker}>{evidence.displaySpeakerLabel}</span> : null}
-                  {evidence.text}
-                </ProductEvidence>
-              ))}
-            </div>
-            <p className={styles.integrityNote}>这里显示的是当前会议原文；待办中的编辑值不会冒充会议原话。</p>
-          </div>
-        ) : <ProductState title="正在读取会议来源…" tone="loading" />
       ) : detail ? (
-        <div className={styles.todoDetail}>
+        <div className={styles.todoDetail} data-todo-detail>
           <header><h3>{detail.todo.title}</h3><span data-status={detail.todo.status}>{detail.todo.status === "completed" ? "已完成" : "进行中"}</span></header>
           <WorkProjectBadges projects={detail.todo.projects ?? []} />
           <dl className={styles.detailGrid}>
@@ -166,7 +141,7 @@ export function WorkTodoDetail({
           {detail.source.state === "detached" ? <p className={styles.detachedSource}>原来源会议已删除</p> : null}
           {detail.source.state === "missing" ? <p className={styles.detachedSource}>来源会议当前不可用</p> : null}
           {detail.source.meeting ? (
-            <section className={styles.todoSourceSummary}>
+            <section className={styles.todoSourceSummary} data-source-summary>
               <h4>来源会议</h4>
               <p>{detail.source.meeting.title} · {detail.source.meeting.meetingDate}</p>
               {detail.todo.sourceOriginalDueExpression || detail.todo.sourceOriginalDueAt ? (
@@ -174,15 +149,11 @@ export function WorkTodoDetail({
                   detail.todo.sourceOriginalDueAt ? formatWorkTodoSourceDateTime(detail.todo.sourceOriginalDueAt) : null
                 )}</p>
               ) : null}
-              {detail.todo.currentDueDate ? <p>当前计划日期：{formatWorkTodoDate(detail.todo.currentDueDate)}</p> : null}
-              {detail.source.sourceChanged ? <p className={styles.sourceChanged}>来源后来被修改；当前待办没有自动改变。</p> : null}
-              <button className={workStyles.secondaryButton} disabled={busy} onClick={() => void showSource()} type="button">
-                {detail.source.sourceChanged ? "查看最新来源" : "查看会议原文"}
-              </button>
+              <WorkTodoSource api={api} todo={detail.todo} changed={detail.source.sourceChanged} />
             </section>
           ) : null}
         </div>
-      ) : <ProductState description={error ?? undefined} title={error ? "待办详情没有加载完成" : "正在读取待办详情…"} tone={error ? "error" : "loading"} />}
-    </ProductDialog>
+      ) : <ProductState action={error ? <button className={workStyles.secondaryButton} onClick={() => setAttempt(n => n+1)}>重新读取</button> : undefined} description={error ?? undefined} title={error ? "待办详情没有加载完成" : "正在读取待办详情…"} tone={error ? "error" : "loading"} />}
+    </ProductDialog></div>
   );
 }

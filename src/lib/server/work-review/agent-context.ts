@@ -4,22 +4,33 @@ import type { WorkAgentContext, WorkAgentSource, WorkThreadView } from "@/lib/do
 import { WorkMeetingCandidateStructuredDataSchema } from "@/lib/domain/work-review";
 import type { WorkTodo } from "@/lib/domain/work-todo";
 import { AgentFailure } from "@/lib/server/agent/types";
-import { WorkProjectRepository } from "./project-repository";
-import { WorkReviewRepository } from "./repository";
+import { WorkProjectNotFoundError, WorkProjectRepository } from "./project-repository";
+import { WorkReviewNotFoundError, WorkReviewRepository } from "./repository";
 import { WorkTodoRepository } from "./todo-repository";
 
 export function workAgentHash(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 export function workAgentId(value: unknown) { return `wra_${workAgentHash(value).slice(0,40)}`; }
+export function isWorkAgentSourceUnavailable(error: unknown) {
+  return error instanceof WorkReviewNotFoundError ||
+    (error instanceof AgentFailure && (error.code === "source_changed" || error.code === "forbidden"));
+}
 export function requireWorkAgentProject(db: Database.Database, accountId: string, projectId: string) {
   try { return new WorkProjectRepository(db).getProject(accountId, projectId); }
-  catch { throw new AgentFailure("forbidden", "项目不存在或无权访问。"); }
+  catch (error) {
+    if (!(error instanceof WorkProjectNotFoundError)) throw error;
+    throw new AgentFailure("forbidden", "项目不存在或无权访问。");
+  }
 }
 export function workAgentTodoInScope(db: Database.Database, accountId: string, projectId: string, todo: WorkTodo, meetingIds: Set<string>) {
   if (!todo.sourceMeetingId) return true; // Manual or deliberately detached Todo remains its own authority.
   if (!meetingIds.has(todo.sourceMeetingId) || !todo.sourceFindingId) return false;
-  try { readWorkAgentSource(db,accountId,projectId,todo.sourceFindingId); return true; } catch { return false; }
+  try { readWorkAgentSource(db,accountId,projectId,todo.sourceFindingId); return true; }
+  catch (error) {
+    if (!isWorkAgentSourceUnavailable(error)) throw error;
+    return false;
+  }
 }
 /** Only user-confirmed Findings and their direct canonical evidence. Never candidates or old summaries. */
 export function readWorkAgentSource(db: Database.Database, accountId: string, projectId: string, findingId: string): WorkAgentSource {
@@ -77,7 +88,10 @@ export function readWorkThreads(db: Database.Database, accountId: string, projec
           const source = readWorkAgentSource(db, accountId, projectId, binding.finding_id);
           if (source.fingerprint !== binding.fingerprint) { valid = false; break; }
           sources.push(source);
-        } catch { valid = false; break; }
+        } catch (error) {
+          if (!isWorkAgentSourceUnavailable(error)) throw error;
+          valid = false; break;
+        }
       }
       if (valid && row.todo_id) {
         const linked = db.prepare(`SELECT 1 FROM wr_todos t JOIN wr_todo_projects p ON p.todo_id=t.id AND p.account_id=t.account_id
@@ -137,7 +151,11 @@ export function readWorkAgentContext(db: Database.Database, accountId: string, p
     readMeetings.add(meeting.id);
     for (const finding of meetings.listFindings(accountId, meeting.id)) {
       let source: WorkAgentSource;
-      try { source = readWorkAgentSource(db, accountId, projectId, finding.id); } catch { continue; }
+      try { source = readWorkAgentSource(db, accountId, projectId, finding.id); }
+      catch (error) {
+        if (!isWorkAgentSourceUnavailable(error)) throw error;
+        continue;
+      }
       const size = JSON.stringify(source).length;
       if (sources.length >= 60 || chars + size > 18_000) continue;
       sources.push(source); chars += size;

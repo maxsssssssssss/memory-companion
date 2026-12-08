@@ -9,6 +9,7 @@ import {openWorkReviewDatabase} from "./db";
 import {seedWorkAgentCase} from "./agent-test-fixture";
 import {openWorkAgentRuntime,startWorkAgent,readWorkAgentProject} from "./agent-service";
 import {WorkAgentRepository} from "./agent-repository";
+import {WorkReviewRepository} from "./repository";
 import {readWorkThreads,readWorkAgentContext} from "./agent-context";
 import {AgentFailure} from "@/lib/server/agent/types";
 import {migrateWorkReviewSchema} from "./schema";
@@ -58,6 +59,29 @@ describe("Work Agent P1 real repository/runtime acceptance",{timeout:20_000},()=
     expect(view.threads.find(t=>t.id===thread.id)?.state).toBe("unknown");
     expect(view.openLoops.some(l=>l.kind==="question"&&l.text.includes("日志保留期限"))).toBe(false);
     expect(view.openLoops.find(l=>l.threadId===thread.id)?.kind).toBe("uncertain");
+  });
+  it("keeps the approved relation and comparison on a temporary source read failure", async () => {
+    const task = await approve(await select(await runner.runtime.advance(fixture.accountId, start(1).id), ["record_logs"]));
+    const repo = new WorkAgentRepository(db);
+    const readThreads = () => readWorkThreads(db, fixture.accountId, fixture.project.id);
+    const threads = readThreads();
+    const artifact = repo.read(task);
+    expect(threads[0].events[0].valid).toBe(true);
+    expect(artifact?.state).toBe("applied");
+
+    const error = Object.assign(new Error("database temporarily busy"), { code: "SQLITE_BUSY" });
+    const readPublication = vi.spyOn(WorkReviewRepository.prototype, "readCanonicalPublication");
+    try {
+      readPublication.mockImplementationOnce(() => { throw error; });
+      expect(readThreads).toThrow(error);
+      expect(readThreads()).toEqual(threads);
+
+      readPublication.mockImplementationOnce(() => { throw error; });
+      expect(() => repo.read(task)).toThrow(error);
+      expect(repo.read(task)).toEqual(artifact);
+    } finally {
+      readPublication.mockRestore();
+    }
   });
   it("runs M2 then M3: fixed selection, atomic Todo reuse, timeline, reopen and repeated approval",async()=>{
     let m2=await runner.runtime.advance(fixture.accountId,start(1).id);

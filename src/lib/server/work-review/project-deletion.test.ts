@@ -23,9 +23,12 @@ beforeEach(() => {
 });
 afterEach(() => db.close());
 
-function archivedProject() {
-  const project = projects.createProject({ accountId, name: "Archived project", operationKey: "create" }).project;
-  return projects.updateProject({ accountId, projectId: project.id, operationKey: "archive",
+function createProject() {
+  return projects.createProject({ accountId, name: "Archived project", operationKey: "create" }).project;
+}
+
+function archiveProject(projectId: string) {
+  return projects.updateProject({ accountId, projectId, operationKey: "archive",
     expectedVersion: 0, status: "archived" }).project;
 }
 
@@ -44,13 +47,14 @@ function snapshot(projectId: string | null = null) {
 
 describe("archived project deletion", () => {
   it("unlinks only the deleted project, preserves resources and makes repeat deletion harmless", () => {
-    const project = archivedProject();
+    const { id: projectId } = createProject();
     const other = projects.createProject({ accountId, name: "Keep", operationKey: "other" }).project;
-    const todo = createTodo([project.id, other.id]);
+    const todo = createTodo([projectId, other.id]);
     const meetings = new WorkReviewRepository(db, { now: () => now });
     const meeting = meetings.reserveMeeting({ accountId, idempotencyKey: "upload", operationKey: "upload",
       contentHash: "a".repeat(64), sourceUploadId: "upload", meetingDate: "2026-09-03",
-      projectIds: [project.id] }).meeting;
+      projectIds: [projectId] }).meeting;
+    const project = archiveProject(projectId);
     const todoEvents = db.prepare("SELECT * FROM wr_todo_events").all();
     const beforeTodo = todos.getTodo(accountId, todo.id);
     const beforeMeeting = db.prepare("SELECT * FROM wr_meetings WHERE id = ?").get(meeting.id);
@@ -69,7 +73,7 @@ describe("archived project deletion", () => {
   });
 
   it("requires the owning account, the current version and archived status", () => {
-    const project = archivedProject();
+    const project = archiveProject(createProject().id);
     const request = { accountId, projectId: project.id, expectedVersion: project.version };
     expect(() => projects.deleteProject({ ...request, accountId: "account_b" })).toThrow("project_not_found");
     expect(() => projects.deleteProject({ ...request, expectedVersion: 0 })).toThrow("version_conflict");
@@ -80,11 +84,14 @@ describe("archived project deletion", () => {
   });
 
   it("blocks stale create, restore, association replay and new links without resurrection", () => {
-    const project = archivedProject();
+    const { id: projectId } = createProject();
     const todo = createTodo([]);
-    const link = { accountId, todoId: todo.id, projectIds: [project.id],
+    const link = { accountId, todoId: todo.id, projectIds: [projectId],
       operationKey: "link", expectedVersion: todo.version };
     projects.setTodoProjects(link);
+    const project = archiveProject(projectId);
+    expect(projects.listTodoProjects(accountId, todo.id).map((item) => item.id)).toEqual([projectId]);
+    expect(() => createTodo([projectId], "archived-todo")).toThrow("work_project_not_found");
     projects.deleteProject({ accountId, projectId: project.id, expectedVersion: project.version });
     expect(() => projects.getProject(accountId, project.id)).toThrow("project_not_found");
     expect(() => projects.createProject({ accountId, name: "Archived project", operationKey: "create" }))
@@ -104,8 +111,9 @@ describe("archived project deletion", () => {
   });
 
   it("rolls back link cleanup and versions if deletion fails inside the transaction", () => {
-    const project = archivedProject();
-    const todo = createTodo([project.id]);
+    const { id: projectId } = createProject();
+    const todo = createTodo([projectId]);
+    const project = archiveProject(projectId);
     db.exec(`CREATE TRIGGER fail_project_delete BEFORE UPDATE OF deleted_at ON wr_projects
       BEGIN SELECT RAISE(ABORT, 'injected_failure'); END;`);
     expect(() => projects.deleteProject({ accountId, projectId: project.id, expectedVersion: project.version }))
@@ -116,8 +124,9 @@ describe("archived project deletion", () => {
   });
 
   it("preserves an existing v8 database when applying the idempotent migration", () => {
-    const project = archivedProject();
-    const todo = createTodo([project.id]);
+    const { id: projectId } = createProject();
+    const todo = createTodo([projectId]);
+    const project = archiveProject(projectId);
     // Reconstruct V8, removing later dependencies before dropping its column.
     const triggers=db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND (name LIKE 'wr_work_agent_%' OR name LIKE 'wr_preparation_%')").all() as {name:string}[];
     for(const {name} of triggers)db.exec(`DROP TRIGGER ${name}`);
@@ -133,7 +142,7 @@ describe("archived project deletion", () => {
   });
 
   it("supersedes even an empty project-scoped run and rejects its late publication", () => {
-    const project = archivedProject();
+    const project = archiveProject(createProject().id);
     const source = snapshot(project.id);
     const weekly = new WorkWeeklyRepository(db, { now: () => now });
     const queued = weekly.queueGeneration({ accountId, snapshot: source,
@@ -149,8 +158,9 @@ describe("archived project deletion", () => {
   });
 
   it("keeps published Weekly text and source records while cancelling pending QA", () => {
-    const project = archivedProject();
-    createTodo([project.id]);
+    const { id: projectId } = createProject();
+    createTodo([projectId]);
+    const project = archiveProject(projectId);
     const source = snapshot();
     const weekly = new WorkWeeklyRepository(db, { now: () => now });
     const queued = weekly.queueGeneration({ accountId, snapshot: source, operationKey: "weekly",

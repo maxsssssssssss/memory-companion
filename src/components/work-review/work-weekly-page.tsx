@@ -3,19 +3,18 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
-  type ChangeEvent,
   type MutableRefObject,
   type MouseEvent,
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
 } from "react";
 
 import {
-  ProductDialog,
-  ProductState,
-  ProductTabs
+  ProductState
 } from "@/components/product-system/product-primitives";
 import { ProductPopover } from "@/components/product-system/product-popover";
 import {
@@ -38,7 +37,9 @@ import type {
 
 import { useWorkReview } from "./work-review-shell";
 import { asWorkReviewV2Api, workReviewOperationKey } from "./work-review-v2";
-import { WorkWeeklySourceDialog } from "./work-weekly-source-dialog";
+import { ArchiveIcon } from "./work-archive";
+import { WeeklySheet } from "./work-weekly-sheet";
+import { WorkWeeklySourceDialog, WeeklyInlineSources } from "./work-weekly-source-dialog";
 import { useWeeklyQaDisplayText } from "./work-weekly-qa-display";
 import styles from "./work-weekly.module.css";
 
@@ -110,10 +111,14 @@ function weekRangeLabel(weekStart: string) {
   const end = workWeeklyShiftWeek(weekStart, 1);
   const endDate = new Date(`${end}T00:00:00.000Z`);
   endDate.setUTCDate(endDate.getUTCDate() - 1);
-  return `${weekStart} 至 ${endDate.toISOString().slice(0, 10)}`;
+  const endKey = endDate.toISOString().slice(0,10);
+  const year = weekStart.slice(0,4);
+  return year + " / " + weekStart.slice(5).replace("-", ".") + "—"
+    + (year === endKey.slice(0,4) ? "" : endKey.slice(0,4) + " / ") + endKey.slice(5).replace("-", ".");
 }
 
 function actionError(error: unknown) {
+  if (error instanceof WorkReviewApiError && error.code === "partial_reorder") return "第一项顺序已保存，相邻条目未能调换。请载入最新顺序。";
   if (error instanceof WorkReviewApiError && error.code === "version_conflict") {
     return "内容已在其他页面更新。请载入最新状态后再继续。";
   }
@@ -173,12 +178,6 @@ function SourceSummary({ scope, summary }: Readonly<{
     <section aria-label="来源覆盖范围" className={styles.sourceSummary}>
       <details className={styles.sourceDetails}>
         <summary>
-          <span className={styles.sourceMetrics}>
-            <span>会议 <b>{summary.meetingCount}</b></span>
-            <span>待办 <b>{summary.todoCount}</b></span>
-            <span>项目 <b>{summary.projectCount}</b></span>
-            {scope ? <span className={styles.sourceCutoff}>截至 {scope.observedThrough}</span> : null}
-          </span>
           <span className={styles.disclosureLabel}>来源详情<ChevronDown /></span>
         </summary>
         <div className={styles.sourceDetailsBody}>
@@ -203,7 +202,8 @@ function SourceSummary({ scope, summary }: Readonly<{
             {summary.includedTodoEventCount} 条待办变化与 {summary.includedEvidenceCount} 条原话证据。
             {summary.historyCompleteness === "legacy_limited" ? " 部分旧待办的周内历史有限。" : " 待办历史覆盖完整。"}
           </p>
-            </div>
+          <p className={styles.coverageDetail}>来源核对仅检查原始记录是否支持相关表述，不保证内容质量或决定已最终确认；AI 建议不代表承诺。</p>
+        </div>
       </details>
       {summary.truncated ? (
         <p className={styles.capacityWarning} role="status">
@@ -226,25 +226,15 @@ function focusMenuTrigger(event: MouseEvent<HTMLButtonElement>) {
   if (trigger instanceof HTMLButtonElement) trigger.focus();
 }
 
-function SourceButtons({
-  compact = false,
-  onOpenSource,
-  sourceRefs
-}: Readonly<{
-  compact?: boolean;
-  onOpenSource: (sourceRef: string) => void;
-  sourceRefs: readonly string[];
-}>) {
-  if (sourceRefs.length === 0) return null;
-  if (compact && sourceRefs.length > 1) {
-    return (
-      <ProductPopover className={styles.actionPopover} label={`查看本条全部来源（${sourceRefs.length}）`} panelClassName={`${styles.actionMenu} ${styles.sourceMenu}`} trigger={<>来源 {sourceRefs.length}<ChevronDown /></>} triggerClassName={styles.textButton}>
-        {sourceRefs.map((sourceRef, index) => (
-          <button data-product-popover-close="true" key={sourceRef} onClick={(event) => { focusMenuTrigger(event); onOpenSource(sourceRef); }} type="button">来源 {index + 1}</button>
-        ))}
-      </ProductPopover>
-    );
-  }
+function WeeklyIcon({name}:{name:"edit"|"copy"|"more"}) {
+  return <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round">
+    {name==="edit"?<path d="m4 16 12-12 4 4L8 20l-5 1zM14 6l4 4"/>:name==="copy"?<><rect x="7" y="6" width="13" height="15" rx="2"/><path d="M16 6V3H4v14h3"/></>:
+      [4,12,20].map(x=><circle key={x} cx={x} cy="12" r="1.4" fill="currentColor" stroke="none"/>)}
+  </svg>;
+}
+
+function SourceButtons({onOpenSource,sourceRefs}:Readonly<{onOpenSource:(ref:string)=>void;sourceRefs:readonly string[]}>) {
+  if (!sourceRefs.length) return null;
   return (
     <div aria-label="本条来源" className={styles.sourceButtons}>
       {sourceRefs.map((sourceRef, index) => (
@@ -256,6 +246,34 @@ function SourceButtons({
   );
 }
 
+// Feedback belongs to the acknowledged operation and its visible report.
+function useTransientReceipt(scope: string | null) {
+  const [receipt, setReceipt] = useState<{ scope: string; text: string } | null>(null);
+  const publish = useCallback((text: string | null) => {
+    setReceipt(text && scope ? { scope, text } : null);
+  }, [scope]);
+  useLayoutEffect(() => { setReceipt(null); }, [scope]);
+  useEffect(() => {
+    if (!receipt) return;
+    const timer = window.setTimeout(() => setReceipt(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [receipt]);
+  return [receipt?.scope === scope ? receipt?.text : undefined, publish] as const;
+}
+
+const messageClock = new Intl.DateTimeFormat("zh-CN", {
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+});
+
+function MessageTime({ timestamp }: { timestamp: string }) {
+  const date = new Date(timestamp);
+  const clock = messageClock.format(date);
+  return <details className={styles.messageTime}>
+    <summary aria-label={"消息时间，" + clock + "，查看详细时间"}><time dateTime={timestamp}>{clock}</time></summary>
+    <time dateTime={timestamp}>{date.toLocaleString("zh-CN")}</time>
+  </details>;
+}
+
 type QaController = Readonly<{
   busy: boolean;
   clear: () => Promise<void>;
@@ -264,6 +282,7 @@ type QaController = Readonly<{
   loadState: LoadState;
   messages: WorkWeeklyQaMessage[];
   notice: string | null;
+  resultReceipt: string | undefined;
   pending: boolean;
   refreshing: boolean;
   reload: () => void;
@@ -286,7 +305,8 @@ function useWeeklyQa({
   const [loadState, setLoadState] = useState<LoadState>("idle");
   const [thread, setThread] = useState<WorkWeeklyQaThread | null>(null);
   const [messages, setMessages] = useState<WorkWeeklyQaMessage[]>([]);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraftText] = useState("");
+  const drafts = useRef(new Map<string,string>());
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -302,11 +322,17 @@ function useWeeklyQa({
   const skipInitialReadRef = useRef(false);
   const reviewId = review?.deletedAt ? null : review?.id ?? null;
 
+  const [resultReceipt, publishResult] = useTransientReceipt(active ? reviewId : null);
+
+  const setDraft = (value:string) => {
+    if (reviewId) { if (value) drafts.current.set(reviewId,value); else drafts.current.delete(reviewId); }
+    setDraftText(value);
+  };
   useEffect(() => {
     setLoadState("idle");
     setThread(null);
     setMessages([]);
-    setDraft("");
+    setDraftText(reviewId ? drafts.current.get(reviewId) ?? "" : "");
     setBusy(false);
     setPending(false);
     setRefreshing(false);
@@ -394,7 +420,7 @@ function useWeeklyQa({
           : null;
         if (correspondingAnswer?.role === "assistant" && correspondingAnswer.answerStatus !== null) {
           questionRef.current = null;
-          setNotice("这轮问答结果已更新。");
+          publishResult("结果已更新");
           finish();
           return;
         }
@@ -432,7 +458,7 @@ function useWeeklyQa({
     else if (!questionRef.current) finish();
     skipInitialReadRef.current = false;
     return stop;
-  }, [active, api, attempt, busy, enabled, reviewId, visible]);
+  }, [active, api, attempt, busy, enabled, publishResult, reviewId, visible]);
 
   const submit = async () => {
     if (!api || !reviewId || !review || mutationRef.current || busy || pending || messages.at(-1)?.role === "user" || !draft.trim()) return;
@@ -442,6 +468,7 @@ function useWeeklyQa({
     setError(null);
     setReadError(null);
     setNotice(null);
+    publishResult(null);
     stopReadRef.current();
     const controller = new AbortController();
     mutationRef.current = controller;
@@ -465,7 +492,7 @@ function useWeeklyQa({
       setAttempt((value) => value + 1);
     } catch (nextError) {
       if (controller.signal.aborted) return;
-      skipInitialReadRef.current = true;
+      skipInitialReadRef.current = isDefinitiveWorkReviewApiError(nextError);
       settleOperation(operationKeysRef, logicalKey, nextError);
       setError(actionError(nextError));
     } finally {
@@ -483,6 +510,7 @@ function useWeeklyQa({
     setError(null);
     setReadError(null);
     setNotice(null);
+    publishResult(null);
     stopReadRef.current();
     const controller = new AbortController();
     mutationRef.current = controller;
@@ -497,7 +525,7 @@ function useWeeklyQa({
       setMessages([]);
       setThread(null);
       questionRef.current = null;
-      setNotice("问答记录已清空；周回顾、会议、待办和 Evidence 没有改变。");
+      setNotice("本周回顾的问答记录已清空。");
       setAttempt((value) => value + 1);
     } catch (nextError) {
       if (controller.signal.aborted) return;
@@ -519,6 +547,7 @@ function useWeeklyQa({
     loadState,
     messages,
     notice,
+    resultReceipt,
     pending,
     refreshing,
     reload: () => {
@@ -527,6 +556,7 @@ function useWeeklyQa({
       skipInitialReadRef.current = false;
       setReadError(null);
       setNotice(null);
+      publishResult(null);
       setAttempt((value) => value + 1);
     },
     setDraft,
@@ -557,6 +587,7 @@ function WeeklyQaPanel({
   verifierEnabled: boolean;
 }>) {
   const [confirmClear, setConfirmClear] = useState(false);
+  const composing = useRef(false);
   const displayText = useWeeklyQaDisplayText(api, review, qa.thread?.id, qa.messages,
     enabled && verifierEnabled && !loading && !scopeLoadError);
   if (!enabled) {
@@ -582,20 +613,14 @@ function WeeklyQaPanel({
   const trailingQuestion = qa.messages.at(-1)?.role === "user" && !qa.pending;
   return (
     <section className={styles.qaPanel}>
+      <div className={styles.qaReading}>
       <header className={styles.qaHeader}>
-        <div>
-          <h2>问问本周</h2>
-          <p>问题只在当前周和当前项目范围内查找 Work 来源；历史回答不会成为下一轮 Evidence。</p>
-        </div>
-        {qa.thread && qa.messages.length > 0 ? (
-          <button className={styles.tertiaryButton} disabled={qa.busy} onClick={() => setConfirmClear(true)} type="button">清空记录</button>
-        ) : null}
+        <span className={styles.qaReceipt} role="status" aria-atomic="true">{!qa.error && qa.resultReceipt}</span>
+        <button aria-busy={qa.refreshing} className={styles.textButton} disabled={qa.busy || qa.refreshing} onClick={qa.reload} type="button">更新结果</button>
+        {qa.thread && qa.messages.length > 0 && <button className={styles.textButton} disabled={qa.busy} onClick={() => setConfirmClear(true)} type="button">清空记录</button>}
       </header>
-
-      <button aria-busy={qa.refreshing} className={styles.secondaryButton} disabled={qa.busy || qa.refreshing} onClick={qa.reload} type="button">更新结果</button>
-
       {!verifierEnabled ? (
-        <p className={styles.verifierNotice} role="status">QA 核验暂不可用。自由文本回答已隐藏，页面只保留服务端返回的来源入口。</p>
+        <p className={styles.verifierNotice} role="status">回答核验暂不可用，当前只显示可核对的来源。</p>
       ) : null}
       {review.status !== "ready" ? (
         <p className={styles.verifierNotice} role="status">
@@ -612,16 +637,19 @@ function WeeklyQaPanel({
             const basedOnOldSnapshot = message.sourceSnapshotDigest !== review.sourceSnapshotDigest;
             const suppressAssistantText = message.role === "assistant"
               && (!verifierEnabled || invalidated || message.verifierProfile === null);
+            const showsPartialAnswer = message.role === "assistant" && !suppressAssistantText
+              && message.answerStatus === "partially_answered" && Boolean(message.text?.trim());
+            const messageLabel = message.role === "user" ? "你" : showsPartialAnswer ? "部分回答" : "本周回答";
             return (
               <li data-role={message.role} key={message.id}>
-                <header><span>{message.role === "user" ? "你" : "本周回答"}</span><time>{new Date(message.createdAt).toLocaleString("zh-CN")}</time></header>
+                <header><span>{messageLabel}</span><MessageTime timestamp={message.createdAt}/></header>
                 {basedOnOldSnapshot ? <p className={styles.oldSnapshotNotice}>基于旧的数据版本</p> : null}
                 {message.role === "assistant" && message.answerStatus === "insufficient_evidence" ? (
                   <p>在本周已确认的工作记录中，没有找到足够依据回答这个问题。</p>
                 ) : message.role === "assistant" && message.answerStatus === "failed" ? (
                   <p>这轮回答没有完成。当前记录中没有可展示的回答正文。</p>
                 ) : suppressAssistantText ? (
-                  <p>{invalidated ? "这条回答引用的来源已经失效，正文已隐藏。" : "回答正文需要通过 Weekly QA Verifier 后才会显示。"}</p>
+                  <p>{invalidated ? "这条回答引用的来源已经失效，正文已隐藏。" : "回答正文需核对后显示。"}</p>
                 ) : (
                   <p>{message.text === null ? "回答尚未返回。" : displayText(message)}</p>
                 )}
@@ -631,7 +659,7 @@ function WeeklyQaPanel({
           })}
         </ol>
       ) : (
-        <ProductState description="可以从一个具体问题开始；系统不会使用互联网、其他周或其他产品的内容补造答案。" title="还没有问答记录" tone="empty" />
+        <h3 className={styles.qaEmpty}>还没有问答记录</h3>
       )}
       {trailingQuestion ? <p className={styles.pendingBoundary}>尚未收到这轮问题的最终结果。点击“更新结果”查询已有任务，不会重新提交问题。</p> : null}
       {qa.pending ? <p className={styles.pendingBoundary} role="status">正在等待问答结果，每5秒查询一次，本轮最多90秒。</p> : null}
@@ -639,23 +667,31 @@ function WeeklyQaPanel({
       <div className={styles.promptSuggestions} aria-label="建议问题">
         {QA_PROMPTS.map((prompt) => <button disabled={!canAsk || qa.busy || qa.pending} key={prompt} onClick={() => qa.setDraft(prompt)} type="button">{prompt}</button>)}
       </div>
-      <form className={styles.qaComposer} onSubmit={(event) => { event.preventDefault(); void qa.submit(); }}>
+      </div>
+      <form className={styles.qaComposer} onSubmit={(event) => { event.preventDefault(); if (!composing.current) void qa.submit(); }}>
         <label htmlFor="work-weekly-question">继续问这一周</label>
         <textarea
           disabled={!canAsk || qa.busy || qa.pending}
           id="work-weekly-question"
+          onCompositionStart={()=>{composing.current=true;}}
+          onCompositionEnd={()=>{composing.current=false;}}
+          onKeyDown={event=>{
+            if(event.key==="Enter" && !event.shiftKey && !event.nativeEvent.isComposing && !composing.current && event.nativeEvent.keyCode!==229) {
+              event.preventDefault(); event.currentTarget.form?.requestSubmit();
+            }
+          }}
           maxLength={8_000}
           onChange={(event) => qa.setDraft(event.currentTarget.value)}
           placeholder={canAsk ? "例如：哪些事项仍在等待他人？" : "当前状态暂不能提问"}
           value={qa.draft}
         />
         <div>
-          <p>只使用当前周、当前范围和当前有效 Work Evidence。</p>
+
           <button className={styles.primaryButton} disabled={!canAsk || qa.busy || qa.pending || trailingQuestion || !qa.draft.trim()} type="submit">{qa.busy ? "正在提交…" : "发送问题"}</button>
         </div>
       </form>
 
-      <ProductDialog
+      <WeeklySheet
         footer={(
           <>
             <button className={styles.secondaryButton} onClick={() => setConfirmClear(false)} type="button">取消</button>
@@ -666,8 +702,8 @@ function WeeklyQaPanel({
         open={confirmClear}
         title="清空这份周回顾的问答记录？"
       >
-        <p className={styles.dialogCopy}>只会清空当前周回顾的问答消息。周回顾、会议、待办、项目与 Evidence 都不会删除。</p>
-      </ProductDialog>
+        <p className={styles.dialogCopy}>将删除这份周回顾中的问题与回答。其他周和项目范围的问答会保留。</p>
+      </WeeklySheet>
     </section>
   );
 }
@@ -727,11 +763,48 @@ function WorkWeeklyScopePage() {
   const detailRequestRef = useRef<AbortController | null>(null);
   const scopeKey = `${weekStart}:${timeZone ?? "pending"}:${scopeKind}:${projectId ?? "none"}`;
 
+  const [saveReceipt, publishSave] = useTransientReceipt(scopeKey);
+  const [deleteTarget,setDeleteTarget] = useState<WorkWeeklyReviewItem|null>(null);
+  const [generationUncertain,setGenerationUncertain] = useState(false);
+  const [checkedUnknown,setCheckedUnknown] = useState(false);
+  const paperBody = useRef<HTMLDivElement>(null);
+  const previousHeight = useRef(0);
+  const previousSlips = useRef<number[]>([]);
+  const scopeAbort = useRef(new AbortController());
+  const writing = useRef(false);
+  const recovery = useRef<null|(()=>Promise<void>)>(null);
+  useLayoutEffect(()=>{
+    const session = new AbortController();
+    scopeAbort.current=session;
+    writing.current=false; recovery.current=null;
+    setEditingId(null); setNoteOpen(false); setNoteText(""); setNoteSection("overview");
+    setActiveSourceRef(null); setConfirmAction(null); setDeleteTarget(null);
+    setGenerationUncertain(false); setCheckedUnknown(false);
+    return ()=>{session.abort();detailRequestRef.current?.abort();};
+  },[scopeKey]);
+  useLayoutEffect(()=>{
+    if (loadState!=="ready" || loadedScopeKey!==scopeKey || !paperBody.current) return;
+    const body=paperBody.current;
+    const measure = () => {
+      previousHeight.current = body.getBoundingClientRect().height;
+      previousSlips.current = Array.from(body.querySelectorAll("[data-section]"),
+        section => section.getBoundingClientRect().height);
+    };
+    measure();
+    if (typeof ResizeObserver==="undefined") return;
+    const observer=new ResizeObserver(measure);
+    observer.observe(body);
+    return ()=>observer.disconnect();
+  },[scopeKey,loadState,loadedScopeKey]);
+  const focusRow=(id:string)=>{requestAnimationFrame(()=>{
+    document.getElementById("weekly-edit-"+id)?.focus({preventScroll:true});
+  });};
+
   useEffect(() => {
     setTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   }, []);
 
-  useEffect(() => () => detailRequestRef.current?.abort(), [scopeKey]);
+
 
   const canonicalHref = useMemo(() => {
     const query = new URLSearchParams({ weekStart, scope: scopeKind });
@@ -788,6 +861,7 @@ function WorkWeeklyScopePage() {
       setProjects(nextProjects);
       setLoadedScopeKey(scopeKey);
       setLoadState("ready");
+      setGenerationUncertain(false);
       setPollStep(0);
       setPollFailures(0);
     }).catch((nextError: unknown) => {
@@ -840,11 +914,17 @@ function WorkWeeklyScopePage() {
   const updateUrl = (nextWeekStart: string, nextScope: WorkWeeklyScopeKind, nextProjectId: string | null) => {
     const query = new URLSearchParams({ weekStart: nextWeekStart, scope: nextScope });
     if (nextScope === "project" && nextProjectId) query.set("projectId", nextProjectId);
-    router.push(`${pathname}?${query.toString()}`);
+    // These filters only change this client page. Commit the URL in the same
+    // interaction so a refresh or Back uses the range the user just selected.
+    const href = `${pathname}?${query.toString()}`;
+    if (href !== window.location.pathname + window.location.search) {
+      window.history.pushState(null, "", href);
+    }
   };
 
   const generate = async () => {
-    if (!v2Api || !timeZone || busyAction) return;
+    if (!v2Api || !timeZone || busyAction || writing.current || generationUncertain) return;
+    writing.current=true;
     const logicalKey = `weekly-generate:${weekStart}:${scopeKind}:${projectId ?? "none"}:${review?.version ?? "new"}`;
     setBusyAction("generate");
     setError(null);
@@ -873,13 +953,15 @@ function WorkWeeklyScopePage() {
       setLatestGeneration(null);
       setPollStep(0);
       setPollFailures(0);
-      setNotice("已提交生成；个人补充独立保留。页面会自动检查状态，等待较久时每 30 秒检查一次。");
+      setNotice("生成请求已提交。");
+      setCheckedUnknown(false);
     } catch (nextError) {
       if (controller.signal.aborted) return;
+      if (!isDefinitiveWorkReviewApiError(nextError)) setGenerationUncertain(true);
       settleOperation(operationKeysRef, logicalKey, nextError);
       setError(actionError(nextError));
     } finally {
-      if (!controller.signal.aborted) setBusyAction(null);
+      if (!controller.signal.aborted) {writing.current=false; setBusyAction(null);}
     }
   };
 
@@ -903,6 +985,7 @@ function WorkWeeklyScopePage() {
       setDisplayedGeneration(response.displayedGeneration ?? null);
       setPollStep(0);
       setPollFailures(0);
+      setGenerationUncertain(false); setCheckedUnknown(true);
       setNotice("已载入服务端最新状态。");
     } catch (nextError) {
       if (controller.signal.aborted) return;
@@ -912,159 +995,89 @@ function WorkWeeklyScopePage() {
     }
   };
 
-  const mutateItem = async (
-    item: WorkWeeklyReviewItem,
-    change: { text?: string; hidden?: boolean; sortOrder?: number },
-    successMessage: string
-  ) => {
-    if (!v2Api || !review || busyAction) return null;
-    const logicalKey = `weekly-item:${review.id}:${item.id}:${item.version}:${JSON.stringify(change)}`;
-    setBusyAction(`item:${item.id}`);
-    setError(null);
-    setNotice(null);
-    try {
-      const next = await v2Api.updateWeeklyItem(review.id, item.id, {
-        ...change,
-        expectedVersion: item.version,
-        operationKey: keyForOperation(operationKeysRef, logicalKey, "weekly-item")
-      });
-      settleOperation(operationKeysRef, logicalKey);
-      const response = await v2Api.getWeeklyReviewDetail(review.id);
-      setReview(response.review);
-      setItems(response.items);
-      setSourceSummary(response.sourceSummary);
-      setLatestGeneration(response.latestGeneration ?? null);
-      setDisplayedGeneration(response.displayedGeneration ?? null);
-      setNotice(successMessage);
-      return response.items.find((candidate) => candidate.id === next.id) ?? next;
-    } catch (nextError) {
-      settleOperation(operationKeysRef, logicalKey, nextError);
-      setError(actionError(nextError));
-      return null;
-    } finally {
-      setBusyAction(null);
-    }
+  // Keep the receipt and the readback as separate steps. A failed read after a
+  // successful write retries GET only. A lost receipt reuses the original
+  // operation key, expected version and payload on explicit recovery.
+  const commit = async (label: string, request: () => Promise<unknown>, success: () => void) => {
+    if (!review || !v2Api || writing.current || recovery.current) return;
+    const owner = scopeAbort.current;
+    const id = review.id;
+    let acknowledged = false;
+    const run = async () => {
+      if (owner.signal.aborted || writing.current) return;
+      writing.current = true;
+      setBusyAction(label);
+      setError(null);
+      setNotice(null);
+      publishSave(null);
+      recovery.current = null;
+      try {
+        if (!acknowledged) { await request(); acknowledged = true; }
+        if (owner.signal.aborted) return;
+        const detail = await v2Api.getWeeklyReviewDetail(id);
+        if (owner.signal.aborted) return;
+        applyScopeResponse(detail);
+        success();
+      } catch (failure) {
+        if (owner.signal.aborted) return;
+        if (acknowledged || !isDefinitiveWorkReviewApiError(failure)) {
+          recovery.current = run;
+          setError(acknowledged ? "修改已提交，最新内容暂时未能读回。" : "尚未收到保存回执，请核对本次提交。");
+        } else {
+          setError(actionError(failure));
+        }
+      } finally {
+        if (!owner.signal.aborted) { writing.current=false; setBusyAction(null); }
+      }
+    };
+    await run();
   };
 
-  const reorderItem = async (item: WorkWeeklyReviewItem, direction: -1 | 1) => {
-    const peers = items.filter((candidate) => (
-      candidate.section === item.section
-      && visibleItem(candidate)
-      && (capabilities.weeklyVerifier || candidate.origin === "user_note")
-    ))
-      .sort((left, right) => left.sortOrder - right.sortOrder || left.id.localeCompare(right.id));
-    const index = peers.findIndex((candidate) => candidate.id === item.id);
-    const neighbor = peers[index + direction];
-    if (!neighbor || neighbor.sortOrder === item.sortOrder) return;
-    const moved = await mutateItem(item, { sortOrder: neighbor.sortOrder }, direction < 0 ? "已上移一项。" : "已下移一项。");
-    if (!moved || !v2Api || !review) return;
-    const logicalKey = `weekly-item-order:${review.id}:${neighbor.id}:${neighbor.version}:${item.sortOrder}`;
-    setBusyAction(`item:${neighbor.id}`);
-    try {
-      const nextNeighbor = await v2Api.updateWeeklyItem(review.id, neighbor.id, {
-        sortOrder: item.sortOrder,
-        expectedVersion: neighbor.version,
-        operationKey: keyForOperation(operationKeysRef, logicalKey, "weekly-item-order")
-      });
-      settleOperation(operationKeysRef, logicalKey);
-      const response = await v2Api.getWeeklyReviewDetail(review.id);
-      setReview(response.review);
-      setItems(response.items);
-      setSourceSummary(response.sourceSummary);
-      setLatestGeneration(response.latestGeneration ?? null);
-      setDisplayedGeneration(response.displayedGeneration ?? null);
-    } catch (nextError) {
-      settleOperation(operationKeysRef, logicalKey, nextError);
-      setError(`${actionError(nextError)} 已重新读取当前顺序。`);
-      void refreshDetail();
-    } finally {
-      setBusyAction(null);
-    }
+  const mutateItem = (item: WorkWeeklyReviewItem, change: { text?: string; hidden?: boolean }, message: string) => {
+    if (!v2Api || !review) return;
+    const payload = {...change,expectedVersion:item.version,operationKey:workReviewOperationKey("weekly-item")};
+    return commit("item:"+item.id, ()=>v2Api.updateWeeklyItem(review.id,item.id,payload), ()=>{
+      if (change.text !== undefined) { setEditingId(null); focusRow(item.id); }
+      publishSave(message);
+    });
   };
-
-  const createNote = async () => {
-    if (!v2Api || !review || busyAction || !noteText.trim()) return;
-    const text = noteText.trim();
-    const logicalKey = `weekly-note:${review.id}:${review.version}:${noteSection}:${text}`;
-    setBusyAction("note");
-    setError(null);
-    try {
-      await v2Api.createWeeklyUserNote(review.id, {
-        section: noteSection,
-        text,
-        sortOrder: items.filter((item) => item.section === noteSection).length + 100,
-        expectedVersion: review.version,
-        operationKey: keyForOperation(operationKeysRef, logicalKey, "weekly-note")
-      });
-      settleOperation(operationKeysRef, logicalKey);
-      const response = await v2Api.getWeeklyReviewDetail(review.id);
-      setReview(response.review);
-      setItems(response.items);
-      setSourceSummary(response.sourceSummary);
-      setLatestGeneration(response.latestGeneration ?? null);
-      setDisplayedGeneration(response.displayedGeneration ?? null);
-      setNoteOpen(false);
-      setNoteText("");
-      setNotice("个人补充已保存。它不会自动成为 Meeting Finding、Todo 或 Memory。");
-    } catch (nextError) {
-      settleOperation(operationKeysRef, logicalKey, nextError);
-      setError(actionError(nextError));
-    } finally {
-      setBusyAction(null);
-    }
+  const reorderItem = (item: WorkWeeklyReviewItem, neighbor: WorkWeeklyReviewItem) => {
+    if (!v2Api || !review || !neighbor || neighbor.sortOrder === item.sortOrder) return;
+    const move={sortOrder:neighbor.sortOrder,expectedVersion:item.version,operationKey:workReviewOperationKey("weekly-move")};
+    const swap={sortOrder:item.sortOrder,expectedVersion:neighbor.version,operationKey:workReviewOperationKey("weekly-swap")};
+    let moved = false;
+    return commit("item:"+item.id,async()=>{
+      if (!moved) { await v2Api.updateWeeklyItem(review.id,item.id,move); moved=true; }
+      try { await v2Api.updateWeeklyItem(review.id,neighbor.id,swap); }
+      catch (failure) {
+        if (isDefinitiveWorkReviewApiError(failure)) {
+          throw new WorkReviewApiError(409,"partial_reorder",{cause:failure});
+        }
+        throw failure;
+      }
+    },()=>{ publishSave("条目顺序已保存。"); focusRow(item.id); });
   };
-
-  const deleteNote = async (item: WorkWeeklyReviewItem) => {
-    if (!v2Api || !review || busyAction) return;
-    const logicalKey = `weekly-note-delete:${review.id}:${item.id}:${item.version}`;
-    setBusyAction(`item:${item.id}`);
-    setError(null);
-    try {
-      await v2Api.deleteWeeklyUserNote(review.id, item.id, {
-        expectedVersion: item.version,
-        operationKey: keyForOperation(operationKeysRef, logicalKey, "weekly-note-delete")
-      });
-      settleOperation(operationKeysRef, logicalKey);
-      const response = await v2Api.getWeeklyReviewDetail(review.id);
-      setReview(response.review);
-      setItems(response.items);
-      setSourceSummary(response.sourceSummary);
-      setLatestGeneration(response.latestGeneration ?? null);
-      setDisplayedGeneration(response.displayedGeneration ?? null);
-      setNotice("个人补充已删除。");
-    } catch (nextError) {
-      settleOperation(operationKeysRef, logicalKey, nextError);
-      setError(actionError(nextError));
-    } finally {
-      setBusyAction(null);
-    }
+  const createNote = () => {
+    if (!v2Api || !review || !noteText.trim()) return;
+    const payload={section:noteSection,text:noteText.trim(),sortOrder:items.filter(i=>i.section===noteSection).length+100,
+      expectedVersion:review.version,operationKey:workReviewOperationKey("weekly-note")};
+    return commit("note",()=>v2Api.createWeeklyUserNote(review.id,payload),()=>{
+      setNoteOpen(false); setNoteText(""); publishSave("个人补充已保存。");
+    });
   };
-
-  const reset = async () => {
-    if (!v2Api || !review || busyAction) return;
-    const logicalKey = `weekly-reset:${review.id}:${review.version}`;
-    setBusyAction("reset");
-    setError(null);
-    try {
-      await v2Api.resetWeeklyReview(review.id, {
-        expectedVersion: review.version,
-        operationKey: keyForOperation(operationKeysRef, logicalKey, "weekly-reset")
-      });
-      settleOperation(operationKeysRef, logicalKey);
-      const response = await v2Api.getWeeklyReviewDetail(review.id);
-      setReview(response.review);
-      setItems(response.items);
-      setSourceSummary(response.sourceSummary);
-      setLatestGeneration(response.latestGeneration ?? null);
-      setDisplayedGeneration(response.displayedGeneration ?? null);
-      setEditingId(null);
-      setNotice("已恢复最近一次系统生成版本；个人补充仍然保留。");
-    } catch (nextError) {
-      settleOperation(operationKeysRef, logicalKey, nextError);
-      setError(actionError(nextError));
-    } finally {
-      setBusyAction(null);
-    }
+  const deleteNote = (item: WorkWeeklyReviewItem) => {
+    if (!v2Api || !review) return;
+    const payload={expectedVersion:item.version,operationKey:workReviewOperationKey("weekly-note-delete")};
+    return commit("item:"+item.id,()=>v2Api.deleteWeeklyUserNote(review.id,item.id,payload),()=>{
+      setDeleteTarget(null); publishSave("个人补充已删除。"); document.getElementById("weekly-note-add")?.focus({preventScroll:true});
+    });
+  };
+  const reset = () => {
+    if (!v2Api || !review) return;
+    const payload={expectedVersion:review.version,operationKey:workReviewOperationKey("weekly-reset")};
+    return commit("reset",()=>v2Api.resetWeeklyReview(review.id,payload),()=>{
+      setEditingId(null); publishSave("系统版本已恢复，个人补充已保留。");
+    });
   };
 
   const copy = async (sections: readonly WorkWeeklySectionKind[], successMessage: string) => {
@@ -1097,7 +1110,7 @@ function WorkWeeklyScopePage() {
     return <main className={styles.page}><ProductState description="会议、待办和会后纪要仍可继续使用。" title="周回顾暂未开放" tone="empty" /></main>;
   }
   if (!v2Api) {
-    return <main className={styles.page}><ProductState description="当前客户端缺少 Work Review V2 合同，请刷新应用后重试。" title="周回顾接口尚未就绪" tone="error" /></main>;
+    return <main className={styles.page}><ProductState description="请刷新页面后重试。" title="暂时无法打开周回顾" tone="error" /></main>;
   }
 
   const activeProjects = projects.filter((project) => project.status === "active");
@@ -1154,198 +1167,123 @@ function WorkWeeklyScopePage() {
   ) : review && review.currentSystemVersion > 0 && (displayedGeneration ? displayedGeneration.qualityStatus === "not_assessed" : !latestGeneration || latestGeneration.qualityStatus === "not_assessed") ? (
     <p className={styles.verifierNotice} role="status">{displayedGeneration || latestGeneration ? "这份回顾尚未评估完整性。" : "当前未提供这份回顾的完整性评估状态。"}生成完成或来源已核对，不表示重要内容已完整覆盖。</p>
   ) : null;
-  const reviewActions = review && loadState === "ready" && activeTab === "review" ? (
-    <div aria-label="回顾操作" className={styles.reviewActions}>
-      <div className={styles.copyActions}>
-        <button className={styles.primaryButton} disabled={busyAction !== null || narrativeItems.length === 0} onClick={() => void copy(allSections, "已复制当前可见回顾全文。")} type="button">复制全文</button>
-        <ProductPopover className={styles.actionPopover} label="更多复制方式" panelClassName={styles.actionMenu} trigger={<ChevronDown />} triggerClassName={`${styles.primaryButton} ${styles.copyMoreButton}`}>
-          <button data-product-popover-close="true" disabled={busyAction !== null || !narrativeItems.some((item) => item.section === "decisions")} onClick={(event) => { focusMenuTrigger(event); void copy(decisionsSections, "已复制决定部分。"); }} type="button">只复制决定</button>
-          <button data-product-popover-close="true" disabled={busyAction !== null || !narrativeItems.some((item) => actionSections.includes(item.section as typeof actionSections[number]))} onClick={(event) => { focusMenuTrigger(event); void copy(actionSections, "已复制待办与等待他人部分。"); }} type="button">复制待办与等待他人</button>
-        </ProductPopover>
-      </div>
-      <button className={styles.secondaryButton} disabled={busyAction !== null} onClick={() => setNoteOpen(true)} type="button">增加个人补充</button>
-      <ProductPopover className={styles.actionPopover} label="更多回顾操作" panelClassName={styles.actionMenu} trigger={<svg aria-hidden="true" fill="currentColor" height="18" viewBox="0 0 18 18" width="18"><circle cx="3" cy="9" r="1.25" /><circle cx="9" cy="9" r="1.25" /><circle cx="15" cy="9" r="1.25" /></svg>} triggerClassName={styles.moreButton}>
-        {capabilities.weeklyAi && capabilities.weeklyVerifier ? <button data-product-popover-close="true" disabled={busyAction !== null || generationProcessing} onClick={(event) => { focusMenuTrigger(event); setConfirmAction("regenerate"); }} type="button">重新生成</button> : null}
-        <button data-product-popover-close="true" disabled={busyAction !== null || generationProcessing || review.currentSystemVersion === 0} onClick={(event) => { focusMenuTrigger(event); setConfirmAction("reset"); }} type="button">恢复系统版本</button>
-      </ProductPopover>
-    </div>
-  ) : null;
-
-  const reviewPanel = loadState === "idle" || loadState === "loading" ? (
-    <ProductState title="正在读取这一周的来源与回顾…" tone="loading" />
-  ) : loadState === "error" ? (
-    <ProductState action={<button className={styles.secondaryButton} onClick={() => setAttempt((value) => value + 1)} type="button">重新加载</button>} description={error ?? undefined} title="暂时无法读取周回顾" tone="error" />
-  ) : (
-    <div className={styles.reviewPanel}>
-      {sourceSummary ? <SourceSummary scope={review?.scope ?? null} summary={sourceSummary} /> : null}
-      {!capabilities.weeklyVerifier ? (
-        <p className={styles.verifierNotice} role="status">Weekly Verifier 暂未开放。页面只显示确定性来源覆盖与个人补充，不展示 GPT 自由叙述。</p>
-      ) : null}
-      {error ? <p className={styles.formError} role="alert">{error}</p> : null}
-      <p aria-live="polite" className={styles.liveNotice}>{notice}</p>
-
-      {!review ? (
-        <ProductState
-          action={capabilities.weeklyAi && capabilities.weeklyVerifier && sourceSummaryHasContent(sourceSummary) ? (
-            <button className={styles.primaryButton} disabled={busyAction !== null} onClick={() => void generate()} type="button">{busyAction === "generate" ? "正在提交…" : "生成本周回顾"}</button>
-          ) : undefined}
-          description={sourceSummaryHasContent(sourceSummary)
-            ? capabilities.weeklyAi && capabilities.weeklyVerifier
-              ? "生成只会使用当前范围内已确认的 Work 来源。"
-              : "来源已经准备好，但生成或核验能力尚未开放。"
-            : "本周还没有足够的已确认会议结果或待办形成可靠回顾。"}
-          title="这一周还没有回顾"
-          tone="empty"
-        />
-      ) : (
-        <>
-          {generationNotice}
-          {review.status === "stale" ? (
-            <section className={styles.staleNotice} role="status">
-              <div><h2>本周来源后来发生变化</h2><p>旧回顾没有被自动覆盖。确认变化后，可以主动重新生成。</p></div>
-              {capabilities.weeklyAi && capabilities.weeklyVerifier ? <button className={styles.primaryButton} disabled={busyAction !== null} onClick={() => setConfirmAction("regenerate")} type="button">按最新来源重新生成</button> : null}
-            </section>
-          ) : null}
-          <div aria-label="回顾正文" className={styles.reviewDocument}>
-          {SECTION_ORDER.map((section) => {
-            const sectionItems = narrativeItems.filter((item) => item.section === section)
-              .sort((left, right) => left.sortOrder - right.sortOrder || left.id.localeCompare(right.id));
-            if (sectionItems.length === 0) return null;
-            return (
-              <section className={styles.weeklySection} data-section={section} key={section}>
-                <header><h2>{SECTION_LABELS[section]}</h2>{section === "next_week" ? <span>AI 建议，不是承诺</span> : null}</header>
-                <ol>
-                  {sectionItems.map((item, index) => {
-                    const editing = editingId === item.id;
-                    return (
-                      <li data-origin={item.origin} key={item.id}>
-                        {editing ? (
-                          <div className={styles.itemEditor}>
-                            <label htmlFor={`weekly-item-${item.id}`}>编辑回顾内容</label>
-                            <textarea id={`weekly-item-${item.id}`} maxLength={20_000} onChange={(event) => setEditText(event.currentTarget.value)} ref={editorRef} value={editText} />
-                            <div><button className={styles.primaryButton} disabled={!editText.trim() || busyAction !== null} onClick={() => void mutateItem(item, { text: editText.trim() }, "修改已保存，并标记为用户编辑。 ").then((next) => { if (next) setEditingId(null); })} type="button">保存修改</button><button className={styles.secondaryButton} disabled={busyAction !== null} onClick={() => setEditingId(null)} type="button">取消</button></div>
-                          </div>
-                        ) : (
-                          <>
-                            <p>{itemText(item)}</p>
-                            <div className={styles.itemFooter}>
-                            <div className={styles.itemMetadata}>
-                              <SourceButtons compact onOpenSource={setActiveSourceRef} sourceRefs={item.sourceRefs} />
-                              <div className={styles.itemHeader}><span>{item.origin === "user_note" ? "个人补充" : item.userEditedAt ? "用户编辑" : item.verificationState === "qualified" ? "经限定核对" : "来源已核对"}</span>{item.origin === "gpt" && item.systemVersion !== review.currentSystemVersion ? <small>保留的旧版内容</small> : null}</div>
-                            </div>
-                            <div className={styles.itemActions}>
-                              <button className={styles.textButton} disabled={busyAction !== null} onClick={() => { setEditingId(item.id); setEditText(itemText(item)); }} type="button">编辑</button>
-                              <ProductPopover className={styles.actionPopover} label="更多条目操作" panelClassName={styles.actionMenu} trigger={<>更多<ChevronDown /></>} triggerClassName={styles.textButton}>
-                                <button data-product-popover-close="true" disabled={busyAction !== null || index === 0} onClick={(event) => { focusMenuTrigger(event); void reorderItem(item, -1); }} type="button">上移</button>
-                                <button data-product-popover-close="true" disabled={busyAction !== null || index === sectionItems.length - 1} onClick={(event) => { focusMenuTrigger(event); void reorderItem(item, 1); }} type="button">下移</button>
-                                {item.origin === "gpt" ? <button data-product-popover-close="true" disabled={busyAction !== null} onClick={(event) => { focusMenuTrigger(event); void mutateItem(item, { hidden: true }, "这条内容已从当前浏览中隐藏。"); }} type="button">隐藏</button> : <button className={styles.menuDanger} data-product-popover-close="true" disabled={busyAction !== null} onClick={(event) => { focusMenuTrigger(event); void deleteNote(item); }} type="button">删除补充</button>}
-                              </ProductPopover>
-                            </div>
-                            </div>
-                          </>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ol>
-              </section>
-            );
-          })}
-          {!hasVisibleSystemContent && (generationProcessing || qualityInsufficient || generationFailed || outcomeUnknown) ? <ProductState description="个人补充与已隐藏内容独立保留；失效或未核验的正文不会恢复显示。" title="当前没有可展示的系统回顾" tone="empty" /> : narrativeItems.length === 0 ? <ProductState description={capabilities.weeklyVerifier ? "当前版本没有可展示的非空区块。" : "只有完成核验的 GPT 内容才会在这里显示。"} title="暂无可展示的回顾内容" tone="empty" /> : null}
-          </div>
-          {hiddenItems.length > 0 ? (
-            <details className={styles.hiddenItems}>
-              <summary>已隐藏内容（{hiddenItems.length}）<ChevronDown /></summary>
-              <ul>{hiddenItems.map((item) => <li key={item.id}><span>{itemText(item)}</span><button className={styles.textButton} disabled={busyAction !== null} onClick={() => void mutateItem(item, { hidden: false }, "这条内容已恢复显示。")} type="button">恢复</button></li>)}</ul>
-            </details>
-          ) : null}
-          {invalidatedCount > 0 ? <p className={styles.invalidatedNotice}>{invalidatedCount} 条 GPT 内容因来源失效已隐藏，正文与失效引用不会继续显示。</p> : null}
-          <footer className={styles.reviewFootnote}>
-            <p className={styles.copyBoundary}>复制包含当前可见且有效的回顾内容，保留你的修改。</p>
-            <p className={styles.copyBoundary}>来源核对仅检查原始记录是否支持相关表述，不保证内容质量或决定已最终确认；AI 建议不代表承诺。</p>
-          </footer>
-        </>
-      )}
-    </div>
-  );
-
-  return (
-    <main className={styles.page}>
-      <header className={styles.pageHeader}>
-        <div><h1>本周回顾</h1><p>{weekRangeLabel(weekStart)}</p></div>
-        {reviewActions}
-      </header>
+  const disabled = busyAction !== null || recovery.current !== null;
+  const scopeName = scopeKind === "project" ? projects.find(p=>p.id===projectId)?.name ?? "当前项目" : scopeKind === "unassigned" ? "未分类" : "全部项目";
+  const sections = SECTION_ORDER.map(section=>({section, rows:narrativeItems.filter(i=>i.section===section)
+    .sort((l,r)=>l.sortOrder-r.sortOrder || l.id.localeCompare(r.id))})).filter(group=>group.rows.length);
+  const feedback = error && <div className={styles.formError} role="alert"><span>{error}</span>
+    <button type="button" className={styles.textButton} disabled={busyAction!==null} onClick={()=>{
+      if (recovery.current) void recovery.current(); else void refreshDetail();
+    }}>{recovery.current ? "核对本次提交" : "载入最新状态"}</button></div>;
+  const copyMenu = <ProductPopover className={styles.actionPopover} label="更多复制方式" panelClassName={styles.actionMenu}
+    trigger={<ChevronDown/>} triggerClassName={styles.copyMoreButton}>
+    <button data-product-popover-close="true" disabled={!narrativeItems.some(i=>i.section==="decisions")} onClick={e=>{focusMenuTrigger(e);void copy(decisionsSections,"已复制决定部分。");}} type="button">只复制决定</button>
+    <button data-product-popover-close="true" disabled={!narrativeItems.some(i=>actionSections.includes(i.section as typeof actionSections[number]))} onClick={e=>{focusMenuTrigger(e);void copy(actionSections,"已复制待办与等待他人部分。");}} type="button">复制待办与等待他人</button>
+  </ProductPopover>;
+  const tools = <div className={styles.reviewActions} aria-label="回顾操作">
+    <button type="button" className={styles.askButton} aria-haspopup="dialog" onClick={()=>setActiveTab("qa")}>问问本周 <ArchiveIcon name="source"/></button>
+    {scopeReady && review && <><div className={styles.copyActions}><button type="button" className={styles.iconButton} aria-label="复制全文" title="复制全文"
+      disabled={!narrativeItems.length} onClick={()=>void copy(allSections,"已复制当前可见回顾全文。")}><WeeklyIcon name="copy"/></button>{copyMenu}</div>
+      <ProductPopover className={styles.actionPopover} label="更多回顾操作" panelClassName={styles.actionMenu} trigger={<WeeklyIcon name="more"/>} triggerClassName={styles.iconButton}>
+        {capabilities.weeklyAi && capabilities.weeklyVerifier && <button type="button" data-product-popover-close="true" disabled={disabled || generationProcessing || (outcomeUnknown && !checkedUnknown) || generationUncertain} onClick={e=>{focusMenuTrigger(e);setConfirmAction("regenerate");}}>重新生成</button>}
+        <button type="button" data-product-popover-close="true" disabled={disabled || generationProcessing || !review.currentSystemVersion} onClick={e=>{focusMenuTrigger(e);setConfirmAction("reset");}}>恢复系统版本</button>
+        {capabilities.projects && <Link href="/work-review/projects">管理项目</Link>}
+      </ProductPopover></>}
+  </div>;
+  return <main className={styles.page}>
+    <header className={styles.pageHeader}><h1>周回顾</h1>
       <section aria-label="周回顾范围" className={styles.scopeBar}>
-        <div className={styles.weekControl}>
-          <button aria-label="上一周" onClick={() => updateUrl(workWeeklyShiftWeek(weekStart, -1), scopeKind, projectId)} type="button">上一周</button>
-          <div><strong>{weekStart === currentWeekStart ? "本周" : "所选周"}</strong><span>{weekRangeLabel(weekStart)}</span></div>
-          <button aria-label="下一周" disabled={weekStart >= currentWeekStart} onClick={() => updateUrl(workWeeklyShiftWeek(weekStart, 1), scopeKind, projectId)} type="button">下一周</button>
-          <button disabled={weekStart === currentWeekStart} onClick={() => updateUrl(currentWeekStart, scopeKind, projectId)} type="button">回到本周</button>
-        </div>
-        <label className={styles.scopeSelect}>
-          <span>项目范围</span>
-          <select
-            disabled={!capabilities.projects || loadState === "loading"}
-            onChange={(event: ChangeEvent<HTMLSelectElement>) => {
-              const value = event.currentTarget.value;
-              if (value.startsWith("project:")) updateUrl(weekStart, "project", value.slice("project:".length));
-              else updateUrl(weekStart, value as "all" | "unassigned", null);
-            }}
-            value={scopeValue}
-          >
-            <option value="all">全部项目</option>
-            <option value="unassigned">未分类</option>
-            {scopeKind === "project" && projectId && !selectedProjectIsListed ? <option value={scopeValue}>当前项目范围</option> : null}
-            {activeProjects.length > 0 ? <optgroup label="使用中的项目">{activeProjects.map((project) => <option key={project.id} value={`project:${project.id}`}>{project.name}</option>)}</optgroup> : null}
-            {archivedProjects.length > 0 ? <optgroup label="已归档项目">{archivedProjects.map((project) => <option key={project.id} value={`project:${project.id}`}>{project.name}（已归档）</option>)}</optgroup> : null}
-          </select>
-        </label>
-        {capabilities.projects ? <Link className={styles.manageLink} href="/work-review/projects">管理项目</Link> : null}
-      </section>
-      {!capabilities.projects ? <p className={styles.scopeNotice}>项目能力未开放；页面保持 URL 指定的服务端范围，但不提供项目切换。</p> : null}
-      <ProductTabs
-        ariaLabel="周回顾内容"
-        items={[
-          { id: "review", label: "本周回顾", panel: reviewPanel },
-          { id: "qa", label: "问问本周", panel: <WeeklyQaPanel api={v2Api} enabled={capabilities.weeklyQa} loading={!scopeReady} onReloadScope={() => setAttempt((value) => value + 1)} onOpenSource={setActiveSourceRef} qa={qa} review={scopedReview} scopeLoadError={loadState === "error" ? error : null} verifierEnabled={capabilities.weeklyQaVerifier} /> }
-        ]}
-        onChange={(value) => setActiveTab(value as WeeklyTab)}
-        value={activeTab}
-      />
-
-      <ProductDialog
-        footer={(
-          <>
-            <button className={styles.secondaryButton} onClick={() => setConfirmAction(null)} type="button">取消</button>
-            <button className={styles.primaryButton} onClick={() => { const action = confirmAction; setConfirmAction(null); if (action === "regenerate") void generate(); if (action === "reset") void reset(); }} type="button">确认{confirmAction === "reset" ? "恢复" : "重新生成"}</button>
-          </>
-        )}
-        onClose={() => setConfirmAction(null)}
-        open={Boolean(confirmAction)}
-        title={confirmAction === "reset" ? "恢复最近的系统版本？" : "按最新来源重新生成？"}
-      >
-        <p className={styles.dialogCopy}>{confirmAction === "reset" ? "GPT item 的用户编辑与隐藏状态会恢复；个人补充会保留。会议、待办与 Evidence 不会改变。" : "当前内容不会被自动覆盖；新版本只有在完成事实核对并发布后才会替换系统内容。"}</p>
-      </ProductDialog>
-
-      <ProductDialog
-        footer={(
-          <>
-            <button className={styles.secondaryButton} onClick={() => setNoteOpen(false)} type="button">取消</button>
-            <button className={styles.primaryButton} disabled={!noteText.trim() || busyAction !== null} onClick={() => void createNote()} type="button">{busyAction === "note" ? "正在保存…" : "保存补充"}</button>
-          </>
-        )}
-        onClose={() => setNoteOpen(false)}
-        open={noteOpen}
-        title="增加个人补充"
-      >
-        <div className={styles.noteForm}>
-          <label><span>放入区块</span><select onChange={(event) => setNoteSection(event.currentTarget.value as WorkWeeklySectionKind)} value={noteSection}>{SECTION_ORDER.map((section) => <option key={section} value={section}>{SECTION_LABELS[section]}</option>)}</select></label>
-          <label><span>补充内容</span><textarea maxLength={20_000} onChange={(event) => setNoteText(event.currentTarget.value)} value={noteText} /></label>
-          <p>个人补充由你明确写入，不需要 Evidence，也不会自动成为待办、会议事实或长期记忆。</p>
-        </div>
-      </ProductDialog>
-
-      {review ? <WorkWeeklySourceDialog api={v2Api} onClose={() => setActiveSourceRef(null)} onOpenSource={setActiveSourceRef} reviewId={review.id} sourceRef={activeSourceRef} /> : null}
-    </main>
-  );
+        <div className={styles.weekControl}><button type="button" aria-label="上一周" onClick={()=>updateUrl(workWeeklyShiftWeek(weekStart,-1),scopeKind,projectId)}>‹</button>
+          <span>{weekRangeLabel(weekStart)}</span><button type="button" aria-label="下一周" disabled={weekStart>=currentWeekStart} onClick={()=>updateUrl(workWeeklyShiftWeek(weekStart,1),scopeKind,projectId)}>›</button></div>
+        <select aria-label="项目范围" value={scopeValue} disabled={!capabilities.projects} onChange={e=>{
+          const value=e.currentTarget.value;
+          if(value.startsWith("project:")) updateUrl(weekStart,"project",value.slice(8));
+          else updateUrl(weekStart,value as "all"|"unassigned",null);
+        }}><option value="all">全部项目</option><option value="unassigned">未分类</option>
+          {projectId && !selectedProjectIsListed && <option value={scopeValue}>当前项目范围</option>}
+          {activeProjects.length>0 && <optgroup label="使用中的项目">{activeProjects.map(p=><option key={p.id} value={"project:"+p.id}>{p.name}</option>)}</optgroup>}
+          {archivedProjects.length>0 && <optgroup label="已归档项目">{archivedProjects.map(p=><option key={p.id} value={"project:"+p.id}>{p.name}（已归档）</option>)}</optgroup>}
+        </select>
+        {weekStart!==currentWeekStart && <button type="button" className={styles.textButton} onClick={()=>updateUrl(currentWeekStart,scopeKind,projectId)}>回到本周</button>}
+      </section>{tools}
+    </header>
+    {!capabilities.projects && <p className={styles.verifierNotice}>项目切换暂未开放，当前范围为{scopeName}。</p>}
+    <div aria-hidden={activeTab==="qa" || undefined} inert={activeTab==="qa"} ref={paperBody} className={styles.paperBody} style={!scopeReady && loadState!=="error" && previousHeight.current ? {minHeight:previousHeight.current}:undefined}>
+    {!scopeReady ? (loadState==="error" ? <ProductState tone="error" title="暂时无法读取周回顾" description={error??undefined} action={<button type="button" className={styles.secondaryButton} onClick={()=>setAttempt(n=>n+1)}>重新加载</button>}/>
+      : <div className={styles.loadingPaper} role="status">
+          {(previousSlips.current.length ? previousSlips.current : [0]).map((height, index) => (
+            <div className={styles.loadingSlip} key={index} aria-hidden={index > 0 || undefined}
+              style={height > 0 ? {minHeight: height} : undefined}>
+              {index === 0 && <span>正在读取这一周的来源与回顾…</span>}
+            </div>
+          ))}
+        </div>) : <>
+      <div className={styles.saveReceipt} role="status" aria-atomic="true">{!error && saveReceipt && <span>{saveReceipt}</span>}</div>
+      {feedback}
+      <p className={styles.liveNotice} role="status" key={notice}>{notice}</p>
+      {!capabilities.weeklyVerifier && <p className={styles.verifierNotice} role="status">来源核验暂未开放，当前可查看来源范围和个人补充。</p>}
+      {generationUncertain && <ProductState title="生成回执尚未确认" description="请先读取已有任务。" action={<button type="button" className={styles.secondaryButton} onClick={()=>{if(review) void refreshDetail();else setAttempt(n=>n+1);}}>核对生成状态</button>}/>}
+      {!review ? <ProductState tone="empty" title="这一周还没有回顾" description={sourceSummaryHasContent(sourceSummary)
+        ? capabilities.weeklyAi && capabilities.weeklyVerifier ? "已有可用于生成的工作记录。" : "当前范围已有来源，生成或核验暂未开放。"
+        : "本周还没有足够的已确认会议结果或待办形成可靠回顾。"}
+        action={capabilities.weeklyAi && capabilities.weeklyVerifier && sourceSummaryHasContent(sourceSummary) && !generationUncertain ?
+          <button type="button" className={styles.primaryButton} disabled={disabled} onClick={()=>void generate()}>{busyAction==="generate"?"正在提交…":"生成本周回顾"}</button>:undefined}/>
+        : <>{generationNotice}
+        {review.status==="stale" && <section className={styles.staleNotice} role="status"><h2>本周来源后来发生变化</h2><p>旧回顾已保留。</p>
+          {capabilities.weeklyAi && capabilities.weeklyVerifier && <button className={styles.secondaryButton} disabled={disabled||generationUncertain||(outcomeUnknown && !checkedUnknown)} onClick={()=>setConfirmAction("regenerate")} type="button">按最新来源重新生成</button>}</section>}
+        <div aria-label="回顾正文" className={styles.reviewDocument} key={review.id}>
+        {sections.map(({section,rows},n)=><section className={styles.weeklySection} data-section={section} key={section}>
+          <span aria-hidden="true" className={styles.indexNumber}>{String(n+1).padStart(2,"0")}</span>
+          <header><h2>{SECTION_LABELS[section]}</h2>{section==="next_week" && <span>AI 建议，不是承诺</span>}</header>
+          <ol>{rows.map((item,index)=><li key={item.id} data-origin={item.origin} data-item={item.id}>
+            {item.origin==="user_note" && <span className={styles.noteLabel}>个人补充</span>}
+            {editingId===item.id ? <div className={styles.itemEditor}><label htmlFor={"weekly-item-"+item.id}>编辑回顾内容</label>
+              <textarea id={"weekly-item-"+item.id} maxLength={20000} ref={editorRef} value={editText} onChange={e=>setEditText(e.currentTarget.value)}/>
+              <div><button type="button" className={styles.primaryButton} disabled={!editText.trim()||disabled} onClick={()=>void mutateItem(item,{text:editText.trim()},"修改已保存。")}>{busyAction==="item:"+item.id?"正在保存…":"保存修改"}</button>
+              <button type="button" className={styles.secondaryButton} disabled={busyAction!==null} onClick={()=>{setEditingId(null);focusRow(item.id);}}>取消</button></div>
+            </div> : <p className={styles.itemText}>{itemText(item)}</p>}
+            <div className={styles.itemTools}>
+              {item.origin==="gpt" && (item.userEditedAt || item.verificationState==="qualified") &&
+                <span className={styles.itemStatus}>{item.userEditedAt ? "用户编辑" : "经限定核对"}</span>}
+              {item.origin==="gpt" && item.systemVersion!==review.currentSystemVersion && <small>保留的旧版内容</small>}
+              {editingId!==item.id && <button type="button" id={"weekly-edit-"+item.id} data-item-edit={item.id} className={styles.iconButton} aria-label="编辑" title="编辑" disabled={disabled} onClick={()=>{setEditText(itemText(item));setEditingId(item.id);}}><WeeklyIcon name="edit"/></button>}
+              <ProductPopover className={styles.actionPopover} label="更多条目操作" panelClassName={styles.actionMenu} trigger={<WeeklyIcon name="more"/>} triggerClassName={styles.iconButton}>
+                <button type="button" data-product-popover-close="true" disabled={disabled||index===0} onClick={e=>{focusMenuTrigger(e);void reorderItem(item,rows[index-1]!);}}>上移</button>
+                <button type="button" data-product-popover-close="true" disabled={disabled||index===rows.length-1} onClick={e=>{focusMenuTrigger(e);void reorderItem(item,rows[index+1]!);}}>下移</button>
+                {item.origin==="gpt"? <button type="button" data-product-popover-close="true" disabled={disabled} onClick={e=>{focusMenuTrigger(e);void mutateItem(item,{hidden:true},"这条内容已隐藏。");}}>隐藏</button>
+                  : <button type="button" data-product-popover-close="true" disabled={disabled} onClick={e=>{focusMenuTrigger(e);setDeleteTarget(item);}}>删除补充</button>}
+              </ProductPopover>
+            </div>
+            <WeeklyInlineSources api={v2Api} reviewId={review.id} refs={item.sourceRefs}
+              verified={item.origin==="gpt" && !item.userEditedAt && item.verificationState==="verified"}/>
+          </li>)}</ol>
+        </section>)}</div>
+        {(sections.length===0 || (!hasVisibleSystemContent && (generationProcessing||qualityInsufficient||generationFailed||outcomeUnknown))) && <ProductState tone="empty" title={!hasVisibleSystemContent && (generationProcessing||qualityInsufficient||generationFailed||outcomeUnknown)?"当前没有可展示的系统回顾":"暂无可展示的回顾内容"} description={hiddenItems.length?"可在已隐藏内容中恢复条目。":"当前没有可显示的有效条目。"}/>}
+        {invalidatedCount>0 && <p role="status" className={styles.invalidatedNotice}>{invalidatedCount} 条内容因来源失效已隐藏。</p>}
+        <div className={styles.paperFoot}><button id="weekly-note-add" type="button" className={styles.askButton} disabled={disabled} onClick={()=>setNoteOpen(true)}><ArchiveIcon name="plus"/>增加个人补充</button></div>
+        {hiddenItems.length>0 && <details className={styles.hiddenItems}><summary>已隐藏内容（{hiddenItems.length}）<ChevronDown/></summary><ul>{hiddenItems.map(item=><li key={item.id}><span>{itemText(item)}</span><button type="button" className={styles.textButton} disabled={disabled} onClick={()=>void mutateItem(item,{hidden:false},"这条内容已恢复显示。")}>恢复</button></li>)}</ul></details>}
+        </>}
+      {sourceSummary && <SourceSummary scope={review?.scope??null} summary={sourceSummary}/>}
+    </>}</div>
+    <div data-weekly-overlays=""/>
+    <WeeklySheet kind="qa" open={activeTab==="qa"} onClose={()=>setActiveTab("review")} title="问问本周">
+      <p className={styles.qaScope}>{weekRangeLabel(weekStart)} · {scopeName}</p>
+      <WeeklyQaPanel api={v2Api} enabled={capabilities.weeklyQa} loading={!scopeReady} onReloadScope={()=>setAttempt(n=>n+1)} onOpenSource={setActiveSourceRef} qa={qa} review={scopedReview} scopeLoadError={loadState==="error"?error:null} verifierEnabled={capabilities.weeklyQaVerifier}/>
+    </WeeklySheet>
+    {scopeReady && <><WeeklySheet open={Boolean(confirmAction)} onClose={()=>setConfirmAction(null)} title={confirmAction==="reset"?"恢复最近的系统版本？":"按最新来源重新生成？"}
+      footer={<><button className={styles.secondaryButton} onClick={()=>setConfirmAction(null)} type="button">取消</button><button className={styles.primaryButton} disabled={disabled} type="button" onClick={()=>{const action=confirmAction;setConfirmAction(null);if(action==="reset")void reset();if(action==="regenerate")void generate();}}>确认{confirmAction==="reset"?"恢复":"重新生成"}</button></>}>
+      <p>{confirmAction==="reset"?"系统条目的文字、显隐和顺序将恢复到最近的系统版本，个人补充会保留。":"将按当前来源生成新版本。生成与核对完成后更新系统内容，个人补充会保留。"}</p>
+    </WeeklySheet>
+    <WeeklySheet open={noteOpen} title="增加个人补充" onClose={()=>setNoteOpen(false)} footer={<>
+      <button type="button" className={styles.secondaryButton} onClick={()=>setNoteOpen(false)}>取消</button>
+      <button type="button" className={styles.primaryButton} disabled={!noteText.trim()||disabled} onClick={()=>void createNote()}>{busyAction==="note"?"正在保存…":"保存补充"}</button></>}>
+      <div className={styles.noteForm}><label>放入区块<select value={noteSection} onChange={e=>setNoteSection(e.currentTarget.value as WorkWeeklySectionKind)}>{SECTION_ORDER.map(section=><option key={section} value={section}>{SECTION_LABELS[section]}</option>)}</select></label>
+      <label>补充内容<textarea maxLength={20000} value={noteText} onChange={e=>setNoteText(e.currentTarget.value)}/></label>{feedback}</div>
+    </WeeklySheet>
+    <WeeklySheet open={Boolean(deleteTarget)} title="删除这条个人补充？" onClose={()=>setDeleteTarget(null)} footer={<><button type="button" className={styles.secondaryButton} onClick={()=>setDeleteTarget(null)}>取消</button>
+      <button type="button" className={styles.dangerButton} disabled={disabled} onClick={()=>{if(deleteTarget)void deleteNote(deleteTarget);}}>{busyAction?"正在删除…":"删除补充"}</button></>}>
+      <p>删除后将从本周回顾中移除这条个人补充。</p><blockquote>{deleteTarget && itemText(deleteTarget)}</blockquote>{feedback}
+    </WeeklySheet>
+    {scopedReview && <WorkWeeklySourceDialog api={v2Api} reviewId={scopedReview.id} sourceRef={activeSourceRef} onClose={()=>setActiveSourceRef(null)}/>}</>}
+  </main>;
 }

@@ -10,7 +10,7 @@ describe("QA compact requests and verified paragraphs", () => {
     const snapshot = workWeeklyTestSnapshot();
     const sourcePack = buildWorkWeeklyQaSourcePack({ accountId: snapshot.accountId, weeklyReviewId: "weekly_a", snapshot, question: "本周决定了什么？" });
     const claims: WorkWeeklyGeneratedClaim[] = [
-      { id: "a", text: "最终选择方案 B。", claimType: "decision", sourceRefs: [refs.decision] },
+      { id: "a", text: "最终选择方案 B。", claimType: "decision", sourceRefs: [refs.decision, refs.evidenceDecision] },
       { id: "b", text: "另有待确认提议。", claimType: "fact", sourceRefs: [refs.proposal, refs.decision] }
     ];
     const request = vi.fn<WorkWeeklyStructuredJsonRequest>(async (call) => {
@@ -27,7 +27,9 @@ describe("QA compact requests and verified paragraphs", () => {
       units: sourcePack.units.map(({ sourceKind, value }) => ({ sourceKind, value })), allowlistedSourceRefs: sourcePack.allowlistedSourceRefs });
     expect(Buffer.byteLength(content[0]!)).toBeLessThan(Buffer.byteLength(JSON.stringify(sourcePack)));
     expect(verifier).toEqual({ scope: sourcePack.scope, items: claims.map((claim) => ({ claim })),
-      sources: [refs.decision, refs.proposal].map((ref) => resolveWorkWeeklySourceRecord(snapshot, ref)) });
+      sources: [refs.decision, refs.evidenceDecision, refs.proposal].map((ref) => ({
+        ...resolveWorkWeeklySourceRecord(snapshot, ref), recordContext: { meetingDate: snapshot.meetings[0]!.meetingDate }
+      })) });
     expect(onMetrics).toHaveBeenCalledWith({ inputBytes: Buffer.byteLength(content[0]!) });
     expect(onMetrics).toHaveBeenCalledWith({ inputTokens: 100, outputTokens: 40, reasoningTokens: 0 });
   });

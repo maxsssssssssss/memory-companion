@@ -72,7 +72,7 @@ const test = base.extend<{ fixture: State }>({
     await page.clock.install({ time: new Date(NOW) });
     await page.clock.pauseAt(new Date(new Date(NOW).getTime() + 1_000));
     await page.goto("/work-review/weekly");
-    await page.getByRole("tab", { name: "问问本周", exact: true }).click();
+    await page.getByRole("button", { name: "问问本周", exact: true }).click();
     await expect(page.getByLabel("继续问这一周")).toBeEnabled();
     await use(state);
     expect(state.core.externalRequests).toEqual([]); expect(state.core.unknownRequests).toEqual([]);
@@ -109,18 +109,25 @@ test("90-second bound stops reads; update is immediate GET and starts another wi
   await page.clock.runFor(5_000);
   await expect(page.getByText(/本轮查询已满90秒/)).toBeVisible();
   const stopped = fixture.gets; await page.clock.runFor(20_000); expect(fixture.gets).toBe(stopped);
-  await page.getByRole("button", { name: "更新结果", exact: true }).click();
-  await expect.poll(() => fixture.gets).toBe(stopped + 1);
+  const refresh = page.getByRole("button", { name: "更新结果", exact: true });
+  const [resumed] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith("/qa") && response.request().method() === "GET"),
+    refresh.click()
+  ]);
+  expect(await resumed.finished()).toBeNull();
+  await expect(page.getByText(/正在等待问答结果/)).toBeVisible();
+  await expect(refresh).toHaveAttribute("aria-busy", "false");
+  expect(fixture.gets).toBe(stopped + 1);
   fixture.ready = true; await page.clock.runFor(5_000);
   await expect(page.getByText(ANSWER, { exact: true })).toBeVisible(); expect(fixture.posts).toBe(1);
 });
 
 test("leaving QA pauses reads; returning fetches the already-completed answer", async ({ page, fixture }) => {
   await submit(page);
-  await page.getByRole("tab", { name: "本周回顾", exact: true }).click();
+  await page.getByRole("button", { name: "关闭", exact: true }).click();
   const paused = fixture.gets; await page.clock.runFor(45_000); expect(fixture.gets).toBe(paused);
   fixture.ready = true;
-  await page.getByRole("tab", { name: "问问本周", exact: true }).click();
+  await page.getByRole("button", { name: "问问本周", exact: true }).click();
   await expect(page.getByText(ANSWER, { exact: true })).toBeVisible();
   expect(fixture.gets).toBe(paused + 1); expect(fixture.posts).toBe(1);
 });
@@ -166,6 +173,7 @@ test("switching project excludes an in-flight answer from the old scope", async 
   fixture.hold = new Promise<void>(resolve => { fixture.release = resolve; });
   await page.clock.runFor(5_000); await expect.poll(() => fixture.entered).toBe(true);
   fixture.alternateScope = true;
+  await page.getByRole("button", { name: "关闭", exact: true }).click();
   await page.getByLabel("项目范围").selectOption("project:ui_project_a");
   await expect(page.getByLabel("项目范围")).toHaveValue("project:ui_project_a");
   fixture.hold = null; fixture.release();

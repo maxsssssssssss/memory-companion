@@ -1,24 +1,26 @@
 "use client";
 
-import Link from "next/link";
-import { useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
 
-import { ProductState, ProductTabs } from "@/components/product-system/product-primitives";
+import { ProductState } from "@/components/product-system/product-primitives";
 import {
+  isDefinitiveWorkReviewApiError,
   WorkReviewApiError,
   type WorkReviewApi,
   type WorkTodo,
   type WorkTodoView
 } from "@/lib/client/work-review-api";
-import type { WorkProject, WorkProjectScopeFilter } from "@/lib/domain/work-project";
+import type { WorkProjectScopeFilter } from "@/lib/domain/work-project";
 
-import { WorkProjectBadges, WorkProjectFilter } from "./work-project-picker";
+import { WorkProjectBadges } from "./work-project-picker";
 import { WorkReviewContext } from "./work-review-shell";
 import { asWorkReviewV2Api, DISABLED_WORK_REVIEW_CAPABILITIES } from "./work-review-v2";
 import { WorkTodoDetail } from "./work-todo-detail";
 import { WorkTodoDialog, type WorkTodoDialogSubmission } from "./work-todo-dialog";
-import workStyles from "./work-review.module.css";
-import styles from "./work-todo.module.css";
+import { ArchiveIcon, ArchiveTabs } from "./work-archive";
+import { ProjectTools, useDirectoryRead } from "./work-directory";
+import a from "./work-archive.module.css";
+import d from "./work-directory.module.css";
 import {
   formatWorkTodoDate,
   useWorkTodoEdit,
@@ -29,69 +31,45 @@ import {
 
 export type WorkTodoRowAction = "complete" | "reopen" | "important" | "my-day" | "remove-my-day";
 
-export function WorkTodoRows({
-  busyTodoId,
-  onAction,
-  onOpen,
-  today,
-  todos
-}: Readonly<{
-  busyTodoId: string | null;
-  onAction: (todo: WorkTodo, action: WorkTodoRowAction) => Promise<void>;
-  onOpen: (todoId: string) => void;
-  today: string;
-  todos: readonly WorkTodo[];
-}>) {
-  return (
-    <ul className={styles.todoList}>
-      {todos.map((todo) => {
-        const busy = busyTodoId === todo.id;
-        const completed = todo.status === "completed";
-        const inToday = todo.myDayDate === today;
-        const overdue = !completed && Boolean(todo.currentDueDate && todo.currentDueDate < today);
-        return (
-          <li aria-busy={busy} className={styles.todoRow} key={todo.id}>
-            <label className={styles.completeControl}>
-              <input
-                aria-label={completed ? `重新打开：${todo.title}` : `完成：${todo.title}`}
-                checked={completed}
-                disabled={busy}
-                onChange={() => void onAction(todo, completed ? "reopen" : "complete")}
-                type="checkbox"
-              />
-            </label>
-            <div className={styles.todoMain}>
-              <button className={styles.todoTitle} disabled={busy} onClick={() => onOpen(todo.id)} type="button">
-                {todo.title}
-              </button>
-              <div className={styles.todoMeta}>
-                <span>{todo.kind === "self" ? "我的待办" : `等待：${todo.ownerLabel ?? "负责人尚未确认"}`}</span>
-                {todo.currentDueDate ? <time data-overdue={overdue || undefined} dateTime={todo.currentDueDate}>{overdue ? "已逾期 · " : ""}{formatWorkTodoDate(todo.currentDueDate)}</time> : null}
-                {todo.origin === "meeting_finding" ? <span>来源会议</span> : null}
-                {todo.origin === "detached_meeting_finding" ? <span>原来源会议已删除</span> : null}
-                {todo.isImportant ? <strong>重要</strong> : null}
-                <WorkProjectBadges projects={todo.projects ?? []} />
-              </div>
-            </div>
-            {!completed ? (
-              <div aria-label={`${todo.title}的操作`} className={styles.todoRowActions}>
-                <button disabled={busy} onClick={() => void onAction(todo, inToday ? "remove-my-day" : "my-day")} type="button">
-                  {inToday ? "移出今天" : "加入今天"}
-                </button>
-                <button disabled={busy} onClick={() => void onAction(todo, "important")} type="button">
-                  {todo.isImportant ? "取消重要" : "标为重要"}
-                </button>
-              </div>
-            ) : null}
-          </li>
-        );
-      })}
-    </ul>
-  );
+function TodoRow({todo, today, busy, receipt, failure, onOpen, onAction}: {
+  todo: WorkTodo; today: string; busy: boolean; receipt?: WorkTodoRowAction; failure?: string;
+  onOpen: (id:string) => void; onAction: (todo: WorkTodo, action: WorkTodoRowAction) => void;
+}) {
+  const completed = todo.status === "completed";
+  const inDay = todo.myDayDate === today;
+  const overdue = !completed && Boolean(todo.currentDueDate && todo.currentDueDate < today);
+  const menu = useRef<HTMLDetailsElement>(null);
+  const closeMenu = () => { if (menu.current) {menu.current.open = false; menu.current.querySelector("summary")?.focus({preventScroll:true});} };
+  return <li className={d.todo} data-id={todo.id} data-receipt={receipt} aria-busy={busy}>
+    <label className={d.check}><input type="checkbox" aria-label={`${completed ? "重新打开" : "完成"}：${todo.title}`}
+      checked={receipt === "complete" || (completed && receipt !== "reopen")} aria-disabled={busy} onChange={() => {if (!busy) onAction(todo, completed ? "reopen" : "complete");}}/></label>
+    <div className={d.subject}><h3><button type="button" data-title onClick={() => onOpen(todo.id)}>{todo.title}</button>
+      {todo.isImportant && <span className={d.star} aria-label="重要" role="img">★</span>}</h3>
+      <div className={d.meta}>
+        {todo.projects?.length ? <span className={d.projects}><ArchiveIcon name="folder"/><WorkProjectBadges projects={todo.projects}/></span> : null}
+        {todo.currentDueDate && <time data-overdue={overdue || undefined} dateTime={todo.currentDueDate}>{overdue ? "逾期 " : "截止 "}{formatWorkTodoDate(todo.currentDueDate)}</time>}
+        {todo.kind === "waiting_for_other" && <span>等待 · {todo.ownerLabel ?? "负责人尚未确认"}</span>}
+        {todo.origin === "meeting_finding" && <span>会议来源</span>}
+        {todo.origin === "detached_meeting_finding" && <span>原来源会议已删除</span>}
+      </div>
+    </div>
+    {!completed && <div className={d.rowActions}>
+      <button className={inDay ? a.link : a.secondary} type="button" aria-disabled={busy} data-day
+        onClick={() => {if (!busy) onAction(todo, inDay ? "remove-my-day" : "my-day");}}>{busy && !receipt ? "处理中…" : inDay ? "移出今天" : "加入今天"}</button>
+      <details className={a.more} ref={menu} onKeyDown={e => {if (e.key === "Escape") {e.preventDefault();closeMenu();}}}
+        onBlur={e => {if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;}}>
+        <summary aria-label={`更多操作：${todo.title}`}>···</summary><div className={a.menu}>
+          <button type="button" onClick={() => {closeMenu(); onOpen(todo.id);}}>查看详情</button>
+          <button type="button" disabled={busy} onClick={() => {closeMenu(); onAction(todo,"important");}}>{todo.isImportant ? "取消重要" : "标为重要"}</button>
+        </div>
+      </details>
+    </div>}
+    {failure && <p role="alert" className={d.rowError}>{failure}</p>}
+  </li>;
 }
 
 const VIEW_ITEMS: readonly Readonly<{ id: Exclude<WorkTodoView, "today">; label: string }>[]= [
-  { id: "all", label: "全部" },
+  { id: "all", label: "未完成" },
   { id: "planned", label: "计划中" },
   { id: "waiting", label: "等待他人" },
   { id: "completed", label: "已完成" }
@@ -110,127 +88,159 @@ export function WorkTodoListPage({ api: apiOverride }: Readonly<{ api?: WorkRevi
   const projectsEnabled = capabilities.projects && Boolean(v2Api);
   const today = workReviewLocalDay();
   const [view, setView] = useState<Exclude<WorkTodoView, "today">>("all");
-  const [todos, setTodos] = useState<WorkTodo[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [busyTodoId, setBusyTodoId] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<{ mode: "create" } | { mode: "edit"; todo: WorkTodo } | null>(null);
+  const [dialog, setDialog] = useState<{mode:"create"} | {mode:"edit"; todo:WorkTodo} | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [selectedTodoId, setSelectedTodoId] = useState<string | null>(null);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [projects, setProjects] = useState<WorkProject[] | null>(null);
-  const [projectError, setProjectError] = useState<string | null>(null);
-  const [projectAttempt, setProjectAttempt] = useState(0);
-  const [projectScope, setProjectScope] = useState<WorkProjectScopeFilter>({ kind: "all" });
+  const [projectScope, setProjectScope] = useState<WorkProjectScopeFilter>({kind:"all"});
+  const [notice, setNotice] = useState<{key:string; text:string; rowId?:string} | null>(null);
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
+  const locks = useRef(new Set<string>());
+  const [receipt, setReceipt] = useState<{id:string; action:WorkTodoRowAction} | null>(null);
+  const page = useRef<HTMLElement>(null);
+  const [loadingHeight, setLoadingHeight] = useState(0);
+  const origin = useRef<string | null>(null);
+  const originControl = useRef("[data-title]");
+  const originIndex = useRef(0);
   const operationKeys = useWorkTodoOperationKeys();
   const saveEdit = useWorkTodoEdit(api, dialog?.mode === "edit" ? dialog.todo : null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoadError(null);
-    setTodos(null);
-    const request = projectsEnabled && v2Api
-      ? v2Api.listTodosByProject(view, projectScope, today, controller.signal)
-      : api.listTodos(view, today, controller.signal);
-    void request.then((records) => {
-      if (!controller.signal.aborted) setTodos(records);
-    }).catch((error: unknown) => {
-      if (controller.signal.aborted || error instanceof DOMException && error.name === "AbortError") return;
-      setLoadError(todoError(error));
-    });
-    return () => controller.abort();
-  }, [api, loadAttempt, projectScope, projectsEnabled, today, v2Api, view]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    if (!projectsEnabled || !v2Api) {
-      setProjects([]);
-      setProjectError(null);
-      setProjectScope({ kind: "all" });
-      return () => controller.abort();
+  const key = JSON.stringify([view, today, projectScope, projectsEnabled]);
+  const read = useCallback((signal:AbortSignal) => projectsEnabled && v2Api
+    ? v2Api.listTodosByProject(view, projectScope, today, signal) : api.listTodos(view,today,signal),
+    [api, projectScope, projectsEnabled, today, v2Api, view]);
+  const {data:todos, error, update, clear} = useDirectoryRead(key, read, loadAttempt, context?.capabilitiesStatus !== "loading");
+  function measurePanel() {
+    const panel = page.current?.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])');
+    setLoadingHeight(panel?.getBoundingClientRect().height ?? 0);
+  }
+  function changeView(next: typeof view) {
+    if (next === view) return;
+    measurePanel();
+    clear();
+    setView(next);
+  }
+  function changeProject(next: WorkProjectScopeFilter) {
+    measurePanel();
+    clear();
+    setProjectScope(next);
+  }
+  const refresh = () => setLoadAttempt(n => n+1);
+  const activeKey = useRef(key);
+  useLayoutEffect(() => { activeKey.current = key; }, [key]);
+  const rows = () => Array.from(page.current?.querySelectorAll<HTMLElement>("li[data-id]") ?? []);
+  const restoreRow = () => requestAnimationFrame(() => {
+    const visible = rows();
+    const row = visible.find(el => el.dataset.id === origin.current) ?? (origin.current ? visible[Math.min(originIndex.current, visible.length-1)] : undefined);
+    const item = row?.querySelector<HTMLElement>(originControl.current) ?? row?.querySelector<HTMLElement>("[data-title]");
+    (item ?? page.current?.querySelector<HTMLElement>("[data-create]"))?.focus({preventScroll:true});
+  });
+  const before = useRef<{key:string; tops:Map<string,number>; focusId?:string; selector:string} | null>(null);
+  const rowAnimations = useRef<Animation[]>([]);
+  useLayoutEffect(() => {
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const stop = () => {rowAnimations.current.forEach(animation => animation.cancel()); rowAnimations.current = [];};
+    reduce?.addEventListener("change", stop);
+    return () => {reduce?.removeEventListener("change", stop); stop();};
+  }, []);
+  useLayoutEffect(() => {
+    const previous = before.current; before.current = null;
+    if (!previous || previous.key !== key) return;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    rowAnimations.current.forEach(animation => animation.cancel());
+    rowAnimations.current = [];
+    for (const row of rows()) {
+      const old = previous.tops.get(row.dataset.id!);
+      const top = row.getBoundingClientRect().top;
+      const delta = old === undefined ? 0 : old - top;
+      if (delta && !reduce?.matches && row.animate) rowAnimations.current.push(row.animate([
+        {transform:`translateY(${Math.abs(delta) < window.innerHeight ? delta : 0}px)`,opacity:.65}, {transform:"none",opacity:1}
+      ], {duration:200,easing:"cubic-bezier(.22,.72,.22,1)"}));
     }
-    setProjects(null);
-    setProjectError(null);
-    void v2Api.listProjects("all", controller.signal).then((records) => {
-      if (!controller.signal.aborted) setProjects(records);
-    }).catch((error: unknown) => {
-      if (controller.signal.aborted || error instanceof DOMException && error.name === "AbortError") return;
-      setProjectError(todoError(error));
-    });
-    return () => controller.abort();
-  }, [projectAttempt, projectsEnabled, v2Api]);
-
-  const refresh = () => setLoadAttempt((value) => value + 1);
-  const mutate = async (todo: WorkTodo, action: WorkTodoRowAction) => {
-    if (busyTodoId) return;
-    setBusyTodoId(todo.id);
-    setStatusNotice(null);
-    const logicalKey = `${action}:${todo.id}:${todo.version}`;
+    if (previous.focusId) (rows().find(row => row.dataset.id === previous.focusId)?.querySelector<HTMLElement>(previous.selector)
+      ?? page.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus({preventScroll:true});
+    // A background GET can return during the slide; it does not own its lifetime.
+  }, [key, todos]);
+  const mutate = async (todo:WorkTodo, action:WorkTodoRowAction) => {
+    if (locks.current.has(todo.id)) return;
+    locks.current.add(todo.id); setBusyIds(new Set(locks.current)); setNotice(null);
+    const logical = `${action}:${todo.id}:${todo.version}`;
+    const input = {expectedVersion:todo.version, operationKey:operationKeys.keyFor(logical,"todo-"+action)};
+    const desired = (current:WorkTodo) => action === "complete" ? current.status === "completed" : action === "reopen" ? current.status === "open"
+      : action === "important" ? current.isImportant !== todo.isImportant : current.myDayDate === (action === "my-day" ? today : null);
     try {
-      const operationKey = operationKeys.keyFor(logicalKey, `todo-${action}`);
-      if (action === "complete") await api.completeTodo(todo.id, { expectedVersion: todo.version, operationKey });
-      else if (action === "reopen") await api.reopenTodo(todo.id, { expectedVersion: todo.version, operationKey });
-      else if (action === "my-day") await api.setTodoMyDay(todo.id, { day: today, expectedVersion: todo.version, operationKey });
-      else if (action === "remove-my-day") await api.removeTodoMyDay(todo.id, { expectedVersion: todo.version, operationKey });
-      else await api.updateTodo(todo.id, { expectedVersion: todo.version, operationKey, isImportant: !todo.isImportant });
-      operationKeys.settle(logicalKey);
-      if (action === "complete" && todo.sourceFindingKind === "commitment") {
-        setStatusNotice("已更新你的待办状态；会议记录中的原始承诺没有改变。");
+      let result:WorkTodo;
+      try {
+        if (action === "complete") result = await api.completeTodo(todo.id,input);
+        else if (action === "reopen") result = await api.reopenTodo(todo.id,input);
+        else if (action === "my-day") result = await api.setTodoMyDay(todo.id,{...input,day:today});
+        else if (action === "remove-my-day") result = await api.removeTodoMyDay(todo.id,input);
+        else result = await api.updateTodo(todo.id,{...input,isImportant:!todo.isImportant});
+      } catch (failure) {
+        if (isDefinitiveWorkReviewApiError(failure) && !(failure instanceof WorkReviewApiError && failure.status === 409)) throw failure;
+        const current = (await api.getTodo(todo.id)).todo;
+        if (!desired(current)) {refresh(); throw failure;}
+        result = current;
       }
+      operationKeys.settle(logical);
+      if (activeKey.current !== key) {refresh(); return;}
+      const leaving = action === "complete" || action === "reopen";
+      setReceipt({id:todo.id,action});
+      if (leaving && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) await new Promise(resolve => window.setTimeout(resolve,145));
+      if (activeKey.current !== key) {refresh(); return;}
+      const visible = rows(), index = visible.findIndex(el => el.dataset.id === todo.id);
+      const focused = visible[index]?.contains(document.activeElement);
+      before.current = {key, tops:new Map(visible.map(row => [row.dataset.id!,row.getBoundingClientRect().top])),
+        focusId:focused ? (leaving ? (visible[index+1] ?? visible[index-1])?.dataset.id ?? "tab" : todo.id) : undefined,
+        selector:leaving ? 'input[type="checkbox"]' : action === "important" ? "summary" : "[data-day]"};
+      update(previous => leaving ? previous.filter(item => item.id !== todo.id) : previous.map(item => item.id === todo.id ? {...result, projects:result.projects ?? item.projects} : item));
+      if (leaving) setNotice({key, text:action === "reopen" ? "待办已重新打开。" : todo.sourceFindingKind === "commitment" ? "待办已完成，会议中的原始承诺仍保留。" : "待办已完成。"});
       refresh();
-    } catch (error) {
-      operationKeys.settle(logicalKey, error);
-      setLoadError(todoError(error));
+    } catch (failure) {
+      operationKeys.settle(logical, failure);
+      setNotice({key, rowId:todo.id, text:todoError(failure)});
+      if (failure instanceof WorkReviewApiError && [401,403,404,410].includes(failure.status)) refresh();
     } finally {
-      setBusyTodoId(null);
+      locks.current.delete(todo.id); setBusyIds(new Set(locks.current)); setReceipt(current => current?.id === todo.id ? null : current);
     }
   };
-
-  const panel = loadError ? (
-    <ProductState action={<button className={workStyles.secondaryButton} onClick={refresh} type="button">重新加载</button>} description={loadError} title="暂时无法读取待办" tone="error" />
-  ) : todos === null ? (
-    <ProductState title="正在读取待办…" tone="loading" />
-  ) : todos.length === 0 ? (
-    <ProductState action={<button className={workStyles.secondaryButton} onClick={() => setDialog({ mode: "create" })} type="button">新建待办</button>} description="新建一项，或者从已确认的会议行动事项中加入。" title={view === "completed" ? "还没有已完成的待办" : "这个视图还没有待办"} tone="empty" />
-  ) : (
-    <WorkTodoRows busyTodoId={busyTodoId} onAction={mutate} onOpen={setSelectedTodoId} today={today} todos={todos} />
-  );
-
+  const groups = new Map<string, WorkTodo[]>();
+  for (const todo of todos ?? []) {
+    const group = view === "all" ? todo.myDayDate === today ? "今天" : "其他未完成" : view === "planned" ? todo.currentDueDate ?? "" : "";
+    const items = groups.get(group); if (items) items.push(todo); else groups.set(group,[todo]);
+  }
+  const labels = view === "all" ? ["今天","其他未完成"].filter(label => groups.has(label)) : [...groups.keys()];
+  const panel = <>
+    {error && <p role="alert">{error} <button className={a.secondary} onClick={() => {
+      measurePanel();
+      page.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({preventScroll:true});
+      refresh();
+    }}>重新加载</button></p>}
+    {todos === null ? !error && <p className={d.loading} style={{minHeight: loadingHeight || undefined}} role="status">正在读取待办…</p> :
+      !todos.length ? <ProductState title={view === "completed" ? "还没有已完成的待办" : "这个视图还没有待办"} tone="empty"/> :
+      labels.map(label => <section className={d.group} key={label}>{label && <h2>{view === "planned" ? formatWorkTodoDate(label) : label}</h2>}
+        <ul>{groups.get(label)?.map(todo => <TodoRow key={todo.id} todo={todo} today={today} busy={busyIds.has(todo.id)} receipt={receipt?.id === todo.id ? receipt.action : undefined}
+          failure={notice?.key === key && notice.rowId === todo.id ? notice.text : undefined}
+          onAction={mutate} onOpen={id => {
+            origin.current=id;
+            originControl.current = document.activeElement?.tagName === "SUMMARY" ? "summary" : "[data-title]";
+            originIndex.current = rows().findIndex(row => row.dataset.id === id);
+            setSelectedTodoId(id);
+          }}/>)}</ul></section>)}
+  </>;
   return (
-    <main className={workStyles.page}>
-      <header className={styles.todoPageHeader}>
-        <div><h1>待办</h1><p>管理我的待办和需要继续跟进的人，不改变会议中的原始事实。</p></div>
-        <button className={workStyles.primaryButton} onClick={() => { setDialogError(null); setDialog({ mode: "create" }); }} type="button">新建待办</button>
-      </header>
-      {statusNotice ? <p aria-live="polite" className={styles.statusNotice}>{statusNotice}</p> : null}
-      {projectsEnabled ? (
-        <div className={workStyles.projectFilterBar}>
-          <WorkProjectFilter
-            disabled={projects === null || Boolean(projectError)}
-            onChange={setProjectScope}
-            projects={projects ?? []}
-            value={projectScope}
-          />
-          <Link className={workStyles.secondaryButton} href="/work-review/projects">管理项目</Link>
-        </div>
-      ) : null}
-      {projectError ? (
-        <div className={workStyles.filterError} role="alert">
-          <p>{projectError}</p>
-          <button className={workStyles.secondaryButton} onClick={() => setProjectAttempt((value) => value + 1)} type="button">重新读取项目</button>
-        </div>
-      ) : null}
-      <ProductTabs
-        ariaLabel="待办视图"
-        items={VIEW_ITEMS.map((item) => ({ id: item.id, label: item.label, panel }))}
-        onChange={(next) => setView(next as Exclude<WorkTodoView, "today">)}
-        value={view}
-      />
+    <main className={a.page} ref={page}>
+      <header className={a.todayHead}><h1>待办</h1><button data-create className={a.primary} onClick={() => {origin.current=null; setDialogError(null); setDialog({mode:"create"});}}><ArchiveIcon name="plus"/>新建待办</button></header>
+      <ArchiveTabs ariaLabel="待办视图" value={view} onChange={next => changeView(next as typeof view)}
+        toolbar={<>{projectsEnabled && v2Api && <ProjectTools api={v2Api} scope={projectScope} onChange={changeProject}/>}
+        </>}
+        items={VIEW_ITEMS.map(item => ({...item, panel:item.id === view ? panel : null}))}/>
+      {notice?.key === key && !notice.rowId && <p className={d.notice} role="status">{notice.text}</p>}
       <WorkTodoDialog
+        addToTodayDefault
         api={api}
         error={dialogError}
         mode={dialog?.mode ?? "create"}
-        onClose={() => setDialog(null)}
+        onClose={() => { setDialog(null); restoreRow(); }}
         onSubmit={async (input: WorkTodoDialogSubmission) => {
           setDialogError(null);
           try {
@@ -260,6 +270,7 @@ export function WorkTodoListPage({ api: apiOverride }: Readonly<{ api?: WorkRevi
             }
             setDialog(null);
             refresh();
+            restoreRow();
           } catch (error) {
             setDialogError(todoError(error));
             throw error;
@@ -273,7 +284,7 @@ export function WorkTodoListPage({ api: apiOverride }: Readonly<{ api?: WorkRevi
       <WorkTodoDetail
         api={api}
         onChanged={refresh}
-        onClose={() => setSelectedTodoId(null)}
+        onClose={() => {setSelectedTodoId(null); restoreRow();}}
         onEdit={(todo) => { setSelectedTodoId(null); setDialogError(null); setDialog({ mode: "edit", todo }); }}
         open={Boolean(selectedTodoId)}
         todoId={selectedTodoId}

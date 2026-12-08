@@ -8,6 +8,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState
 } from "react";
 
@@ -22,6 +23,7 @@ import {
 } from "@/lib/client/work-review-api";
 
 import styles from "./work-review.module.css";
+import a from "./work-archive.module.css";
 import { WorkReviewNav } from "./work-review-nav";
 import { DISABLED_WORK_REVIEW_CAPABILITIES } from "./work-review-v2";
 
@@ -34,7 +36,22 @@ export type WorkReviewFeatureFlags = Readonly<{
   verifierEnabled: boolean;
 }>;
 
+import type { WorkAgendaItem } from "@/lib/domain/work-preparation";
+import type { WorkProjectScopeFilter } from "@/lib/domain/work-project";
+
+type MeetingReturn = { scope: WorkProjectScopeFilter; rowId: string; scrollY: number; account: string };
+export type ProjectPosition = {
+  projectId: string; y: number; expanded: string[]; link: string | null; linkScope?: string; filter?: string;
+};
+type ProjectReturn = {
+  account: string; address: string; position: ProjectPosition;
+  preparation: string; preparationGoal: string; comparisonGoal: string;
+  agendaDrafts: Map<string, {version: number; items: WorkAgendaItem[]}>;
+  selections: Map<string, string[]>;
+};
 type WorkReviewContextValue = Readonly<{
+  projectReturn?: React.RefObject<ProjectReturn | null>;
+  meetingReturn?: React.RefObject<MeetingReturn | null>;
   api: WorkReviewApi;
   capabilities: WorkReviewCapabilities;
   capabilitiesStatus: "loading" | "ready" | "error";
@@ -67,6 +84,8 @@ export function WorkReviewShell({
   dailyReflectionEnabled: boolean;
 }>) {
   const router = useRouter();
+  const projectReturn = useRef<ProjectReturn | null>(null);
+  const meetingReturn = useRef<MeetingReturn | null>(null);
   const client = useMemo(() => api ?? createWorkReviewApi(), [api]);
   const [auth, setAuth] = useState<
     | { status: "checking" }
@@ -91,7 +110,8 @@ export function WorkReviewShell({
       if (controller.signal.aborted) return;
       if (!user) {
         setAuth({ status: "anonymous" });
-        router.replace("/date-companion");
+        const returnTo = window.location.pathname + window.location.search + window.location.hash;
+        router.replace("/date-companion?" + new URLSearchParams({returnTo}));
         return;
       }
       setAuth({ status: "authenticated", user });
@@ -129,7 +149,7 @@ export function WorkReviewShell({
   if (auth.status !== "authenticated") {
     const failed = auth.status === "error";
     return (
-      <div className={styles.app}>
+      <div className={`${styles.app} ${a.shell}`}>
         <main className={styles.centeredState}>
           <ProductState
             action={failed ? (
@@ -158,22 +178,24 @@ export function WorkReviewShell({
   return (
     <WorkReviewContext.Provider value={{
       api: client,
+      meetingReturn, projectReturn,
       capabilities,
       capabilitiesStatus,
       featureFlags,
       refreshCapabilities,
       user: auth.user
     }}>
-      <div className={styles.app}>
-        <header className={styles.topBar}>
+      <div className={`${styles.app} ${a.shell}`}>
+        <header className={a.mast}><div className={a.bar}>
           <ProductSwitcher
             accountId={auth.user.id}
             currentProduct="office_review"
+            brandLabel="Daily Brief · 办公复盘"
             dailyReflectionEnabled={dailyReflectionEnabled}
             workReviewEnabled
           />
+          <WorkReviewNav projectsEnabled={capabilities.projects} todoEnabled={todoEnabled} weeklyEnabled={capabilities.weekly} />
           <div className={styles.topBarTools}>
-            <span>工作复盘 · 私密会议整理</span>
             <ProductAccountMenu
               onLogout={async () => {
                 await client.logout();
@@ -182,8 +204,7 @@ export function WorkReviewShell({
               userLabel={userLabel}
             />
           </div>
-        </header>
-        <WorkReviewNav projectsEnabled={capabilities.projects} todoEnabled={todoEnabled} weeklyEnabled={capabilities.weekly} />
+        </div></header>
         {children}
       </div>
     </WorkReviewContext.Provider>

@@ -268,6 +268,43 @@ afterEach(() => {
 });
 
 describe("Weekly reading layout interactions", () => {
+  it("shows a normal verification label only inside an available source", async () => {
+    const client = api({ getWeeklySource: vi.fn().mockResolvedValueOnce({
+      identity: { sourceKind: "project", included: true }, source: { name: "样例项目", status: "active" }
+    }).mockRejectedValue(new WorkReviewApiError(404, "weekly_source_not_found")) });
+    renderWeekly(client);
+    const trigger = await screen.findByRole("button", { name: /查看来源/ });
+    expect(screen.queryByText("来源已核对")).not.toBeInTheDocument();
+    fireEvent.click(trigger);
+    expect(await screen.findByText("来源已核对")).toBeVisible();
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.queryByText("来源已核对")).not.toBeInTheDocument());
+    fireEvent.click(trigger);
+    expect(await screen.findByText("来源已不可用")).toBeVisible();
+    expect(screen.queryByText("来源已核对")).not.toBeInTheDocument();
+    expect(client.getWeeklySource).toHaveBeenCalledTimes(2);
+  });
+
+  it("announces an item edit after readback and clears it on a change of report", async () => {
+    const client = api();
+    const view = renderWeekly(client);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+    fireEvent.change(screen.getByLabelText("编辑回顾内容"), { target: { value: "修订后的样例" } });
+    let finishRead!: (value: Awaited<ReturnType<WorkReviewV2CoreApi["getWeeklyReviewDetail"]>>) => void;
+    vi.mocked(client.getWeeklyReviewDetail).mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => expect(client.getWeeklyReviewDetail).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText("修改已保存。")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("编辑回顾内容")).toHaveValue("修订后的样例");
+    await act(async () => finishRead({ review: review(), items: [item({ userText: "修订后的样例" })], sourceSummary: summary }));
+    expect(screen.getByText("修改已保存。").closest("[role=status]")).toHaveAttribute("aria-atomic", "true");
+    navigation.search = new URLSearchParams("weekStart=2026-08-24&scope=all");
+    view.rerender(weeklyElement(client));
+    await waitFor(() => expect(screen.queryByText("修改已保存。")).not.toBeInTheDocument());
+    expect(client.updateWeeklyItem).toHaveBeenCalledTimes(1);
+    expect(client.generateWeeklyReview).not.toHaveBeenCalled();
+  });
+
   it("collapses detailed statistics while keeping omitted-source information visible", async () => {
     const limited = { ...summary, truncated: true, omittedFindingCount: 2 };
     renderWeekly(api({ getWeeklyReview: vi.fn().mockResolvedValue({ review: review(), items: [item()], sourceSummary: limited }) }));
@@ -307,14 +344,14 @@ describe("Weekly reading layout interactions", () => {
     renderWeekly(client);
     await screen.findByText("有效概览");
     expect(client.getWeeklySource).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "查看本条全部来源（2）" }));
+    fireEvent.click(screen.getByRole("button", { name: /查看来源 · 2 段/ }));
     const sourceButton = screen.getByRole("button", { name: "来源 2" });
     sourceButton.focus();
     fireEvent.click(sourceButton);
     await waitFor(() => expect(client.getWeeklySource).toHaveBeenCalledWith("wrw_1", refs[1], expect.any(AbortSignal)));
     expect(await screen.findByText("这条来源暂时不可用")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "返回周回顾" }));
-    expect(screen.getByRole("button", { name: "查看本条全部来源（2）" })).toHaveFocus();
+    fireEvent.keyDown(sourceButton, { key: "Escape" });
+    expect(screen.getByRole("button", { name: /查看来源 · 2 段/ })).toHaveFocus();
   });
 
   it("hides and restores a row through the collapsed list without restoring invalidated text", async () => {
@@ -471,7 +508,8 @@ describe("Weekly supplied content semantics", () => {
     expect(screen.getByRole("heading", { name: "关键决定与变化" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "仍在进行" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "AI建议关注" })).toBeVisible();
-    expect(screen.getAllByText("来源已核对")).toHaveLength(5);
+    expect(screen.queryByText("来源已核对")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /查看来源/ })).toHaveLength(5);
     fireEvent.click(screen.getByRole("button", { name: "复制全文" }));
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalled());
     const copied = vi.mocked(navigator.clipboard.writeText).mock.calls[0]![0];
@@ -495,7 +533,7 @@ describe("Weekly QA fixed query window", () => {
   async function openQa(client: WorkReviewV2CoreApi) {
     let view!: ReturnType<typeof renderWeekly>;
     await act(async () => { view = renderWeekly(client); });
-    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "问问本周" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "问问本周" })); });
     return view;
   }
   async function advance(ms: number) { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); }
@@ -533,6 +571,8 @@ describe("Weekly QA fixed query window", () => {
     await advance(5_000);
     expect(screen.queryByText("问题甲")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "更新结果" })).toBeEnabled();
+    await advance(2_601);
+    expect(screen.queryByText("结果已更新")).not.toBeInTheDocument();
     await advance(90_000);
     expect(client.getWeeklyQa).toHaveBeenCalledTimes(2);
   });
@@ -591,10 +631,21 @@ describe("Weekly QA fixed query window", () => {
     const client = api({ getWeeklyQa: vi.fn().mockResolvedValueOnce(waiting()).mockResolvedValue({ thread: thread(), messages: [question(), qaMessage({ answerStatus })] }) });
     await openQa(client);
     await advance(5_000);
-    expect(screen.getByText("这轮问答结果已更新。")).toBeVisible();
+    const receipt = screen.getByText("结果已更新");
+    expect(receipt).toHaveAttribute("role", "status");
+    expect(receipt.parentElement).toContainElement(screen.getByRole("button", { name: "更新结果" }));
+    const time = screen.getAllByLabelText(/查看详细时间/)[0]!;
+    expect(time).toHaveTextContent(/^\d{2}:\d{2}$/u);
+    const fullTime = time.parentElement!.querySelector(":scope > time")!;
+    expect(fullTime).not.toBeVisible();
+    fireEvent.click(time);
+    expect(fullTime).toBeVisible();
+    expect(fullTime).toHaveAttribute("datetime", question().createdAt);
     expect(screen.queryByText(/正在等待问答结果/u)).not.toBeInTheDocument();
     if (answerStatus === "answered") expect(screen.getByText("有来源的回答")).toBeVisible();
     else expect(screen.queryByText("有来源的回答")).not.toBeInTheDocument();
+    await advance(2_601);
+    expect(screen.queryByText("结果已更新")).not.toBeInTheDocument();
     await advance(90_000);
     expect(client.getWeeklyQa).toHaveBeenCalledTimes(2);
     expect(client.askWeeklyQa).not.toHaveBeenCalled();
@@ -653,15 +704,27 @@ describe("Weekly QA fixed query window", () => {
     expect(client.askWeeklyQa).not.toHaveBeenCalled();
   });
 
+  it("keeps an IME confirmation in the question draft until the user sends it", async () => {
+    const client = api({ getWeeklyQa: vi.fn().mockResolvedValue(null) });
+    await openQa(client);
+    const input = screen.getByLabelText("继续问这一周");
+    fireEvent.click(screen.getByRole("button", { name: "本周做出了哪些决定？" }));
+    fireEvent.compositionStart(input);
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true, keyCode: 229 });
+    fireEvent.compositionEnd(input);
+    expect(input).toHaveValue("本周做出了哪些决定？");
+    expect(client.askWeeklyQa).not.toHaveBeenCalled();
+  });
+
   it("reads on QA re-entry and preserves the same-scope draft", async () => {
     vi.useFakeTimers();
     const client = api({ getWeeklyQa: vi.fn().mockResolvedValue(null) });
     await openQa(client);
-    await act(async () => { fireEvent.change(screen.getByLabelText("继续问这一周"), { target: { value: "保留草稿" } }); fireEvent.click(screen.getByRole("tab", { name: "本周回顾" })); });
+    await act(async () => { fireEvent.change(screen.getByLabelText("继续问这一周"), { target: { value: "保留草稿" } }); fireEvent.click(screen.getByRole("button", { name: "关闭" })); });
     await advance(60_000);
     expect(client.getWeeklyQa).toHaveBeenCalledTimes(1);
     vi.mocked(client.getWeeklyQa).mockResolvedValue(waiting());
-    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "问问本周" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "问问本周" })); });
     expect(client.getWeeklyQa).toHaveBeenCalledTimes(2);
     expect(screen.getByLabelText("继续问这一周")).toHaveValue("保留草稿");
     await advance(5_000);
@@ -748,7 +811,7 @@ describe("Weekly QA source-backed status display", () => {
   async function open(client: WorkReviewV2CoreApi) {
     const view = renderWeekly(client);
     await screen.findByText("有效概览");
-    fireEvent.click(screen.getByRole("tab", { name: "问问本周" }));
+    fireEvent.click(screen.getByRole("button", { name: "问问本周" }));
     return view;
   }
 
@@ -835,7 +898,7 @@ describe("Weekly QA source-backed status display", () => {
     const getWeeklySource = vi.fn().mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
     const client = api({ getWeeklyQa: vi.fn().mockResolvedValue({ thread: thread(), messages: [{ ...answer(), sourceRefs: [refs[0]] }] }), getWeeklySource });
     await act(async () => { renderWeekly(client); });
-    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "问问本周" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "问问本周" })); });
     const signal = getWeeklySource.mock.calls[0][2] as AbortSignal;
     expect(screen.getByText(raw.replaceAll("\n", " "))).toBeVisible();
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
@@ -883,7 +946,7 @@ describe("Work Review Weekly UI", () => {
       await waitFor(() => expect(client.getWeeklyReviewDetail).toHaveBeenCalled());
       expect(screen.queryByRole("heading", { name: "已生成，部分内容待核对" })).not.toBeInTheDocument();
     }
-    fireEvent.click(screen.getAllByRole("button", { name: "来源 1" })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { name: /查看来源/ })[0]!);
     await waitFor(() => expect(getWeeklySource).toHaveBeenCalledWith("wrw_1", "evidence:publication_1:segment_1", expect.any(AbortSignal)));
     expect(client.generateWeeklyReview).not.toHaveBeenCalled();
     expect(client.regenerateWeeklyReview).not.toHaveBeenCalled();
@@ -943,7 +1006,7 @@ describe("Work Review Weekly UI", () => {
     expect(screen.getByLabelText("编辑回顾内容")).toHaveValue("尚未保存的草稿");
     expect(client.generateWeeklyReview).not.toHaveBeenCalled();
     expect(client.regenerateWeeklyReview).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("tab", { name: "问问本周" }));
+    fireEvent.click(screen.getByRole("button", { name: "问问本周" }));
     expect(await screen.findByLabelText("继续问这一周")).toBeDisabled();
   });
 
@@ -967,7 +1030,8 @@ describe("Work Review Weekly UI", () => {
     }) }));
     expect(await screen.findByText(/这份回顾尚未评估完整性/u)).toBeVisible();
     expect(screen.getByText("有效概览")).toBeVisible();
-    expect(screen.getByText("来源已核对")).toBeVisible();
+    expect(screen.queryByText("来源已核对")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /查看来源/ })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText(/质量通过|完整性已通过/u)).not.toBeInTheDocument();
   });
 
@@ -986,10 +1050,11 @@ describe("Work Review Weekly UI", () => {
     expect(await screen.findByRole("heading", { name: "AI建议关注" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "下周关注" })).not.toBeInTheDocument();
     expect(screen.getByText("AI 建议，不是承诺")).toBeVisible();
-    expect(screen.getAllByText("来源已核对").length).toBeGreaterThan(0);
+    expect(screen.queryByText("来源已核对")).not.toBeInTheDocument();
     expect(screen.queryByText("已核对", { exact: true })).not.toBeInTheDocument();
     expect(screen.getByText("经限定核对")).toBeVisible();
     expect(screen.getByText("用户编辑")).toBeVisible();
+    fireEvent.click(screen.getByText("来源详情"));
     expect(screen.getByText(/来源核对仅检查原始记录/u)).toBeVisible();
     const legacyText = "AI建议关注：核对范围；正文中的 GPT 保持不变。";
     const legacy = screen.getByText(legacyText).closest("li")!;
@@ -1180,14 +1245,14 @@ describe("Work Review Weekly UI", () => {
     renderWeekly(api({ clearWeeklyQa, getWeeklyQa, getWeeklySource }));
 
     await screen.findByText("有效概览");
-    fireEvent.click(screen.getByRole("tab", { name: "问问本周" }));
+    fireEvent.click(screen.getByRole("button", { name: "问问本周" }));
 
     expect(await screen.findByText("有来源的回答")).toBeVisible();
     expect(screen.getByText("待办当前状态为 open 是什么意思？")).toBeVisible();
     expect(screen.getByText("待办当前系统状态为 open。待办曾被标记为 completed。")).toBeVisible();
     expect(messages).toEqual(originalMessages);
     expect(screen.queryByText("未经过逐条核验的回答")).not.toBeInTheDocument();
-    expect(screen.getByText("回答正文需要通过 Weekly QA Verifier 后才会显示。")).toBeVisible();
+    expect(screen.getByText("回答正文需核对后显示。")).toBeVisible();
     expect(screen.getByText("在本周已确认的工作记录中，没有找到足够依据回答这个问题。")).toBeVisible();
     expect(screen.getByText("这轮回答没有完成。当前记录中没有可展示的回答正文。")).toBeVisible();
     expect(screen.queryByText("内部失败正文")).not.toBeInTheDocument();
@@ -1197,11 +1262,33 @@ describe("Work Review Weekly UI", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "来源 1" })[0]!);
     expect(await screen.findByText("这是会议中的原话。待办当前状态为 open。")).toBeVisible();
     expect(screen.getByRole("link", { name: "打开会议" })).toHaveAttribute("href", "/work-review/meetings/meeting%2F1");
-    fireEvent.click(screen.getByRole("button", { name: "返回周回顾" }));
+    fireEvent.click(screen.getByRole("button", { name: "返回上一层" }));
 
     fireEvent.click(screen.getByRole("button", { name: "清空记录" }));
     fireEvent.click(screen.getByRole("button", { name: "清空问答" }));
     await waitFor(() => expect(clearWeeklyQa).toHaveBeenCalledWith("wrw_1", expect.objectContaining({ expectedVersion: 4 }), expect.any(AbortSignal)));
+  });
+
+  it("labels the shown historical fragment of a partially answered question", async () => {
+    const text = "另有一条12月7日的独立记录：林宁承诺负责部署杉木发布版本，截止2026年12月9日18:00，当时部署尚未完成。";
+    const messages = [
+      qaMessage({ id: "wrqm_partial", text, answerStatus: "partially_answered" }),
+      qaMessage({ id: "wrqm_hidden_partial", text: "已失效的片段", answerStatus: "partially_answered",
+        invalidatedAt: "2026-12-08T07:20:00.000Z" }),
+      qaMessage({ id: "wrqm_complete", text: "另一条完整回答" })
+    ];
+    const getWeeklyQa = vi.fn<WorkReviewV2CoreApi["getWeeklyQa"]>().mockResolvedValue({ thread: thread(), messages });
+    renderWeekly(api({ getWeeklyQa }));
+    await screen.findByText("有效概览");
+    fireEvent.click(screen.getByRole("button", { name: "问问本周" }));
+
+    const fragment = await screen.findByText(text);
+    const partial = within(fragment.closest("li")!);
+    expect(partial.getByText("部分回答")).toBeVisible();
+    expect(partial.getByRole("button", { name: "来源 1" })).toBeVisible();
+    expect(screen.getAllByText("部分回答")).toHaveLength(1);
+    expect(screen.queryByText("已失效的片段")).not.toBeInTheDocument();
+    expect(within(screen.getByText("另一条完整回答").closest("li")!).getByText("本周回答")).toBeVisible();
   });
 
   it("gates old QA immediately while a new URL scope is loading", async () => {
@@ -1222,7 +1309,7 @@ describe("Work Review Weekly UI", () => {
     const view = renderWeekly(client);
 
     await screen.findByText("有效概览");
-    fireEvent.click(screen.getByRole("tab", { name: "问问本周" }));
+    fireEvent.click(screen.getByRole("button", { name: "问问本周" }));
     expect(await screen.findByText("有来源的回答")).toBeVisible();
     fireEvent.change(screen.getByLabelText("继续问这一周"), { target: { value: "旧范围草稿" } });
 
@@ -1235,7 +1322,7 @@ describe("Work Review Weekly UI", () => {
     expect(askWeeklyQa).not.toHaveBeenCalled();
 
     rejectNextScope(new WorkReviewApiError(503, "weekly_review_unavailable"));
-    expect(await screen.findByText("暂时无法读取周回顾")).toBeVisible();
+    expect(await within(screen.getByRole("dialog",{name:"问问本周"})).findByText("暂时无法读取周回顾")).toBeVisible();
     expect(screen.getByRole("button", { name: "重新加载" })).toBeVisible();
   });
 

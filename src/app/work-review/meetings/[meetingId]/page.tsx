@@ -8,5 +8,5 @@ export default async function WorkMeetingDetailPage({
   params
 }: Readonly<{ params: Promise<{ meetingId: string }> }>) {
   const { meetingId } = await params;
-  return <WorkMeetingDetail meetingId={meetingId} />;
+  return <WorkMeetingDetail key={meetingId} meetingId={meetingId} />;
 }

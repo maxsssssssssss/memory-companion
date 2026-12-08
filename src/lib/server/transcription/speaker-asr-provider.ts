@@ -545,7 +545,8 @@ function buildSegmentsFromSpeakerAsr(
 ): TranscriptSegment[] {
   const sentences = data.asr_result?.sentences?.filter((sentence) => sentence.text?.trim()) ?? [];
   const speakerResult = data.speaker_result ?? [];
-  const matchSpeaker = speakerMatcher(speakerResult, audioAccessPolicy !== "daily_reflection_capability");
+  const keepUnmatchedLabel = audioAccessPolicy === undefined || audioAccessPolicy === "legacy_bearer";
+  const matchSpeaker = speakerMatcher(speakerResult, keepUnmatchedLabel);
 
   if (sentences.length === 0) {
     return segmentsFromSpeakerResult(uploadId, speakerResult);

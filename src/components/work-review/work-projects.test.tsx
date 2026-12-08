@@ -103,17 +103,30 @@ function api(overrides: Partial<WorkReviewV2CoreApi> = {}): WorkReviewApi {
 }
 
 describe("Work Review Project UI", () => {
+  it("links directly to the preparation tab for active and archived projects", async () => {
+    const archived = project({ id: "wrp_old", name: "旧版迁移", status: "archived" });
+    render(<WorkProjectsPage api={api({ listProjects: vi.fn().mockResolvedValue([project(), archived]) })} />);
+
+    expect(await screen.findByRole("link", { name: "准备下次会议" })).toHaveAttribute("href", "/work-review/projects/wrp_alpha?section=prepare");
+    fireEvent.click(screen.getByRole("tab", { name: /已归档/u }));
+    expect(screen.getByRole("link", { name: "查看会议准备" })).toHaveAttribute("href", "/work-review/projects/wrp_old?section=prepare");
+  });
+
   it("confirms deletion only for archived projects, allows cancel and waits for server success", async () => {
     const archived = project({ id: "archived", name: "旧项目", status: "archived" });
     let finish!: () => void;
     const deleteProject = vi.fn().mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
     render(<WorkProjectsPage api={api({ deleteProject, listProjects: vi.fn().mockResolvedValue([project(), archived]) })} />);
-    const row = (await screen.findByText("旧项目")).closest("li")!;
-    expect(within(screen.getByText("Alpha 发布").closest("li")!).queryByRole("button", { name: "删除" })).toBeNull();
+    const activeMenu=await screen.findByRole("button",{name:"Alpha 发布的更多操作"});fireEvent.click(activeMenu);
+    expect(within(activeMenu.closest("li")!).queryByRole("button", {name:"删除"})).toBeNull();
+    fireEvent.click(screen.getByRole("tab",{name:/已归档/}));
+    const row=screen.getByText("旧项目").closest("li")!;
+    fireEvent.click(within(row).getByRole("button",{name:/更多操作/}));
     fireEvent.click(within(row).getByRole("button", { name: "删除" }));
     expect(screen.getByText(/删除后无法恢复/u)).toHaveTextContent("会议、待办和已有周回顾仍然保留");
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(deleteProject).not.toHaveBeenCalled();
+    fireEvent.click(within(row).getByRole("button",{name:/更多操作/}));
     fireEvent.click(within(row).getByRole("button", { name: "删除" }));
     fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
     expect(deleteProject).toHaveBeenCalledExactlyOnceWith(archived.id, { expectedVersion: archived.version });
@@ -124,6 +137,7 @@ describe("Work Review Project UI", () => {
     finish();
     await waitFor(() => expect(screen.queryByText("旧项目")).not.toBeInTheDocument());
     expect(screen.getByText("项目已删除；会议、待办和已有周回顾仍然保留。")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab",{name:/使用中/}));
     expect(screen.getByText("Alpha 发布")).toBeVisible();
   });
 
@@ -134,6 +148,8 @@ describe("Work Review Project UI", () => {
     const archived = project({ status: "archived" });
     const listProjects = vi.fn().mockResolvedValue([archived]);
     render(<WorkProjectsPage api={api({ listProjects, deleteProject: vi.fn().mockRejectedValue(error) })} />);
+    fireEvent.click(await screen.findByRole("tab",{name:/已归档/}));
+    fireEvent.click(screen.getByRole("button",{name:/更多操作/}));
     fireEvent.click(await screen.findByRole("button", { name: "删除" }));
     fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(message as string);
@@ -192,8 +208,8 @@ describe("Work Review Project UI", () => {
     })} />);
 
     expect(await screen.findByRole("heading", { name: "项目" })).toBeVisible();
-    expect(screen.getByRole("heading", { name: "使用中的项目" })).toBeVisible();
-    expect(screen.getByRole("heading", { name: "已归档项目" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: /使用中 1/ })).toBeVisible();
+    expect(screen.getByRole("tab", { name: /已归档 1/ })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
     fireEvent.change(screen.getByLabelText(/项目名称/u), { target: { value: "Beta 发布" } });
@@ -209,6 +225,7 @@ describe("Work Review Project UI", () => {
 
     const alphaRow = screen.getByText("Alpha 发布").closest("li");
     expect(alphaRow).not.toBeNull();
+    fireEvent.click(within(alphaRow!).getByRole("button",{name:/更多操作/}));
     fireEvent.click(within(alphaRow!).getByRole("button", { name: "编辑" }));
     fireEvent.change(screen.getByLabelText(/项目名称/u), { target: { value: "Alpha 发布准备" } });
     fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
@@ -220,12 +237,15 @@ describe("Work Review Project UI", () => {
 
     const editedRow = screen.getByText("Alpha 发布准备").closest("li");
     expect(editedRow).not.toBeNull();
+    fireEvent.click(within(editedRow!).getByRole("button",{name:/更多操作/}));
     fireEvent.click(within(editedRow!).getByRole("button", { name: "归档" }));
     expect(screen.getByText(/已有会议和待办关联不会被移除/u)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "确认归档" }));
     await waitFor(() => expect(updateProject).toHaveBeenCalledWith(alpha.id, expect.objectContaining({ status: "archived" })));
 
+    fireEvent.click(screen.getByRole("tab",{name:/已归档/}));
     const restoreRow = await screen.findByText("旧版迁移");
+    fireEvent.click(within(restoreRow.closest("li")!).getByRole("button",{name:/更多操作/}));
     fireEvent.click(within(restoreRow.closest("li")!).getByRole("button", { name: "恢复" }));
     fireEvent.click(screen.getByRole("button", { name: "确认恢复" }));
     await waitFor(() => expect(updateProject).toHaveBeenCalledWith(archived.id, expect.objectContaining({ status: "active" })));

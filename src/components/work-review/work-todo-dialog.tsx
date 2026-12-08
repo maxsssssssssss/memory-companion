@@ -1,8 +1,8 @@
 "use client";
 
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 
-import { ProductDialog } from "@/components/product-system/product-primitives";
+import { ArchivePresence, ArchiveDialog as ProductDialog } from "./work-archive";
 import {
   isDefinitiveWorkReviewApiError,
   type WorkMeetingFinding,
@@ -23,22 +23,10 @@ export type WorkTodoDialogSubmission = WorkTodoDraft & Readonly<{
   ownershipOverrideConfirmed: boolean;
 }>;
 
-export function WorkTodoDialog({
-  addToTodayDefault = false,
-  api,
-  defaultProjectIds = [],
-  error,
-  finding = null,
-  initialKind = "self",
-  mode,
-  onClose,
-  onSubmit,
-  open,
-  projectApi,
-  projectsEnabled = false,
-  today,
-  todo = null
-}: Readonly<{
+import { WorkTodoSource } from "./work-todo-source";
+import directory from "./work-directory.module.css";
+
+type DialogProps = Readonly<{
   addToTodayDefault?: boolean;
   api?: WorkReviewApi;
   defaultProjectIds?: readonly string[];
@@ -53,55 +41,46 @@ export function WorkTodoDialog({
   projectsEnabled?: boolean;
   today: string;
   todo?: WorkTodo | null;
-}>) {
-  const [title, setTitle] = useState("");
-  const [kind, setKind] = useState<WorkTodoKind>(initialKind);
-  const [ownerLabel, setOwnerLabel] = useState("");
-  const [currentDueDate, setCurrentDueDate] = useState("");
-  const [notes, setNotes] = useState("");
-  const [isImportant, setIsImportant] = useState(false);
-  const [myDayDate, setMyDayDate] = useState<string | null>(null);
-  const [projectIds, setProjectIds] = useState<string[]>([]);
+}>;
+export function WorkTodoDialog(props: DialogProps) {
+  const key = props.todo?.id ?? props.finding?.id ?? props.mode;
+  return <ArchivePresence open={props.open}><TodoForm key={key} {...props} open /></ArchivePresence>;
+}
+function TodoForm({
+  addToTodayDefault = false,
+  api,
+  defaultProjectIds = [],
+  error,
+  finding = null,
+  initialKind = "self",
+  mode,
+  onClose,
+  onSubmit,
+  open,
+  projectApi,
+  projectsEnabled = false,
+  today,
+  todo = null
+}: DialogProps) {
+  const sourceDefaults = finding ? getWorkTodoFindingDefaults(finding) : null;
+  const sourceOwner = sourceDefaults?.sourceOwnerLabel;
+  const sourceDate = sourceDefaults?.currentDueDate;
+  const [kind, setKind] = useState(todo?.kind ?? initialKind);
+  const [title, setTitle] = useState(todo?.title ?? sourceDefaults?.title ?? finding?.title ?? "");
+  const [ownerLabel, setOwnerLabel] = useState(todo?.ownerLabel ?? (kind === "waiting_for_other" ? sourceOwner ?? "" : ""));
+  const [currentDueDate, setCurrentDueDate] = useState(todo?.currentDueDate ?? sourceDate ?? "");
+  const [notes, setNotes] = useState(todo?.notes ?? finding?.body ?? "");
+  const [isImportant, setIsImportant] = useState(todo?.isImportant ?? false);
+  const [myDayDate, setMyDayDate] = useState<string | null>(todo ? todo.myDayDate : addToTodayDefault ? today : null);
+  const [projectIds, setProjectIds] = useState(() => todo?.projects?.map(project => project.id) ?? [...defaultProjectIds]);
   const [ownershipOverrideConfirmed, setOwnershipOverrideConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const operationKeyRef = useRef(workTodoOperationKey("todo"));
   const operationFingerprintRef = useRef<string | null>(null);
   const savingRef = useRef(false);
-  const identity = todo?.id ?? finding?.id ?? mode;
-  const defaultProjectIdsKey = JSON.stringify(defaultProjectIds);
   const resolvedProjectApi = projectApi ?? api;
-  const sourceDefaults = finding ? getWorkTodoFindingDefaults(finding) : null;
-  const sourceOwner = sourceDefaults?.sourceOwnerLabel;
-  const sourceDate = sourceDefaults?.currentDueDate;
-  const sourceTitle = sourceDefaults?.title;
-  const projectionSaving = mode === "projection" && saving;
-
-  useEffect(() => {
-    if (!open) return;
-    const nextKind = todo?.kind ?? initialKind;
-    setTitle(todo?.title ?? sourceTitle ?? finding?.title ?? "");
-    setKind(nextKind);
-    setOwnerLabel(
-      todo?.ownerLabel
-        ?? (nextKind === "waiting_for_other"
-          ? sourceOwner ?? ""
-          : "")
-    );
-    setCurrentDueDate(todo?.currentDueDate ?? sourceDate ?? "");
-    setNotes(todo?.notes ?? finding?.body ?? "");
-    setIsImportant(todo?.isImportant ?? false);
-    setMyDayDate(todo?.myDayDate ?? (addToTodayDefault ? today : null));
-    setProjectIds(
-      todo?.projects?.map((project) => project.id)
-      ?? (JSON.parse(defaultProjectIdsKey) as string[])
-    );
-    setOwnershipOverrideConfirmed(false);
-    setLocalError(null);
-    operationKeyRef.current = workTodoOperationKey(mode === "projection" ? "finding-todo" : mode === "edit" ? "edit-todo" : "create-todo");
-    operationFingerprintRef.current = null;
-    // Rebuilding the same Finding DTO during a parent refresh must not erase the draft.
-  }, [addToTodayDefault, defaultProjectIdsKey, finding?.id, finding?.version, identity, initialKind, mode, open, sourceDate, sourceOwner, sourceTitle, today, todo]);
+  const projectionSaving = saving;
 
   const requiresOwnershipOverride = finding?.actionBasis === "assignment_without_acceptance" && kind === "self";
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -170,17 +149,18 @@ export function WorkTodoDialog({
   if (!open) return null;
 
   return (
-    <div className={styles.todoDialog}>
+    <div className={`${styles.todoDialog} ${directory.sheet}`}>
     <ProductDialog
       footer={(
         <div className={styles.dialogActions}>
+          {localError || error ? <p className={workStyles.formError} role="alert">{localError ?? error}</p> : null}
           <button className={workStyles.secondaryButton} disabled={saving} onClick={onClose} type="button">取消</button>
           <button className={workStyles.primaryButton} disabled={saving} form="work-todo-editor" type="submit">
             {saving ? "正在保存…" : mode === "edit" ? "保存修改" : "创建待办"}
           </button>
         </div>
       )}
-      onClose={() => { if (mode !== "projection" || !savingRef.current) onClose(); }}
+      onClose={() => { if (!savingRef.current) onClose(); }}
       open={open}
       title={dialogTitle}
     >
@@ -231,7 +211,7 @@ export function WorkTodoDialog({
         ) : null}
         <label>
           <span>备注</span>
-          <textarea disabled={projectionSaving} maxLength={5_000} onChange={(event) => setNotes(event.target.value)} rows={4} value={notes} />
+          <textarea aria-label="备注" disabled={projectionSaving} maxLength={5_000} onChange={(event) => setNotes(event.target.value)} rows={4} value={notes} />
         </label>
         <div className={styles.todoChecks}>
           <label><input checked={isImportant} disabled={projectionSaving} onChange={(event) => setIsImportant(event.target.checked)} type="checkbox" />标记为重要</label>
@@ -244,9 +224,8 @@ export function WorkTodoDialog({
           </label>
         ) : null}
         {mode === "edit" && todo?.origin === "meeting_finding" ? (
-          <p className={styles.integrityNote}>这里的修改只影响你的待办，不会修改会议结果、负责人原话或原始日期。</p>
+          api && <WorkTodoSource api={api} todo={todo}/>
         ) : null}
-        {localError || error ? <p className={workStyles.formError} role="alert">{localError ?? error}</p> : null}
       </form>
     </ProductDialog>
     </div>

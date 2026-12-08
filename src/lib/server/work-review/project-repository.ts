@@ -596,6 +596,9 @@ export class WorkProjectRepository {
         resourceId,
         resourceKind: input.resourceKind
       });
+      if (projects.some(project => project.status === "archived" && !currentIds.includes(project.id))) {
+        throw new WorkProjectConflictError("project_archived");
+      }
       const changed = currentIds.length !== projectIds.length
         || currentIds.some((projectId) => !projectIds.includes(projectId));
       const now = this.now();

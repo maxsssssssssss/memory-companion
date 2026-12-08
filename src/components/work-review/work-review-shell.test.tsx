@@ -39,7 +39,7 @@ function authenticatedApi(capabilities?: {
 }
 
 describe("WorkReviewShell Todo flag", () => {
-  it("keeps Meetings available while Todo and optional capabilities are disabled", async () => {
+  it("keeps Today and Meetings available while Todo and optional capabilities are disabled", async () => {
     render(
       <WorkReviewShell
         analysisEnabled
@@ -51,10 +51,11 @@ describe("WorkReviewShell Todo flag", () => {
         uploadEnabled
         verifierEnabled
       >
-        <p>legacy-home</p>
+        <p>today-home</p>
       </WorkReviewShell>
     );
-    expect(await screen.findByText("legacy-home")).toBeVisible();
+    expect(await screen.findByText("today-home")).toBeVisible();
+    expect(screen.getByRole("link", { name: "今天" })).toHaveAttribute("href", "/work-review");
     expect(screen.getByRole("link", { name: "会议" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "待办" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "项目" })).not.toBeInTheDocument();
@@ -85,11 +86,11 @@ describe("WorkReviewShell Todo flag", () => {
     );
     const nav = await screen.findByRole("navigation", { name: "工作复盘" });
     expect(nav).toBeVisible();
-    expect(screen.queryByRole("link", { name: "今天" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "今天" })).toHaveAttribute("href","/work-review");
     const projects = await screen.findByRole("link", { name: "项目" });
     expect(projects).toHaveAttribute("href", "/work-review/projects");
     expect(projects).toHaveAttribute("aria-current", "page");
-    expect(within(nav).getAllByRole("link").map(link => link.textContent)).toEqual(["会议", "待办", "项目", "周回顾"]);
+    expect(within(nav).getAllByRole("link").map(link => link.textContent)).toEqual(["今天", "会议", "待办", "项目", "周回顾"]);
     expect(screen.getByRole("link", { name: "待办" })).toHaveAttribute("href", "/work-review/todos");
     expect(screen.getByRole("link", { name: "会议" })).toHaveAttribute("href", "/work-review/meetings");
     expect(await screen.findByRole("link", { name: "周回顾" })).toHaveAttribute("href", "/work-review/weekly");

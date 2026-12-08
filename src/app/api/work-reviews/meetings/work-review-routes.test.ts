@@ -558,11 +558,13 @@ describe("Work Review scoped review routes", () => {
     expect(await responseJson(staleResponse)).toMatchObject({ error: "version_conflict" });
     expect(repository.listCandidates("account_a", ready.meeting.id).map((item) => item.status))
       .toEqual(["accepted", "edited_and_accepted", "retyped_and_accepted", "ignored"]);
-    expect(repository.listFindings("account_a", ready.meeting.id)).toEqual([
+    const findings = repository.listFindings("account_a", ready.meeting.id);
+    expect(findings).toHaveLength(3);
+    expect(findings).toEqual(expect.arrayContaining([
       expect.objectContaining({ sourceCandidateId: accepted!.id, kind: "commitment" }),
       expect.objectContaining({ sourceCandidateId: edited!.id, title: "修订后的标题" }),
       expect.objectContaining({ sourceCandidateId: retyped!.id, kind: "open_question" })
-    ]);
+    ]));
   });
 
   it("completes idempotently without writing Todo, Memory, Person, or generic store data", async () => {

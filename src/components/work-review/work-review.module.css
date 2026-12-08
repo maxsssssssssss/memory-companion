@@ -33,20 +33,6 @@
 .app input::placeholder,
 .app textarea::placeholder { color: var(--db-text-muted); opacity: 1; }
 
-.topBar {
-  position: relative;
-  z-index: var(--db-z-header);
-  display: flex;
-  width: min(calc(100% - 48px), var(--db-shell-width));
-  min-height: calc(76px + env(safe-area-inset-top));
-  align-items: center;
-  justify-content: space-between;
-  margin-inline: auto;
-  padding-top: env(safe-area-inset-top);
-  gap: 20px;
-  border-bottom: 1px solid var(--db-border);
-}
-
 .topBarTools { display: flex; min-width: 0; align-items: center; gap: 14px; }
 .topBarTools > span { overflow: hidden; color: var(--db-text-secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -91,34 +77,6 @@
   margin-inline: auto;
 }
 
-.pageIntro { max-width: var(--db-reading-width); margin-bottom: 40px; }
-.pageIntro h1,
-.meetingHeader h1 {
-  margin: 0;
-  font-family: var(--db-font-display);
-  font-size: clamp(42px, 6vw, 66px);
-  font-weight: 570;
-  letter-spacing: -.035em;
-  line-height: 1.08;
-  text-wrap: balance;
-}
-.pageIntro p { max-width: 68ch; margin: 18px 0 0; color: var(--db-text-secondary); font-size: 16px; line-height: 1.75; }
-.pageIntro small { display: block; margin-top: 13px; color: var(--db-text-muted); font-size: 12px; }
-
-.primarySurface {
-  padding: clamp(24px, 4vw, 40px);
-  border: 1px solid var(--db-border);
-  border-radius: var(--db-radius-surface);
-  background: var(--db-surface);
-}
-
-.sectionHeading { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
-.sectionHeading h2,
-.reviewSection > h2,
-.speakerAliases h2 { margin: 0; font-size: 21px; font-weight: 760; letter-spacing: -.015em; }
-.sectionHeading p,
-.speakerAliases > div:first-child p { max-width: 66ch; margin: 7px 0 0; color: var(--db-text-secondary); font-size: 13px; line-height: 1.65; }
-
 .uploadForm { display: grid; grid-template-columns: minmax(0, 1fr) minmax(190px, .52fr); margin-top: 28px; gap: 18px; }
 .uploadForm label,
 .editorForm label,
@@ -153,9 +111,7 @@
 .tertiaryButton:focus-visible,
 .dangerButton:focus-visible,
 .sourceButton:focus-visible,
-.planChangeList button:focus-visible,
-.backLink:focus-visible,
-.meetingList a:focus-visible {
+.planChangeList button:focus-visible {
   outline: 3px solid var(--db-focus);
   outline-offset: 3px;
 }
@@ -242,39 +198,12 @@ a.secondaryButton { display: inline-flex; align-items: center; justify-content: 
 .dangerButton:disabled,
 .sourceButton:disabled { cursor: not-allowed; opacity: .48; }
 .uploadForm > .primaryButton { grid-column: 1 / -1; justify-self: start; min-width: 190px; }
-
-.recentSection { margin-top: 54px; }
-.recentSection > .sectionHeading { margin-bottom: 18px; }
-.projectFilterBar {
-  display: flex;
-  min-width: 0;
-  align-items: flex-end;
-  justify-content: space-between;
-  margin-bottom: 18px;
-  gap: 14px;
-}
-.projectFilterBar > :first-child { min-width: 0; flex: 1; }
-.projectFilterBar > a { flex: none; }
-.filterError { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; padding: 12px 14px; gap: 12px; border-radius: var(--db-radius-control); background: var(--db-danger-soft); color: var(--db-danger); }
-.filterError p { margin: 0; font-size: 12px; line-height: 1.6; }
-.meetingList { display: grid; margin: 0; padding: 0; border-top: 1px solid var(--db-border); list-style: none; }
-.meetingList li { border-bottom: 1px solid var(--db-border); }
-.meetingList a { display: flex; min-height: 104px; align-items: center; justify-content: space-between; padding: 18px 4px; gap: 24px; color: inherit; text-decoration: none; }
-.meetingList h3 { margin: 0; font-size: 17px; font-weight: 730; overflow-wrap: anywhere; }
-.meetingList p { display: flex; flex-wrap: wrap; margin: 7px 0 0; gap: 7px 16px; color: var(--db-text-muted); font-size: 12px; }
-.meetingListStatus { display: grid; flex: none; justify-items: end; gap: 7px; }
-.meetingListStatus small { color: var(--db-text-muted); font-size: 11px; }
 .statusBadge { display: inline-flex; min-height: 28px; align-items: center; padding: 0 10px; gap: 7px; border-radius: 999px; background: var(--db-surface-muted); color: var(--db-text-secondary); font-size: 11px; font-weight: 760; }
 .statusBadge > span { width: 7px; height: 7px; border-radius: 50%; background: var(--db-accent); }
 .statusBadge[data-tone="error"] { background: var(--db-danger-soft); color: var(--db-danger); }
 .statusBadge[data-tone="error"] > span { background: var(--db-danger); }
 .statusBadge[data-tone="complete"] { background: var(--work-success-soft); color: var(--work-success); }
 .statusBadge[data-tone="complete"] > span { background: var(--work-success); }
-
-.backLink { display: inline-flex; min-height: var(--db-touch-target); align-items: center; margin-bottom: 24px; color: var(--db-accent); font-size: 12px; font-weight: 740; text-decoration: none; }
-.meetingHeader { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 32px; gap: 30px; }
-.meetingHeader h1 { max-width: 16ch; font-size: clamp(38px, 5vw, 58px); overflow-wrap: anywhere; }
-.meetingHeader p { display: flex; flex-wrap: wrap; margin: 12px 0 0; gap: 8px 18px; color: var(--db-text-muted); font-size: 12px; }
 
 .meetingProjects {
   display: grid;
@@ -303,19 +232,11 @@ a.secondaryButton { display: inline-flex; align-items: center; justify-content: 
 .meetingResultStats p { display: flex; align-items: baseline; margin: 0; gap: 6px; color: var(--db-text-secondary); font-size: 12px; line-height: 1.5; }
 .meetingResultStats strong { color: var(--db-accent); font-size: 15px; font-variant-numeric: tabular-nums; }
 
-.reviewPanel,
-.transcriptPanel { display: grid; gap: 32px; }
+.reviewPanel { display: grid; gap: 32px; }
+.transcriptPanel { display: grid; width: min(100%, 820px); margin-inline: auto; gap: 4px; }
 .stateActions { display: flex; flex-wrap: wrap; gap: 8px; }
-.reviewSection { display: grid; gap: 14px; }
-.reviewItems { display: grid; gap: 14px; }
-.reviewItems[hidden], .speakerAliasGrid[hidden] { display: none; }
-.sectionToggle { display: flex; width: 100%; min-height: var(--db-touch-target); align-items: center; padding: 8px 0; gap: 12px; border: 0; border-bottom: 1px solid var(--db-border); background: transparent; color: var(--db-text); cursor: pointer; font: inherit; text-align: left; }
-.sectionToggle > span:first-child { min-width: 0; flex: 1; }
-.sectionToggle small { flex: none; color: var(--db-text-secondary); font: 600 12px/1.5 var(--db-font-ui); }
-.sectionToggleState { flex: none; color: var(--db-accent); font: 700 12px/1.5 var(--db-font-ui); }
-.sectionToggle:focus-visible { outline: 3px solid var(--db-focus); outline-offset: 3px; }
+.speakerAliasGrid[hidden] { display: none; }
 .speakerAliasGrid > p { grid-column: 1 / -1; margin: 0; color: var(--db-text-secondary); font-size: 12px; line-height: 1.6; }
-.candidateCard,
 .findingCard {
   display: grid;
   padding: clamp(20px, 3vw, 28px);
@@ -324,12 +245,8 @@ a.secondaryButton { display: inline-flex; align-items: center; justify-content: 
   border-radius: var(--db-radius-card);
   background: var(--db-surface);
 }
-.candidateCard[aria-busy="true"] { opacity: .68; }
-.candidateCard header,
 .findingCard header { display: grid; gap: 7px; }
-.candidateCard h3,
 .findingCard h3 { margin: 0; font-size: 20px; line-height: 1.35; overflow-wrap: anywhere; }
-.kindLabel,
 .findingCard header > span { color: var(--db-accent); font-size: 11px; font-weight: 780; letter-spacing: .035em; }
 .candidateBody,
 .findingCard > p { max-width: 72ch; margin: 0; color: var(--db-text-secondary); font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; }
@@ -338,9 +255,7 @@ a.secondaryButton { display: inline-flex; align-items: center; justify-content: 
 .candidateMeta dt { color: var(--db-text-muted); font-size: 11px; }
 .candidateMeta dd { margin: 0; color: var(--db-text); font-size: 13px; font-weight: 680; }
 .findingCard { background: color-mix(in srgb, var(--db-accent-soft) 48%, var(--db-surface)); }
-.findingMeta { color: var(--db-text-muted) !important; font-size: 12px !important; }
 .sourceButtonGroup { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.evidenceSpeaker { display: block; margin-bottom: 5px; color: var(--db-text-muted); font-size: 11px; font-weight: 730; }
 .candidateActions { display: flex; flex-wrap: wrap; gap: 8px; }
 .candidateActions .tertiaryButton { margin-left: auto; }
 
@@ -353,30 +268,29 @@ a.secondaryButton { display: inline-flex; align-items: center; justify-content: 
 .planChangeList small { color: var(--db-text-muted); font-size: 11px; }
 .planChangeList button { min-height: var(--db-touch-target); flex: none; }
 
-.evidenceDialogContent { display: grid; gap: 14px; }
-.evidenceDialogContent dl { display: grid; margin: 0; gap: 8px; }
-.evidenceDialogContent dl div { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; }
-.evidenceDialogContent dt { color: var(--db-text-muted); font-size: 11px; }
-.evidenceDialogContent dd { margin: 0; color: var(--db-text); font-size: 12px; overflow-wrap: anywhere; }
-.evidenceContext { margin: 0; padding: 0 8px; color: var(--db-text-muted); font-size: 12px; line-height: 1.65; }
-.evidenceAuthorityNote { margin: 0; color: var(--db-text-muted); font-size: 11px; line-height: 1.55; }
-
 .editorForm { display: grid; gap: 16px; }
 .editorColumns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .editorForm > p { margin: 0; color: var(--db-text-muted); font-size: 11px; line-height: 1.55; }
 
-.speakerAliases { display: grid; padding: 22px; gap: 18px; border: 1px solid var(--db-border); border-radius: var(--db-radius-card); background: var(--db-surface); }
+.speakerAliases { display: grid; }
+.speakerToggle {
+  display: inline-flex; justify-self: end; align-items: center; min-height: 44px;
+  gap: 8px; padding: 4px 3px; border: 0; background: transparent;
+  color: var(--archive-muted); font: inherit; font-size: 14px; cursor: pointer;
+}
+.speakerToggle span:last-child { color: var(--archive-ink); text-decoration: underline; text-underline-offset: 3px; }
+.speakerAliasGrid:not([hidden]) { padding-block: 8px 18px; }
 .speakerAliasGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .speakerAliasGrid form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
-.transcriptRegion { width: min(100%, var(--db-reading-width)); margin-inline: auto; }
+.transcriptRegion { min-width: 0; }
 .transcriptRegion ol { display: grid; margin: 0; padding: 0; list-style: none; }
-.transcriptRegion li { display: grid; grid-template-columns: 132px minmax(0, 1fr); padding: 18px 0; gap: 20px; border-top: 1px solid var(--db-border); content-visibility: auto; contain-intrinsic-size: 88px; }
-.transcriptRegion li:focus { outline: 3px solid var(--db-focus); outline-offset: 4px; }
+.transcriptRegion li { display: grid; grid-template-columns: 108px minmax(0, 1fr); padding: 18px 4px; gap: 20px; border-top: 1px solid var(--archive-line); scroll-margin-block: 16px; content-visibility: auto; contain-intrinsic-size: 88px; }
+.transcriptRegion li:focus { outline: 2px solid var(--db-focus); outline-offset: 2px; background: #f0f4f8; }
 .transcriptRegion li > div { display: grid; align-content: start; gap: 5px; }
-.transcriptRegion time { color: var(--db-accent); font-size: 11px; font-variant-numeric: tabular-nums; font-weight: 760; }
-.transcriptRegion span { color: var(--db-text-muted); font-size: 11px; overflow-wrap: anywhere; }
+.transcriptRegion time { color: var(--archive-muted); font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 400; }
+.transcriptRegion span { color: var(--archive-muted); font-size: 14px; overflow-wrap: anywhere; }
 .transcriptRegion span b { color: var(--db-text-secondary); font-weight: 700; }
-.transcriptRegion p { margin: 0; color: var(--db-text); font-size: 15px; line-height: 1.75; overflow-wrap: anywhere; }
+.transcriptRegion p { margin: 0; color: var(--archive-text); font-size: 18px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .meetingTodosPanel { display: grid; gap: 18px; }
 .meetingTodosPanel > header { max-width: 68ch; }
@@ -445,9 +359,6 @@ a.secondaryButton { display: inline-flex; align-items: center; justify-content: 
 .followUpEditorActions,
 .followUpActions { display: flex; flex-wrap: wrap; gap: 8px; }
 .followUpActions { padding-top: 4px; border-top: 1px solid var(--db-border); }
-
-.meetingFooter { display: flex; align-items: center; justify-content: space-between; margin-top: 54px; padding-top: 20px; gap: 24px; border-top: 1px solid var(--db-border); }
-.meetingFooter p { max-width: 66ch; margin: 0; color: var(--db-text-muted); font-size: 11px; line-height: 1.6; }
 .deleteCopy { margin: 0; color: var(--db-text-secondary); font-size: 13px; line-height: 1.65; }
 
 .deletePolicyOptions {
@@ -476,27 +387,16 @@ a.secondaryButton { display: inline-flex; align-items: center; justify-content: 
 .deletePolicyOptions label:focus-within { outline: 3px solid var(--db-focus); outline-offset: 3px; }
 
 @media (hover: hover) and (pointer: fine) {
-  .meetingList a:hover { color: var(--db-accent); }
   .primaryButton:hover:not(:disabled) { background: var(--db-accent-hover); }
   .secondaryButton:hover:not(:disabled),
   .sourceButton:hover:not(:disabled) { border-color: var(--db-accent); color: var(--db-accent-hover); }
 }
 
 @media (max-width: 700px) {
-  .topBar { width: calc(100% - 28px); min-height: calc(64px + env(safe-area-inset-top)); gap: 8px; }
   .topBarTools > span { display: none; }
   .workReviewNav { width: calc(100% - 28px); min-height: 54px; }
   .workReviewNav a { padding-inline: 8px; }
   .page { width: calc(100% - 28px); padding-top: 34px; }
-  .pageIntro { margin-bottom: 28px; }
-  .pageIntro h1 { font-size: 42px; }
-  .pageIntro p { font-size: 14px; }
-  .primarySurface { padding: 20px 16px; border-radius: var(--db-radius-card); }
-  .projectFilterBar { display: grid; align-items: stretch; }
-  .projectFilterBar > a { width: 100%; }
-  .filterError { align-items: stretch; flex-direction: column; }
-  .filterError > button { width: 100%; }
-  .sectionHeading { align-items: flex-start; flex-direction: column; }
   .uploadForm { grid-template-columns: 1fr; gap: 15px; }
   .fileField,
   .capacityNotice,
@@ -508,17 +408,11 @@ a.secondaryButton { display: inline-flex; align-items: center; justify-content: 
   .uploadForm > .primaryButton { width: 100%; }
   .capacityFailure { align-items: stretch; flex-direction: column; }
   .capacityFailure .secondaryButton { width: 100%; }
-  .recentSection { margin-top: 40px; }
-  .meetingList a { min-height: 120px; align-items: flex-start; flex-direction: column; padding: 18px 2px; gap: 12px; }
-  .meetingListStatus { width: 100%; grid-auto-flow: column; align-items: center; justify-content: space-between; justify-items: start; }
-  .meetingHeader { align-items: flex-start; flex-direction: column; gap: 15px; }
-  .meetingHeader h1 { max-width: none; font-size: 38px; }
   .meetingProjectsHeading,
   .meetingProjectsActions { align-items: stretch; flex-direction: column; }
   .meetingProjectsHeading > a,
   .meetingProjectsActions > button { width: 100%; }
   .meetingResultStats { grid-template-columns: 1fr 1fr; gap: 8px 14px; }
-  .candidateCard,
   .findingCard { padding: 18px 15px; }
   .candidateActions { display: grid; grid-template-columns: 1fr; }
   .candidateActions .tertiaryButton { width: 100%; margin-left: 0; }
@@ -527,7 +421,8 @@ a.secondaryButton { display: inline-flex; align-items: center; justify-content: 
   .speakerAliasGrid { grid-template-columns: 1fr; }
   .speakerAliasGrid form { grid-template-columns: 1fr; }
   .speakerAliasGrid button { width: 100%; }
-  .transcriptRegion li { grid-template-columns: 1fr; gap: 8px; }
+  .transcriptRegion li { grid-template-columns: 1fr; gap: 5px; }
+  .transcriptRegion p { font-size: 17px; }
   .transcriptRegion li > div { grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 10px; }
   .meetingTodoHeading { align-items: flex-start; flex-direction: column; gap: 6px; }
   .meetingTodosPanel dl { grid-template-columns: 1fr; gap: 10px; }
@@ -537,9 +432,6 @@ a.secondaryButton { display: inline-flex; align-items: center; justify-content: 
   .followUpActions { display: grid; grid-template-columns: 1fr; }
   .planChangeList { padding-left: 6px; }
   .planChangeList li { align-items: stretch; flex-direction: column; gap: 5px; }
-  .meetingFooter { align-items: stretch; flex-direction: column; }
-  .meetingFooter .dangerButton { width: 100%; }
-  .evidenceDialogContent dl div { grid-template-columns: 1fr; gap: 3px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

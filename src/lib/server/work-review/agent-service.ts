@@ -7,7 +7,7 @@ import { AgentStore } from "@/lib/server/agent/store";
 import { AgentRuntime } from "@/lib/server/agent/runtime";
 import { AgentFailure, type AgentDecisionProvider } from "@/lib/server/agent/types";
 import { getWorkReviewDatabase } from "./db";
-import { readWorkAgentContext, readWorkAgentSource, readWorkThreads, requireWorkAgentProject, workAgentTodoInScope } from "./agent-context";
+import { isWorkAgentSourceUnavailable, readWorkAgentContext, readWorkAgentSource, readWorkThreads, requireWorkAgentProject, workAgentTodoInScope } from "./agent-context";
 import { WorkAgentRepository } from "./agent-repository";
 import { createWorkAgentScenario, withWorkSelection, type WorkCompare } from "./agent-scenario";
 import { WorkProjectRepository } from "./project-repository";
@@ -45,8 +45,11 @@ export function projectWorkAgentTask(db:Database.Database,task:AgentTask):WorkAg
   if(task.scenario!==WORK_AGENT_SCENARIO)throw new AgentFailure("forbidden","任务不属于办公复盘。");
   const repo=new WorkAgentRepository(db),artifact=repo.read(task);
   let invalid=artifact?.state==="invalidated";
-  if(!artifact)try{repo.context(task);}catch{invalid=true;}
-  const view:WorkAgentTaskView={task:{id:task.id,version:task.version,goal:invalid?"此前会议比较（来源已变化）":task.goal,
+  if(!artifact)try{repo.context(task);}catch(error){
+    if(!isWorkAgentSourceUnavailable(error))throw error;
+    invalid=true;
+  }
+  const view:WorkAgentTaskView={meetingId:invalid?undefined:repo.scope(task).meetingId,task:{id:task.id,version:task.version,goal:invalid?"此前会议比较（来源已变化）":task.goal,
     status:task.status,usage:task.usage,budget:task.budget,wait:task.wait,endReason:task.endReason,recovery:task.recovery,
     approval:task.approval},artifact};
   if(invalid){
@@ -86,7 +89,8 @@ export function readWorkAgentProject(db:Database.Database,accountId:string,proje
   const related=new Set(memberships.map(r=>r.id));
   for(const row of findings){
     try{sources.set(row.id,readWorkAgentSource(db,accountId,projectId,row.id));}
-    catch{
+    catch(error){
+      if(!isWorkAgentSourceUnavailable(error))throw error;
       if(related.has(row.id))continue; // The recorded relationship supplies the content-free history below.
       timeline.push({id:`fact:${row.id}`,date:row.meeting_date,title:"会议依据已失效",text:"原文已变化，无法继续使用旧结论。",label:"依据失效",status:"source_invalid",sources:[],canRetract:false});
       openLoops.push({id:`finding:${row.id}`,kind:"uncertain",title:"会议依据已失效",text:"原文已变化，当前状态需要重新核实。",status:"source_invalid",basis:"needs_verification",reasons:["不再引用旧正文或据此判断工作未完成。"],sources:[],linkedTodos:[]});
@@ -189,7 +193,7 @@ export function readWorkAgentProject(db:Database.Database,accountId:string,proje
     }
   }
   timeline.sort((a,b)=>a.date.localeCompare(b.date)); // Stable order within a day is display order, not inferred chronology.
-  return {project:{id:project.id,name:project.name},threads,timeline,openLoops,tasks};
+  return {project:{id:project.id,name:project.name,status:project.status,description:project.description},threads,timeline,openLoops,tasks};
 }
 export async function advanceWorkAgent(accountId:string,taskId:string) {
   const db=getWorkReviewDatabase(),{runtime}=openWorkAgentRuntime(db);

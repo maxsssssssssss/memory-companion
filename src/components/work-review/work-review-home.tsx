@@ -2,23 +2,26 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useContext, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { ProductState } from "@/components/product-system/product-primitives";
 import {
   WORK_REVIEW_AUDIO_ACCEPT,
   isDefinitiveWorkReviewApiError,
   WorkReviewApiError,
-  type WorkMeetingListItem,
   type WorkReviewCapacityLimits,
   type WorkReviewApi,
   type WorkReviewCapabilities
 } from "@/lib/client/work-review-api";
-import type { WorkProject, WorkProjectScopeFilter } from "@/lib/domain/work-project";
+import type { WorkProjectScopeFilter } from "@/lib/domain/work-project";
 
-import { WorkProjectBadges, WorkProjectFilter, WorkProjectPicker } from "./work-project-picker";
+import { WorkProjectBadges, WorkProjectPicker } from "./work-project-picker";
 import { WorkReviewContext, type WorkReviewFeatureFlags } from "./work-review-shell";
-import { formatMeetingDuration, WorkMeetingStatus } from "./work-review-shared";
+import { meetingStatusLabel, WorkMeetingStatus } from "./work-review-shared";
+import a from "./work-archive.module.css";
+import s from "./work-directory.module.css";
+import { ArchiveDialog, ArchiveFolder, ArchiveIcon, ArchivePresence } from "./work-archive";
+import { ProjectTools, useDirectoryRead } from "./work-directory";
 import styles from "./work-review.module.css";
 import { asWorkReviewV2Api, DISABLED_WORK_REVIEW_CAPABILITIES } from "./work-review-v2";
 
@@ -50,7 +53,7 @@ function uploadFileIdentity(file: File) {
   return `${file.size}:${file.lastModified}:${file.type}`;
 }
 
-function pendingUploadOperationKey(file: File) {
+function pendingUploadOperationKey(file: File, fallback?: string) {
   const identity = uploadFileIdentity(file);
   try {
     const current = globalThis.sessionStorage?.getItem(PENDING_UPLOAD_STORAGE_KEY);
@@ -60,11 +63,11 @@ function pendingUploadOperationKey(file: File) {
         return parsed.idempotencyKey;
       }
     }
-    const idempotencyKey = operationKey();
+    const idempotencyKey = fallback ?? operationKey();
     globalThis.sessionStorage?.setItem(PENDING_UPLOAD_STORAGE_KEY, JSON.stringify({ identity, idempotencyKey }));
     return idempotencyKey;
   } catch {
-    return operationKey();
+    return fallback ?? operationKey();
   }
 }
 
@@ -83,10 +86,12 @@ function clearPendingUploadOperation(idempotencyKey: string) {
 
 export function WorkReviewHome({
   api: apiOverride,
+  initialUpload = false,
   capabilities: capabilitiesOverride,
   featureFlags: flagsOverride
 }: Readonly<{
   api?: WorkReviewApi;
+  initialUpload?: boolean;
   capabilities?: WorkReviewCapabilities;
   featureFlags?: WorkReviewFeatureFlags;
 }> = {}) {
@@ -101,58 +106,39 @@ export function WorkReviewHome({
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const idempotencyKeyRef = useRef(operationKey());
-  const [meetings, setMeetings] = useState<WorkMeetingListItem[] | null>(null);
-  const [loadError, setLoadError] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
   const [meetingDate, setMeetingDate] = useState(today);
   const [uploading, setUploading] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [capacityLimits, setCapacityLimits] = useState<WorkReviewCapacityLimits | null>(null);
   const [capacityState, setCapacityState] = useState<"loading" | "ready" | "error">("loading");
   const [capacityAttempt, setCapacityAttempt] = useState(0);
-  const [projects, setProjects] = useState<WorkProject[] | null>(null);
-  const [projectsError, setProjectsError] = useState<string | null>(null);
-  const [projectsAttempt, setProjectsAttempt] = useState(0);
-  const [projectScope, setProjectScope] = useState<WorkProjectScopeFilter>({ kind: "all" });
+  const [returnPoint] = useState(() => {
+    const saved = context?.meetingReturn?.current;
+    return saved && saved.account === context?.user.id ? saved : null;
+  });
+  const restored = useRef(false);
+  const [projectScope, setProjectScope] = useState<WorkProjectScopeFilter>(returnPoint?.scope ?? {kind:"all"});
+  const [uploadOpen, setUploadOpen] = useState(initialUpload);
+  const submitting = useRef(false);
   const [uploadProjectIds, setUploadProjectIds] = useState<string[]>([]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoadError(false);
-    setMeetings(null);
-    const request = projectsEnabled && v2Api
-      ? v2Api.listMeetingsByProject(projectScope, controller.signal)
-      : api.listMeetings(controller.signal);
-    void request.then((records) => {
-      if (!controller.signal.aborted) setMeetings(records);
-    }).catch((error: unknown) => {
-      if (controller.signal.aborted || error instanceof DOMException && error.name === "AbortError") return;
-      setLoadError(true);
-    });
-    return () => controller.abort();
-  }, [api, loadAttempt, projectScope, projectsEnabled, v2Api]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    if (!projectsEnabled || !v2Api) {
-      setProjects([]);
-      setProjectsError(null);
-      setProjectScope({ kind: "all" });
-      setUploadProjectIds([]);
-      return () => controller.abort();
-    }
-    setProjects(null);
-    setProjectsError(null);
-    void v2Api.listProjects("all", controller.signal).then((records) => {
-      if (!controller.signal.aborted) setProjects(records);
-    }).catch((error: unknown) => {
-      if (controller.signal.aborted || error instanceof DOMException && error.name === "AbortError") return;
-      setProjectsError(error instanceof WorkReviewApiError ? error.message : "暂时无法读取项目，请稍后重试。");
-    });
-    return () => controller.abort();
-  }, [projectsAttempt, projectsEnabled, v2Api]);
+  const readMeetings = useCallback((signal: AbortSignal) => projectsEnabled && v2Api
+    ? v2Api.listMeetingsByProject(projectScope, signal) : api.listMeetings(signal), [api, projectsEnabled, projectScope, v2Api]);
+  const {data: meetings, error: loadError} = useDirectoryRead(JSON.stringify([projectsEnabled, projectScope]), readMeetings, loadAttempt, context?.capabilitiesStatus !== "loading");
+  const remember = (rowId: string) => {
+    if (context?.meetingReturn) context.meetingReturn.current = {scope: projectScope, rowId, scrollY: window.scrollY, account: context.user.id};
+  };
+  useLayoutEffect(() => {
+    if (!returnPoint || restored.current || !meetings || context?.capabilitiesStatus === "loading") return;
+    restored.current = true;
+    if (context?.meetingReturn) context.meetingReturn.current = null;
+    window.scrollTo(0, returnPoint.scrollY);
+    (document.getElementById("directory-" + returnPoint.rowId) ?? document.getElementById("work-review-recent-title"))?.focus({preventScroll:true});
+  }, [context, meetings, returnPoint]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -171,7 +157,7 @@ export function WorkReviewHome({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!file || !featureFlags.uploadEnabled || uploading) {
+    if (!file || !featureFlags.uploadEnabled || submitting.current) {
       if (!file) setUploadError("请选择一段已有的会议录音。");
       return;
     }
@@ -179,6 +165,8 @@ export function WorkReviewHome({
       setUploadError(`这段录音超过当前 ${formatByteLimit(capacityLimits.maxUploadBytes)} 的文件大小上限，请选择更小的文件。`);
       return;
     }
+    idempotencyKeyRef.current = pendingUploadOperationKey(file, idempotencyKeyRef.current);
+    submitting.current = true;
     setUploading(true);
     setUploadError(null);
     try {
@@ -190,8 +178,11 @@ export function WorkReviewHome({
         title: title.trim() || undefined
       });
       clearPendingUploadOperation(idempotencyKeyRef.current);
+      setUncertain(false);
+      remember(receipt.meetingId);
       router.push(`/work-review/meetings/${encodeURIComponent(receipt.meetingId)}`);
     } catch (error) {
+      setUncertain(!isDefinitiveWorkReviewApiError(error));
       if (isDefinitiveWorkReviewApiError(error)) {
         clearPendingUploadOperation(idempotencyKeyRef.current);
         idempotencyKeyRef.current = operationKey();
@@ -202,31 +193,52 @@ export function WorkReviewHome({
           ? error.message
           : "暂时无法上传这段录音，请稍后重试。");
     } finally {
+      submitting.current = false;
       setUploading(false);
     }
   };
 
-  return (
-    <main className={styles.page}>
-      <header className={styles.pageIntro}>
-        <h1>工作复盘</h1>
-        <p>上传工作会议录音，整理讨论、决定、行动事项和仍未解决的问题，并回到原文逐条核对。</p>
-        <small>会议内容只对当前账号可见。</small>
-      </header>
-
-      <section aria-labelledby="work-review-upload-title" className={styles.primarySurface}>
-        <div className={styles.sectionHeading}>
-          <div>
-            <h2 id="work-review-upload-title">上传会议录音</h2>
-            <p>只支持已经存在的录音文件；这里不会开启麦克风或实时录音。</p>
-          </div>
-        </div>
-        <form aria-busy={uploading} className={styles.uploadForm} onSubmit={submit}>
+  const months = new Map<string, NonNullable<typeof meetings>>();
+  for (const meeting of meetings ?? []) {
+    const key = meeting.meetingDate.slice(0,7);
+    const group = months.get(key);
+    if (group) group.push(meeting); else months.set(key, [meeting]);
+  }
+  const close = () => { if (!submitting.current) setUploadOpen(false); };
+  return <main className={a.page}>
+    <header className={a.todayHead}><h1>会议</h1>
+      <button className={a.primary} disabled={!featureFlags.uploadEnabled} onClick={() => setUploadOpen(true)} type="button"><ArchiveIcon name="upload" />上传会议录音</button>
+    </header>
+    {!featureFlags.uploadEnabled && <p role="status" className={a.empty}>工作复盘页面已开放，但会议录音上传暂不可用。</p>}
+    <div className={s.directory}><ArchiveFolder title="最近会议" id="work-review-recent-title">
+      {projectsEnabled && v2Api ? <ProjectTools api={v2Api} scope={projectScope} onChange={setProjectScope}/> : capabilities.projects ? <p role="status">项目能力暂时无法在当前页面使用。</p> : null}
+      {loadError && <p role="alert">{loadError} <button className={a.secondary} onClick={() => setLoadAttempt(n => n+1)}>重新加载</button></p>}
+      {meetings === null ? !loadError && <p className={a.empty} role="status">正在读取最近会议…</p> : meetings.length === 0 ?
+        <ProductState title={projectScope.kind === "all" ? "还没有会议记录" : "此范围暂无会议"} tone="empty"/> :
+        [...months].map(([month, items]) => <section key={month} className={s.month} aria-label={month}>
+          <h3><time dateTime={month}>{month.replace("-", " · ")}</time></h3>
+          <ul>{items.map(meeting => {
+            const pending = meetingStatusLabel(meeting) === "待确认";
+            return <li key={meeting.id}><Link id={"directory-" + meeting.id} className={s.meeting} data-pending={pending || undefined}
+              href={`/work-review/meetings/${encodeURIComponent(meeting.id)}`} onClick={event => {if (!event.ctrlKey && !event.metaKey) remember(meeting.id);}}>
+              <time dateTime={meeting.meetingDate}>{meeting.meetingDate.slice(5).replace("-", ".")}</time>
+              <div className={s.subject}><h4>{meeting.title}</h4>
+                {projectsEnabled && <div className={s.projects}><ArchiveIcon name="folder"/>{meeting.projects?.length ? <WorkProjectBadges projects={meeting.projects}/> : "未分类"}</div>}
+              </div>
+              <div className={s.state}><WorkMeetingStatus meeting={meeting}/>{pending && meeting.pendingCandidateCount != null && <span>· {meeting.pendingCandidateCount} 条</span>}</div>
+              <span className={s.arrow}>{pending && "继续核对"}<span aria-hidden="true">→</span></span>
+            </Link></li>;
+          })}</ul>
+        </section>)}
+    </ArchiveFolder></div>
+    <ArchivePresence open={uploadOpen && featureFlags.uploadEnabled}><div className={s.sheet}><ArchiveDialog open onClose={close} title="上传会议录音"
+      footer={<div className={a.actions}><button className={a.secondary} disabled={uploading} onClick={close}>取消</button><button className={a.primary} disabled={uploading} form="directory-upload" type="submit">{uploading ? "正在上传会议录音…" : "上传并开始整理"}</button></div>}>
+        <form aria-busy={uploading} id="directory-upload" className={styles.uploadForm} onSubmit={submit}>
           <label>
             <span>会议名称 <small>可选</small></span>
             <input
               autoComplete="off"
-              disabled={uploading || !featureFlags.uploadEnabled}
+              disabled={uploading || uncertain || !featureFlags.uploadEnabled}
               maxLength={160}
               onChange={(event) => setTitle(event.target.value)}
               placeholder="例如：第一版发布范围确认"
@@ -236,7 +248,7 @@ export function WorkReviewHome({
           <label>
             <span>会议日期</span>
             <input
-              disabled={uploading || !featureFlags.uploadEnabled}
+              disabled={uploading || uncertain || !featureFlags.uploadEnabled}
               onChange={(event) => setMeetingDate(event.target.value)}
               required
               type="date"
@@ -247,7 +259,7 @@ export function WorkReviewHome({
             <div className={styles.uploadProjectField}>
               <WorkProjectPicker
                 api={api}
-                disabled={uploading}
+                disabled={uploading || uncertain}
                 label="所属项目（可选）"
                 onChange={setUploadProjectIds}
                 selectedIds={uploadProjectIds}
@@ -259,7 +271,7 @@ export function WorkReviewHome({
             <input
               accept={WORK_REVIEW_AUDIO_ACCEPT}
               aria-label="会议录音"
-              disabled={uploading || !featureFlags.uploadEnabled}
+              disabled={uploading || uncertain || !featureFlags.uploadEnabled}
               onChange={(event) => {
                 const selected = event.currentTarget.files?.[0] ?? null;
                 setFile(selected);
@@ -269,10 +281,10 @@ export function WorkReviewHome({
                 idempotencyKeyRef.current = selected ? pendingUploadOperationKey(selected) : operationKey();
               }}
               ref={fileInputRef}
-              required
+              required={!file}
               type="file"
             />
-            <small>{file ? file.name : "AAC、FLAC、M4A、MP3、MP4、OGG、OPUS、PCM、WAV 或 WEBM"}</small>
+            <small>{file ? file.name : WORK_REVIEW_AUDIO_ACCEPT.split(",").filter(value => value.startsWith(".")).map(value => value.slice(1).toUpperCase()).join("、")}</small>
           </label>
           {capacityState === "ready" && capacityLimits ? (
             <p className={styles.capacityNotice}>
@@ -294,77 +306,8 @@ export function WorkReviewHome({
           {!featureFlags.uploadEnabled ? (
             <p className={styles.inlineNotice} role="status">工作复盘页面已开放，但会议录音上传暂不可用。</p>
           ) : null}
-          {uploadError ? <p className={styles.formError} role="alert">{uploadError}</p> : null}
-          <button className={styles.primaryButton} disabled={!featureFlags.uploadEnabled || uploading} type="submit">
-            {uploading ? "正在上传会议录音…" : "上传并开始整理"}
-          </button>
+          {uploadError ? <p className={styles.formError} role="alert">{uploadError}{uncertain && " 结果待核对，重试将沿用本次提交。"}</p> : null}
         </form>
-      </section>
-
-      <section aria-labelledby="work-review-recent-title" className={styles.recentSection}>
-        <div className={styles.sectionHeading}>
-          <div><h2 id="work-review-recent-title">最近会议</h2><p>打开一场会议，继续查看原文或核对会议结果。</p></div>
-        </div>
-        {projectsEnabled ? (
-          <div className={styles.projectFilterBar}>
-            <WorkProjectFilter
-              disabled={projects === null || Boolean(projectsError)}
-              onChange={setProjectScope}
-              projects={projects ?? []}
-              value={projectScope}
-            />
-            <Link className={styles.secondaryButton} href="/work-review/projects">管理项目</Link>
-          </div>
-        ) : capabilities.projects ? (
-          <p className={styles.inlineNotice} role="status">项目能力暂时无法在当前页面使用。</p>
-        ) : null}
-        {projectsError ? (
-          <div className={styles.filterError} role="alert">
-            <p>{projectsError}</p>
-            <button className={styles.secondaryButton} onClick={() => setProjectsAttempt((value) => value + 1)} type="button">重新读取项目</button>
-          </div>
-        ) : null}
-        {loadError ? (
-          <ProductState
-            action={<button className={styles.secondaryButton} onClick={() => setLoadAttempt((value) => value + 1)} type="button">重新加载</button>}
-            description="会议记录没有加载完成。"
-            title="暂时无法读取最近会议"
-            tone="error"
-          />
-        ) : meetings === null ? (
-          <ProductState title="正在读取最近会议…" tone="loading" />
-        ) : meetings.length === 0 ? (
-          <ProductState
-            action={featureFlags.uploadEnabled ? (
-              <button className={styles.secondaryButton} onClick={() => fileInputRef.current?.focus()} type="button">选择会议录音</button>
-            ) : undefined}
-            description="上传一段已有的工作会议录音，从原文开始整理。"
-            title="还没有会议记录"
-            tone="empty"
-          />
-        ) : (
-          <ul className={styles.meetingList}>
-            {meetings.map((meeting) => {
-              const duration = formatMeetingDuration(meeting.durationSeconds);
-              return (
-                <li key={meeting.id}>
-                  <Link href={`/work-review/meetings/${encodeURIComponent(meeting.id)}`}>
-                    <div>
-                      <h3>{meeting.title}</h3>
-                      <p><time dateTime={meeting.meetingDate}>{meeting.meetingDate}</time>{duration ? <span>{duration}</span> : null}</p>
-                      <WorkProjectBadges projects={meeting.projects ?? []} />
-                    </div>
-                    <div className={styles.meetingListStatus}>
-                      <WorkMeetingStatus meeting={meeting} />
-                      {meeting.pendingCandidateCount ? <small>{meeting.pendingCandidateCount} 项待确认</small> : null}
-                    </div>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-    </main>
-  );
+    </ArchiveDialog></div></ArchivePresence>
+  </main>;
 }

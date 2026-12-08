@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useLayoutEffect, useState } from "react";
 
 import { ProductState } from "@/components/product-system/product-primitives";
 import { WorkReviewApiError, type WorkReviewApi, type WorkTodo } from "@/lib/client/work-review-api";
@@ -11,9 +11,9 @@ import { asWorkReviewV2Api, DISABLED_WORK_REVIEW_CAPABILITIES } from "./work-rev
 import { WorkProjectBadges } from "./work-project-picker";
 import { WorkTodoDetail } from "./work-todo-detail";
 import { WorkTodoDialog, type WorkTodoDialogSubmission } from "./work-todo-dialog";
-import { WorkTodoRows, type WorkTodoRowAction } from "./work-todo-list";
-import workStyles from "./work-review.module.css";
-import styles from "./work-todo.module.css";
+import { type WorkTodoRowAction } from "./work-todo-list";
+import { ArchiveFolder, ArchiveIcon } from "./work-archive";
+import a from "./work-archive.module.css";
 import { formatWorkTodoDate, useWorkTodoEdit, WorkTodoEditError, useWorkTodoOperationKeys, workReviewLocalDay } from "./work-todo-utils";
 
 function todayError(error: unknown) {
@@ -25,25 +25,51 @@ function fullDayLabel(value: string) {
   return new Intl.DateTimeFormat("zh-CN", { dateStyle: "full" }).format(new Date(year, month - 1, day));
 }
 
-function DueSuggestionList({
-  busyTodoId,
-  onAdd,
-  todos
-}: Readonly<{
-  busyTodoId: string | null;
-  onAdd: (todo: WorkTodo) => Promise<void>;
-  todos: readonly WorkTodo[];
+function TodayRow({ todo, planned, busy, onOpen, onAction, recent }: Readonly<{
+  todo: WorkTodo; planned: boolean; busy: boolean; recent: boolean;
+  onOpen: (id: string) => void; onAction: (todo: WorkTodo, action: WorkTodoRowAction) => Promise<void>;
+}>) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const run = (action: WorkTodoRowAction) => {
+    if (menu.current) menu.current.open = false;
+    void onAction(todo, action);
+  };
+  return <li className={a.row + (recent ? " " + a.receipt : "")} data-task={todo.id} aria-busy={busy}>
+    {planned && <label className={a.check}><input type="checkbox" aria-label={"完成：" + todo.title} checked={false} disabled={busy} onChange={() => run("complete")} /></label>}
+    <div>
+      <button className={a.taskTitle} data-task-title={todo.id} type="button" onClick={() => onOpen(todo.id)}>{todo.title}</button>
+      <div className={a.info}>
+        {busy && planned && <span role="status">正在处理…</span>}
+        {todo.isImportant && <strong>重要</strong>}
+        {todo.kind !== "self" && <span>等待 · {todo.ownerLabel || "负责人待确认"}</span>}
+        {todo.currentDueDate && <time dateTime={todo.currentDueDate}>{formatWorkTodoDate(todo.currentDueDate)}</time>}
+        {todo.origin === "meeting_finding" && <span>来源会议</span>}
+        {todo.origin === "detached_meeting_finding" && <span>原来源会议已删除</span>}
+        <WorkProjectBadges projects={todo.projects ?? []} />
+      </div>
+    </div>
+    {planned ? <details ref={menu} className={a.more} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) event.currentTarget.open = false; }}
+      onKeyDown={event => { if(event.key === "Escape" && menu.current) { menu.current.open=false; menu.current.querySelector("summary")?.focus(); } }}>
+      <summary aria-label={todo.title + "的更多操作"}>···</summary><div className={a.menu}>
+        <button type="button" disabled={busy} onClick={() => run("important")}>{todo.isImportant ? "取消重要" : "标记重要"}</button>
+        <button type="button" disabled={busy} onClick={() => run("remove-my-day")}>移出今天</button>
+      </div></details> : <button className={a.secondary} disabled={busy} onClick={() => run("my-day")} type="button">{busy ? "正在加入…" : "加入今天"}</button>}
+  </li>;
+}
+
+function TodayHeader({ today, uploadEnabled, onCreate }: Readonly<{
+  today: string;
+  uploadEnabled: boolean;
+  onCreate?: () => void;
 }>) {
   return (
-    <ul className={styles.suggestionList}>
-      {todos.map((todo) => (
-        <li key={todo.id}>
-          <div><b>{todo.title}</b><span>{todo.kind === "self" ? "我的待办" : `等待：${todo.ownerLabel ?? "负责人尚未确认"}`}</span><WorkProjectBadges projects={todo.projects ?? []} /></div>
-          <time dateTime={todo.currentDueDate ?? undefined}>{todo.currentDueDate ? formatWorkTodoDate(todo.currentDueDate) : ""}</time>
-          <button className={workStyles.secondaryButton} disabled={busyTodoId === todo.id} onClick={() => void onAdd(todo)} type="button">加入今天</button>
-        </li>
-      ))}
-    </ul>
+    <header className={a.todayHead}>
+      <div className={a.headingRow}><h1>今天</h1><time dateTime={today}>{fullDayLabel(today)}</time></div>
+      <div className={a.actions}>
+        {onCreate && <button className={a.primary} onClick={onCreate} type="button"><ArchiveIcon name="plus" />新建待办</button>}
+        {uploadEnabled && <Link className={a.link} href="/work-review/meetings?upload=1"><ArchiveIcon name="upload" />上传会议录音</Link>}
+      </div>
+    </header>
   );
 }
 
@@ -54,6 +80,30 @@ export function WorkReviewToday({ api: apiOverride }: Readonly<{ api?: WorkRevie
   const capabilities = context?.capabilities ?? DISABLED_WORK_REVIEW_CAPABILITIES;
   const projectsEnabled = capabilities.projects && Boolean(asWorkReviewV2Api(api));
   const today = useMemo(() => workReviewLocalDay(), []);
+  const uploadEnabled = context?.featureFlags.uploadEnabled !== false;
+
+  return (
+    <main className={a.page}>
+      {context?.featureFlags.todoEnabled === false ? (
+        <>
+          <TodayHeader today={today} uploadEnabled={uploadEnabled} />
+          <ArchiveFolder id="today-list-title" title="今天安排">
+            <p className={a.empty}>待办功能当前未开放。</p>
+          </ArchiveFolder>
+        </>
+      ) : (
+        <TodaySchedule api={api} projectsEnabled={projectsEnabled} today={today} uploadEnabled={uploadEnabled} />
+      )}
+    </main>
+  );
+}
+
+function TodaySchedule({ api, projectsEnabled, today, uploadEnabled }: Readonly<{
+  api: WorkReviewApi;
+  projectsEnabled: boolean;
+  today: string;
+  uploadEnabled: boolean;
+}>) {
   const [records, setRecords] = useState<{ today: WorkTodo[]; dueToday: WorkTodo[]; overdue: WorkTodo[] } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -62,12 +112,23 @@ export function WorkReviewToday({ api: apiOverride }: Readonly<{ api?: WorkRevie
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [selectedTodoId, setSelectedTodoId] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [recent, setRecent] = useState<string | null>(null);
+  const lock = useRef(false);
+  const restore = useRef<{ id: string; next?: string } | null>(null);
+  useLayoutEffect(() => {
+    if (!records || !restore.current) return;
+    const { id, next } = restore.current;
+    const target = Array.from(document.querySelectorAll<HTMLElement>("[data-task-title]")).find(el => el.dataset.taskTitle === id)
+      ?? Array.from(document.querySelectorAll<HTMLElement>("[data-task-title]")).find(el => el.dataset.taskTitle === next)
+      ?? document.getElementById("today-list-title");
+    if (target) target.focus({ preventScroll: true });
+    restore.current = null;
+  }, [records]);
   const operationKeys = useWorkTodoOperationKeys();
   const saveEdit = useWorkTodoEdit(api, dialog?.mode === "edit" ? dialog.todo : null);
 
   useEffect(() => {
     const controller = new AbortController();
-    setRecords(null);
     setLoadError(null);
     void Promise.all([
       api.listTodos("today", today, controller.signal),
@@ -89,18 +150,40 @@ export function WorkReviewToday({ api: apiOverride }: Readonly<{ api?: WorkRevie
 
   const refresh = () => setLoadAttempt((value) => value + 1);
   const mutate = async (todo: WorkTodo, action: WorkTodoRowAction) => {
-    if (busyTodoId) return;
+    if (lock.current) return;
+    lock.current = true;
     setBusyTodoId(todo.id);
     setStatusNotice(null);
     const logicalKey = `${action}:${todo.id}:${todo.version}`;
     try {
       const operationKey = operationKeys.keyFor(logicalKey, `today-${action}`);
-      if (action === "complete") await api.completeTodo(todo.id, { expectedVersion: todo.version, operationKey });
-      else if (action === "reopen") await api.reopenTodo(todo.id, { expectedVersion: todo.version, operationKey });
-      else if (action === "my-day") await api.setTodoMyDay(todo.id, { day: today, expectedVersion: todo.version, operationKey });
-      else if (action === "remove-my-day") await api.removeTodoMyDay(todo.id, { expectedVersion: todo.version, operationKey });
-      else await api.updateTodo(todo.id, { expectedVersion: todo.version, operationKey, isImportant: !todo.isImportant });
+      let updated: WorkTodo;
+      if (action === "complete") updated = await api.completeTodo(todo.id, { expectedVersion: todo.version, operationKey });
+      else if (action === "reopen") updated = await api.reopenTodo(todo.id, { expectedVersion: todo.version, operationKey });
+      else if (action === "my-day") updated = await api.setTodoMyDay(todo.id, { day: today, expectedVersion: todo.version, operationKey });
+      else if (action === "remove-my-day") updated = await api.removeTodoMyDay(todo.id, { expectedVersion: todo.version, operationKey });
+      else updated = await api.updateTodo(todo.id, { expectedVersion: todo.version, operationKey, isImportant: !todo.isImportant });
       operationKeys.settle(logicalKey);
+      const previousGroup = records && [records.today, records.dueToday, records.overdue].find(group => group.some(item => item.id === todo.id));
+      const oldIndex = previousGroup?.findIndex(item => item.id === todo.id) ?? -1;
+      const neighbor = previousGroup?.[oldIndex + 1] ?? previousGroup?.[oldIndex - 1];
+      restore.current = { id: todo.id, next: neighbor?.id };
+      const latest = { ...updated, projects: updated.projects ?? todo.projects };
+      const isOpen = latest.status === "open";
+      const inToday = latest.myDayDate === today;
+      const applyReceipt = (list: WorkTodo[], belongs: boolean) => {
+        if (!belongs) return list.filter(item => item.id !== todo.id);
+        return list.some(item => item.id === todo.id)
+          ? list.map(item => item.id === todo.id ? latest : item)
+          : [...list, latest];
+      };
+      setRecords(previous => previous && ({
+        today: applyReceipt(previous.today, isOpen && inToday),
+        dueToday: applyReceipt(previous.dueToday, isOpen && !inToday && latest.currentDueDate === today),
+        overdue: applyReceipt(previous.overdue, isOpen && !inToday && Boolean(latest.currentDueDate && latest.currentDueDate < today))
+      }));
+      setRecent(todo.id);
+      setStatusNotice(action === "my-day" ? "已加入今天" : action === "remove-my-day" ? "已移出今天" : action === "complete" ? "待办已完成" : "待办已更新");
       if (action === "complete" && todo.sourceFindingKind === "commitment") {
         setStatusNotice("已更新你的待办状态；会议记录中的原始承诺没有改变。");
       }
@@ -109,55 +192,32 @@ export function WorkReviewToday({ api: apiOverride }: Readonly<{ api?: WorkRevie
       operationKeys.settle(logicalKey, error);
       setLoadError(todayError(error));
     } finally {
+      lock.current = false;
       setBusyTodoId(null);
     }
   };
 
-  const primary = loadError ? (
-    <ProductState action={<button className={workStyles.secondaryButton} onClick={refresh} type="button">重新加载</button>} description={loadError} title="暂时无法读取今天安排" tone="error" />
-  ) : records === null ? (
-    <ProductState title="正在读取今天安排…" tone="loading" />
-  ) : records.today.length ? (
-    <WorkTodoRows busyTodoId={busyTodoId} onAction={mutate} onOpen={setSelectedTodoId} today={today} todos={records.today} />
-  ) : (
-    <ProductState
-      action={(
-        <div className={styles.emptyActions}>
-          <Link className={workStyles.secondaryButton} href="/work-review/todos">查看全部待办</Link>
-        </div>
-      )}
-      description="可以新建一项，或者从全部待办中选择今天要处理的内容。"
-      title="今天还没有安排待办"
-      tone="empty"
-    />
-  );
-
+  function rows(todos: WorkTodo[], planned: boolean) {
+    return <ul className={a.rows}>{todos.map(todo => <TodayRow key={todo.id} todo={todo} planned={planned}
+      busy={busyTodoId === todo.id} recent={recent === todo.id} onOpen={setSelectedTodoId} onAction={mutate} />)}</ul>;
+  }
   return (
-    <main className={workStyles.page}>
-      <header className={styles.todayHeader}>
-        <div><h1>今天</h1><time dateTime={today}>{fullDayLabel(today)}</time></div>
-        <div className={styles.pageActions}>
-          <button className={workStyles.primaryButton} onClick={() => { setDialogError(null); setDialog({ mode: "create" }); }} type="button">新建待办</button>
-          <Link className={workStyles.secondaryButton} href="/work-review/meetings">上传会议录音</Link>
-        </div>
-      </header>
-      {statusNotice ? <p aria-live="polite" className={styles.statusNotice}>{statusNotice}</p> : null}
-      <section aria-labelledby="today-list-title" className={styles.todaySection}>
-        <h2 id="today-list-title">今天安排</h2>
-        {primary}
-      </section>
-      {records?.dueToday.length ? (
-        <section aria-labelledby="due-today-title" className={styles.secondaryTodoSection}>
-          <div><h2 id="due-today-title">今天到期，但尚未加入今天</h2><p>由你决定是否把它放进今天。</p></div>
-          <DueSuggestionList busyTodoId={busyTodoId} onAdd={(todo) => mutate(todo, "my-day")} todos={records.dueToday} />
-        </section>
-      ) : null}
-      {records?.overdue.length ? (
-        <section aria-labelledby="overdue-title" className={styles.secondaryTodoSection}>
-          <div><h2 id="overdue-title">已经逾期</h2><p>逾期不会自动进入今天。</p></div>
-          <DueSuggestionList busyTodoId={busyTodoId} onAdd={(todo) => mutate(todo, "my-day")} todos={records.overdue} />
-        </section>
-      ) : null}
+    <>
+      <TodayHeader today={today} uploadEnabled={uploadEnabled} onCreate={() => { setDialogError(null); setDialog({ mode:"create" }); }} />
+      {loadError && <ProductState action={<button className={a.secondary} onClick={refresh} type="button">重新加载</button>} description={loadError} title="暂时无法更新今天安排" tone="error" />}
+      <div className={a.columns}>
+        <ArchiveFolder id="today-list-title" title="今天安排">
+          {records ? records.today.length ? rows(records.today,true) : <p className={a.empty}>今天还没有安排待办</p> : <p role="status">正在读取今天安排…</p>}
+        </ArchiveFolder>
+        <ArchiveFolder id="unplanned-title" title="尚未加入今天">
+          {records && [{ title:"今天到期", todos:records.dueToday },{ title:"逾期", todos:records.overdue }].map((g,i) => <section className={a.group} data-late={i === 1} key={g.title}>
+            <h3>{g.title}<small>{g.todos.length}</small></h3>
+            {g.todos.length ? rows(g.todos,false) : <p className={a.empty}>暂无事项</p>}
+          </section>)}
+          <Link className={a.all} href="/work-review/todos">查看全部待办 <ArchiveIcon name="arrow" /></Link>
+        </ArchiveFolder>
+      </div>
+      <div aria-live="polite" className={a.notice}>{statusNotice}</div>
       <WorkTodoDialog
         api={api}
         addToTodayDefault
@@ -211,6 +271,6 @@ export function WorkReviewToday({ api: apiOverride }: Readonly<{ api?: WorkRevie
         open={Boolean(selectedTodoId)}
         todoId={selectedTodoId}
       />
-    </main>
+    </>
   );
 }

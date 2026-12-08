@@ -11,7 +11,6 @@ import {
 } from "react";
 
 import {
-  ProductDialog,
   ProductState
 } from "@/components/product-system/product-primitives";
 import {
@@ -21,6 +20,8 @@ import {
   type WorkReviewV2CoreApi
 } from "@/lib/client/work-review-api";
 
+import { ArchiveDialog, ArchiveIcon, ArchivePresence, ArchiveTabs } from "./work-archive";
+import a from "./work-archive.module.css";
 import styles from "./work-project.module.css";
 import workStyles from "./work-review.module.css";
 import { WorkReviewContext } from "./work-review-shell";
@@ -56,26 +57,22 @@ function ProjectEditorDialog({
   open: boolean;
   project: WorkProjectRecord | null;
 }>) {
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
+  const [name, setName] = useState(project?.name ?? "");
+  const [description, setDescription] = useState(project?.description ?? "");
   const [localError, setLocalError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (!open) return;
-    setName(project?.name ?? "");
-    setDescription(project?.description ?? "");
-    setLocalError(null);
-  }, [open, project]);
+  const submitting = useRef(false);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving) return;
+    if (submitting.current) return;
     const cleanName = name.trim();
     if (!cleanName) {
       setLocalError("请填写项目名称。");
       return;
     }
+    submitting.current = true;
     setSaving(true);
     setLocalError(null);
     try {
@@ -83,12 +80,13 @@ function ProjectEditorDialog({
     } catch {
       // The page owns server-safe error copy and idempotent retry behavior.
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   };
 
   return (
-    <ProductDialog
+    <ArchiveDialog
       footer={(
         <div className={styles.dialogActions}>
           <button className={workStyles.secondaryButton} disabled={saving} onClick={onClose} type="button">取消</button>
@@ -97,7 +95,7 @@ function ProjectEditorDialog({
           </button>
         </div>
       )}
-      onClose={onClose}
+      onClose={() => { if (!submitting.current) onClose(); }}
       open={open}
       title={mode === "edit" ? "编辑项目" : "新建项目"}
     >
@@ -125,7 +123,7 @@ function ProjectEditorDialog({
         </label>
         {localError || error ? <p className={workStyles.formError} role="alert">{localError ?? error}</p> : null}
       </form>
-    </ProductDialog>
+    </ArchiveDialog>
   );
 }
 
@@ -137,6 +135,13 @@ export function WorkProjectsPage({ api: apiOverride }: Readonly<{
   if (!api) throw new Error("WorkProjectsPage requires an API");
   const v2Api = useMemo(() => asWorkReviewV2Api(api), [api]);
   const [state, setState] = useState<"loading" | "ready" | "disabled" | "error">("loading");
+  const [tab, setTab] = useState("active");
+  const [menu, setMenu] = useState<string | null>(null);
+  const menuTrigger = useRef<HTMLButtonElement | null>(null);
+  function closeMenu() {
+    setMenu(null);
+    menuTrigger.current?.focus({preventScroll:true});
+  }
   const [projects, setProjects] = useState<WorkProjectRecord[]>([]);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [dialog, setDialog] = useState<
@@ -182,6 +187,9 @@ export function WorkProjectsPage({ api: apiOverride }: Readonly<{
       }
       const records = await v2Api.listProjects("all", controller.signal);
       if (controller.signal.aborted) return;
+      const targetId=new URLSearchParams(window.location.search).get("manage");
+      const target=records.find(project=>project.id===targetId);
+      if(target && loadAttempt===0){setTab(target.status);setMenu(target.id);}
       setProjects(sortProjects(records));
       setState("ready");
     }).catch((error: unknown) => {
@@ -228,85 +236,55 @@ export function WorkProjectsPage({ api: apiOverride }: Readonly<{
     );
   }
 
-  const renderProjectRow = (project: WorkProjectRecord) => (
-    <li className={styles.projectRow} key={project.id}>
-      <div>
-        <h3>{project.name}</h3>
-        {project.description ? <p>{project.description}</p> : <small>没有补充说明</small>}
-      </div>
-      <div className={styles.projectActions}>
-        {context?.featureFlags.todoEnabled !== false ? <Link className={workStyles.secondaryButton} href={`/work-review/projects/${encodeURIComponent(project.id)}`}>会后比较与工作脉络</Link> : null}
-        {context?.featureFlags.todoEnabled !== false ? <Link className={workStyles.secondaryButton} href={`/work-review/projects/${encodeURIComponent(project.id)}#work-preparation`}>准备下次会议</Link> : null}
-        {project.status === "active" ? (
-          <button
-            className={workStyles.secondaryButton}
-            onClick={() => { setEditorError(null); setDialog({ mode: "edit", project }); }}
-            type="button"
-          >编辑</button>
-        ) : null}
-        <button
-          className={project.status === "active" ? workStyles.tertiaryButton : workStyles.secondaryButton}
-          onClick={() => {
-            setStatusError(null);
-            setStatusDialog({ project, status: project.status === "active" ? "archived" : "active" });
-          }}
-          type="button"
-        >{project.status === "active" ? "归档" : "恢复"}</button>
-        {project.status === "archived" && v2Api.deleteProject ? (
-          <button
-            className={workStyles.dangerButton}
-            onClick={() => {
-              setStatusError(null);
-              setStatusDialog({ project, status: "deleted" });
-            }}
-            type="button"
-          >删除</button>
-        ) : null}
-      </div>
-    </li>
-  );
+  const renderProjectRow = (project: WorkProjectRecord) => {
+    const href = "/work-review/projects/" + encodeURIComponent(project.id);
+    const active = project.status === "active";
+    const changeStatus = (status: "active" | "archived" | "deleted") => {
+      closeMenu();
+      setStatusError(null);
+      setStatusDialog({project, status});
+    };
+    return <li className={styles.folder} key={project.id}>
+      <div className={a.cover}><article className={a.paper}>
+        <div className={styles.cardHead}>
+          <h2>{project.name}</h2>
+          <div className={a.more} onBlur={e => {
+            if (menu === project.id && !e.currentTarget.contains(e.relatedTarget)) setMenu(null);
+          }} onKeyDown={e => { if (e.key === "Escape") { e.preventDefault(); closeMenu(); } }}>
+            <button className={styles.more} type="button" aria-label={project.name + "的更多操作"} aria-expanded={menu === project.id}
+              onClick={e => {menuTrigger.current=e.currentTarget; setMenu(menu === project.id ? null : project.id);}}>···</button>
+            {menu === project.id && <div className={a.menu}>
+              {active && <button type="button" onClick={() => {closeMenu(); setEditorError(null); setDialog({mode:"edit",project});}}>编辑</button>}
+              <button type="button" onClick={() => changeStatus(active ? "archived" : "active")}>{active ? "归档" : "恢复"}</button>
+              {!active && v2Api.deleteProject && <button type="button" onClick={() => changeStatus("deleted")}>删除</button>}
+            </div>}
+          </div>
+        </div>
+        {project.description && <p className={styles.description}>{project.description}</p>}
+        {context?.featureFlags.todoEnabled !== false && <footer className={styles.cardFoot}>
+          <Link className={styles.view} href={href}>查看项目 <span aria-hidden="true">→</span></Link>
+          <Link className={a.secondary} href={href + "?section=prepare"}>{active?"准备下次会议":"查看会议准备"}</Link>
+        </footer>}
+      </article></div>
+    </li>;
+  };
+  const list = (rows: WorkProjectRecord[], isActive: boolean) => rows.length
+    ? <ul className={styles.grid}>{rows.map(renderProjectRow)}</ul>
+    : <p className={styles.empty}>{isActive ? "还没有使用中的项目" : "还没有归档项目"}</p>;
 
   return (
-    <main className={workStyles.page}>
-      <Link className={workStyles.backLink} href="/work-review/meetings">← 返回会议</Link>
-      <header className={styles.projectPageHeader}>
-        <div>
-          <h1>项目</h1>
-          <p>用轻量项目归类会议与待办。项目只帮助整理和筛选，不包含成员、进度或绩效。</p>
-        </div>
-        <button className={workStyles.primaryButton} onClick={() => { setEditorError(null); setDialog({ mode: "create", project: null }); }} type="button">新建项目</button>
+    <main className={a.page}>
+      <header className={a.todayHead}>
+        <h1>项目</h1>
+        <button className={a.primary} onClick={() => { setEditorError(null); setDialog({mode:"create",project:null}); }} type="button"><ArchiveIcon name="plus"/>新建项目</button>
       </header>
-      {notice ? <p aria-live="polite" className={workStyles.inlineNotice}>{notice}</p> : null}
-      <div className={styles.projectSections}>
-        <section aria-labelledby="active-projects-title" className={styles.projectSection}>
-          <header>
-            <h2 id="active-projects-title">使用中的项目</h2>
-            <p>这些项目会出现在新的会议和待办选择器中。</p>
-          </header>
-          {activeProjects.length ? (
-            <ul className={styles.projectList}>{activeProjects.map(renderProjectRow)}</ul>
-          ) : (
-            <ProductState
-              action={<button className={workStyles.secondaryButton} onClick={() => { setEditorError(null); setDialog({ mode: "create", project: null }); }} type="button">创建第一个项目</button>}
-              description="你仍然可以让会议和待办保持未分类。"
-              title="还没有使用中的项目"
-              tone="empty"
-            />
-          )}
-        </section>
-        <section aria-labelledby="archived-projects-title" className={styles.projectSection}>
-          <header>
-            <h2 id="archived-projects-title">已归档项目</h2>
-            <p>历史关联会继续保留；恢复后才会重新出现在新的关联选项中。</p>
-          </header>
-          {archivedProjects.length ? (
-            <ul className={styles.projectList}>{archivedProjects.map(renderProjectRow)}</ul>
-          ) : (
-            <ProductState description="归档项目会保留历史会议和待办关联。" title="还没有归档项目" tone="empty" />
-          )}
-        </section>
+      {notice && <p role="status" className={a.notice}>{notice}</p>}
+      <div className={styles.directory}>
+        <ArchiveTabs ariaLabel="项目状态" separateFolders value={tab} onChange={next => {setTab(next);setMenu(null);}}
+          items={[{id:"active",label:"使用中 " + activeProjects.length,panel:list(activeProjects,true)},
+            {id:"archived",label:"已归档 " + archivedProjects.length,panel:list(archivedProjects,false)}]} />
       </div>
-      <ProjectEditorDialog
+      <ArchivePresence open={Boolean(dialog)}>{dialog && <ProjectEditorDialog
         error={editorError}
         mode={dialog?.mode ?? "create"}
         onClose={() => setDialog(null)}
@@ -327,17 +305,17 @@ export function WorkProjectsPage({ api: apiOverride }: Readonly<{
             settle(logicalKey);
             replaceProject(next);
             setDialog(null);
-            setNotice(dialog?.mode === "edit" ? "项目修改已保存。" : "项目已创建。你现在可以把会议和待办归入这个项目。");
+            setNotice(dialog?.mode === "edit" ? "项目修改已保存。" : "项目已创建。");
           } catch (error) {
             settle(logicalKey, error);
             setEditorError(projectError(error, "暂时无法保存项目，请稍后重试。"));
             throw error;
           }
         }}
-        open={Boolean(dialog)}
+        open
         project={dialog?.project ?? null}
-      />
-      <ProductDialog
+      />}</ArchivePresence>
+      <ArchivePresence open={Boolean(statusDialog)}>{statusDialog && <ArchiveDialog
         footer={(
           <div className={styles.dialogActions}>
             <button className={workStyles.secondaryButton} disabled={statusSaving} onClick={() => setStatusDialog(null)} type="button">取消</button>
@@ -386,7 +364,7 @@ export function WorkProjectsPage({ api: apiOverride }: Readonly<{
           </div>
         )}
         onClose={() => { if (!statusSavingRef.current) setStatusDialog(null); }}
-        open={Boolean(statusDialog)}
+        open
         title={statusDialog?.status === "deleted" ? "删除这个项目吗？" : statusDialog?.status === "archived" ? "归档这个项目吗？" : "恢复这个项目吗？"}
       >
         <div className={styles.statusCopy}>
@@ -403,7 +381,7 @@ export function WorkProjectsPage({ api: apiOverride }: Readonly<{
             setLoadAttempt((value) => value + 1);
           }} type="button">重新载入项目</button> : null}
         </div>
-      </ProductDialog>
+      </ArchiveDialog>}</ArchivePresence>
     </main>
   );
 }

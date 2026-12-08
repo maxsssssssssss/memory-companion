@@ -813,6 +813,7 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   follow_up_operation_conflict: "这次纪要操作标识已用于其他内容，请重新操作。",
   projects_disabled: "工作复盘项目暂未开放。",
   project_not_found: "这个项目不存在或不属于当前账号。",
+  project_archived: "项目已归档，无法新增关联。请重新选择项目。",
   project_not_archived: "请先归档项目，再删除。",
   project_name_conflict: "当前账号已有同名的活跃项目。",
   project_operation_conflict: "这次项目操作标识已用于其他内容，请重新操作。",

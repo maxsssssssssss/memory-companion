@@ -71,3 +71,9 @@ Tokenhub info.txt
 ASR、区分说话人相关接口文档.pdf
 # Root AGENTS.md and UPDATE_HISTORY.md are shared project records.
 daily-brief  memory-companion 项目交接文档 v1.0.md
+
+# Local Office Review archive acceptance data, credentials, and browser profiles
+/tmp/archive-*
+/tmp/weekly-paper-*/
+/tmp/native-zoom-profile/
+/.next-archive-dev/

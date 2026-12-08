@@ -130,7 +130,9 @@ describe("11/11 independent Weekly presentation and copy contract", () => {
     expect(await screen.findByRole("heading", { name: "AI建议关注" })).toBeVisible();
     expect(screen.getByText("AI 建议，不是承诺")).toBeVisible();
     const row = screen.getByText(displayed).closest("li")!;
-    expect(within(row).getByText("来源已核对")).toBeVisible();
+    expect(within(row).queryByText("来源已核对")).not.toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: /查看来源/ })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByText("来源详情"));
     expect(screen.getByText("来源核对仅检查原始记录是否支持相关表述，不保证内容质量或决定已最终确认；AI 建议不代表承诺。")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "复制全文" }));
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledTimes(1));
