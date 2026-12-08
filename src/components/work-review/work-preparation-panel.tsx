@@ -123,11 +123,17 @@ export function PreparationMaterial({model,side,prepareMeetingId,onSource,onFoll
     {data?.preparations.length ? <label className={local.selector}>准备版本
       <select value={chosen?.id??""} onChange={e=>(onSelect??select)(e.target.value)}>
         {!chosen && <option value="">等待读取准备版本</option>}
-        {data.preparations.map((p,i)=><option value={p.id} key={p.id}>第 {data.preparations.length-i} 份 · {p.goal} · {states[p.status]} · 版本 {p.version}</option>)}
+        {data.preparations.map((p,i)=><option value={p.id} key={p.id}>版本 {p.version} · {states[p.status]} · 第 {data.preparations.length-i} 份 · {p.goal}</option>)}
       </select></label> : data&&!active&&before ? <p className={local.notice}>还没有会议准备</p> : null}
     {chosen?<article className={local.result} aria-label="会议准备材料">
-      {before && <><header><h3>{states[chosen.status]} · 版本 {chosen.version}</h3><p>创建于 {new Date(chosen.createdAt).toLocaleString()} · 修改于 {new Date(chosen.updatedAt).toLocaleString()}</p>
-        <p>状态更新于 {new Date(chosen.statusAsOf).toLocaleString()} · 会议时间：{chosen.meetingDate??"未指定"}</p></header>
+      {before && <><details className={local.disclosure} data-archive-entry={"version:"+chosen.id}>
+        <summary>版本详情</summary>
+        <dl className={local.versionTimes}>
+          <dt>创建时间</dt><dd><time dateTime={chosen.createdAt}>{new Date(chosen.createdAt).toLocaleString()}</time></dd>
+          <dt>修改时间</dt><dd><time dateTime={chosen.updatedAt}>{new Date(chosen.updatedAt).toLocaleString()}</time></dd>
+          <dt>状态更新时间</dt><dd><time dateTime={chosen.statusAsOf}>{new Date(chosen.statusAsOf).toLocaleString()}</time></dd>
+        </dl>
+      </details>
       {["awaiting_review","reviewed"].includes(chosen.status)&&!chosen.review?<p role="status">此前对照的依据已失效，需要重新核对；不会据此更新项目状态。</p>:null}
       {chosen.stale?<ProductState title="这份会议准备可能已经过期" description="项目近期有新的决定和工作变化。原议程保持不变，可以重新整理为新草稿后自行选择内容。" tone="empty" action={<button type="button" className={styles.secondaryButton} disabled={busy||!!active} onClick={()=>void start(chosen.goal)}>重新整理为新草稿</button>}/>:null}
       {chosen.sourceInvalid?<p role="status">部分原始来源已失效；保留用户计划，不能继续把旧生成内容当作项目事实。</p>:null}
@@ -139,6 +145,7 @@ export function PreparationMaterial({model,side,prepareMeetingId,onSource,onFoll
       <h3>建议议程与用户编辑</h3><PreparationEditor key={chosen.id} drafts={model.drafts} value={chosen} busy={busy} onSource={onSource}
         onSave={async agenda=>{await mutate({id:chosen.id,expectedVersion:chosen.version,action:"save",agenda});}}/>
       <h3>关联实际会议</h3>
+      <p className={local.caption}>会议时间：{chosen.meetingDate??"未指定"}</p>
       {chosen.meetingId?<><p>{chosen.meetingAvailable?`已关联：${chosen.meetingTitle}`:"已关联的会议已删除或不再属于本项目，依据失效。"}</p>
         <button className={styles.secondaryButton} type="button" disabled={busy} onClick={()=>void mutate({id:chosen.id,expectedVersion:chosen.version,action:"link",meetingId:null})}>解除会议关联</button></>:
         <><p>是否将这场会议与之前的会议准备关联？仅列出当前项目已明确关联的会议。</p><label>选择实际会议<select value={linkMeeting} onChange={e=>setLinkMeeting(e.target.value)}><option value="">请选择会议</option>{data?.meetings.map(m=><option value={m.id} key={m.id}>{m.title} · {m.meetingDate}{m.reviewed?" · 已核对":" · 尚未完成核对"}</option>)}</select></label>

@@ -16,16 +16,31 @@ describe("P3 actual preparation editor",()=>{
     vi.stubGlobal("fetch",vi.fn(async()=>Response.json(data)));
     render(<WorkPreparationPanel projectId="project_1" onSource={vi.fn()} onFollowUp={vi.fn()}/>);
     await screen.findByRole("form",{name:"编辑会议议程"});expect(screen.getAllByText("Agent 讨论建议 · 待核实")).toHaveLength(3);
-    expect(screen.getByText(/状态更新于.*会议时间：未指定/)).toBeInTheDocument();
+    const details=screen.getByText("版本详情").closest("details")!;
+    expect(details).not.toHaveAttribute("open");
+    expect(within(screen.getByRole("combobox",{name:/准备版本/})).getByRole("option",{selected:true})).toHaveTextContent("版本 1 · 草稿");
+    expect(screen.getByText("会议时间：未指定")).toBeInTheDocument();
     const facts=screen.getByLabelText("系统业务记录 1");expect(facts).toHaveTextContent("尚无完成确认记录");expect(facts).not.toHaveTextContent("B已经上线");
     expect(facts).not.toContainElement(screen.getByDisplayValue("B已经上线，需要检查运行情况"));
     expect(screen.getByDisplayValue("B已经上线，需要检查运行情况")).toBeInTheDocument();
   });
   it("shows an explicitly linked meeting date separately from the status timestamp",async()=>{
     const data=fixture();Object.assign(data.preparations[0],{status:"linked",meetingId:"meeting_4",meetingTitle:"合成M4",meetingDate:"2026-11-03"});
+    const linked=data.preparations[0],other={...fixture().preparations[0],id:"prep_2",createdAt:"2026-11-01T02:03:04Z",updatedAt:"2026-11-02T05:06:07Z",statusAsOf:"2026-11-04T08:09:10Z"};
+    data.preparations.push(other);
     vi.stubGlobal("fetch",vi.fn(async()=>Response.json(data)));
     render(<WorkPreparationPanel projectId="project_1" onSource={vi.fn()} onFollowUp={vi.fn()}/>);
-    expect(await screen.findByText(/状态更新于.*会议时间：2026-11-03/)).toBeInTheDocument();
+    expect(await screen.findByText("会议时间：2026-11-03")).toBeInTheDocument();
+    const toggle=screen.getByText("版本详情"),details=toggle.closest("details")!;
+    fireEvent.click(toggle);
+    expect(details).toHaveAttribute("open");
+    const values=()=>Array.from(details.querySelectorAll("time"),t=>[t.dateTime,t.textContent]);
+    for(const p of [linked,other]){
+      fireEvent.change(screen.getByRole("combobox",{name:/准备版本/}),{target:{value:p.id}});
+      expect(values()).toEqual([p.createdAt,p.updatedAt,p.statusAsOf].map(t=>[t,new Date(t).toLocaleString()]));
+    }
+    expect(details).not.toHaveTextContent("会议时间");
+    expect(screen.getByText("会议时间：未指定")).toBeInTheDocument();
   });
   it("edits, reorders, removes, adds a temporary topic and submits only the saved user version",async()=>{
     const data=fixture(),writes:Record<string,unknown>[]=[];
@@ -39,7 +54,7 @@ describe("P3 actual preparation editor",()=>{
     fireEvent.click(screen.getByRole("button",{name:"保存会议准备"}));await waitFor(()=>expect(writes).toHaveLength(1));
     const agenda=writes[0].agenda as WorkAgendaItem[];expect(agenda.map(a=>a.title)).toEqual(["日志保留期限","B方案部署进度","临时支持交接"]);
     expect(agenda[0].question).toBe("确定日志保留时间与负责人");expect(agenda[2].sourceFindingIds).toEqual([]);
-    await screen.findByRole("heading",{name:"已保存 · 版本 2"});ui.unmount();render(<WorkPreparationPanel {...props}/>);
+    await screen.findByRole("option",{name:/版本 2 · 已保存/,selected:true});ui.unmount();render(<WorkPreparationPanel {...props}/>);
     expect(await screen.findByDisplayValue("确定日志保留时间与负责人")).toBeInTheDocument();
   });
   it("shows stale/source-invalid states and does not claim unmentioned work completed",async()=>{

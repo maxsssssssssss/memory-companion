@@ -10,7 +10,7 @@ import s from "./work-agent.module.css";
 const categories={added:"新增事项",changed:"变化与关联建议",resolved:"建议关闭的问题",unresolved:"尚未解决",uncertain:"待核实 / 缺少后续记录"};
 export function roundStatus({task,artifact}:WorkAgentTaskView) {
   if(artifact?.state==="invalidated")return "来源已变化";
-  if(artifact?.applied)return "已确认保存";
+  if(artifact?.applied)return "已应用修改";
   if(task.approval?.status==="rejected")return "已拒绝修改";
   if(task.approval?.status==="pending")return "待最终确认";
   if(task.wait?.kind==="feedback")return "等待反馈";
@@ -53,12 +53,15 @@ export function ProjectComparison({view,busy,error,url,onControl,onLocate,onCont
   function setSelected(keys:string[]){drafts.set(draftKey,keys);render(n=>n+1);}
   const selecting=task.status==="waiting"&&task.wait?.kind==="work_selection"&&preview?.selectedKeys===null;
   const approval=task.approval, approving=task.status==="waiting"&&approval?.status==="pending";
-  const canApprove=!!preview?.selectedKeys && preview.selectedKeys.every(k=>eligible.includes(k)) && artifact?.state!=="invalidated";
+  const fixedKeys=preview?.selectedKeys;
+  const fixedChanges=preview?.changes.filter(item=>fixedKeys?.includes(item.change.key)) ?? [];
+  const canApprove=artifact?.state==="preview" && fixedKeys!=null && fixedChanges.length===fixedKeys.length
+    && fixedChanges.every(item=>item.review?.status==="confirmable");
   const send=(body:Record<string,unknown>)=>onControl({id:task.id,expectedVersion:task.version??1,...body});
   const approve=(decision:"approve"|"reject")=>send({action:"approval",approvalId:approval!.id,fingerprint:approval!.fingerprint,decision});
   return <article className={s.result} aria-label="会后比较结果">
     {task.endReason && <p role="status">{task.endReason}</p>}
-    {artifact?.applied&&<p role="status" className={a.notice}>已保存 {artifact.applied.selectedKeys.length} 项，未采用 {artifact.applied.rejectedKeys.length} 项</p>}
+    {artifact?.applied&&<p role="status" className={a.notice}>已应用 {artifact.applied.selectedKeys.length} 项，未采用 {artifact.applied.rejectedKeys.length} 项</p>}
     {preview&&artifact?.state!=="invalidated"&&<section aria-label="修改建议">
       <ul className={s.proposals}>{preview.changes.map(item=>{
         const {change,review}=item, info=suggestion(item,artifact),sources=[...new Set([...change.sourceFindingIds,...(review?.sourceFindingIds??[])])];
@@ -71,7 +74,7 @@ export function ProjectComparison({view,busy,error,url,onControl,onLocate,onCont
           <div className={s.proposalBody}><div className={s.delta}><span><small>当前</small>{info.before}</span><i aria-hidden="true">→</i><span><small>拟修改</small>{info.after}</span></div>
             {info.meta&&<p className={s.caption}>{info.meta}</p>}
             {!allowed&&<p className={s.risk}>{review?.status==="blocked"?"已阻止":"待核实，暂不能批准"} · {review?.reason??"请重新比较以核对依据。"}</p>}
-            {artifact?.applied&&<p className={s.caption}>{selected.includes(change.key)?"已确认并保存":"未采用"}</p>}
+            {artifact?.applied&&<p className={s.caption}>{selected.includes(change.key)?"已应用":"未采用"}</p>}
             {open===change.key&&<div className={s.basis}>{change.kind==="relation"&&<details><summary>完整修改说明</summary><p>{item.before} → {item.after}</p></details>}{sources.map(id=><ProjectExcerpt key={id} id={id} url={url} revision={revision} onLocate={onLocate}/>)}</div>}
           </div>
         </li>;
@@ -82,10 +85,10 @@ export function ProjectComparison({view,busy,error,url,onControl,onLocate,onCont
         <button type="button" className={a.primary} disabled={busy} onClick={()=>void send({action:"select",selection:{previewId:preview.id,fingerprint:preview.fingerprint,keys:selected}})}>{busy?"正在提交…":"预览所选修改 →"}</button>
       </footer>}
     </section>}
-    {approving && <div className={s.selection}><span>固定预览 · 已选择 {selected.length} 项</span>
+    {approving && <div className={s.selection}><span>固定预览 · 已选择 {fixedChanges.length} 项</span>
       {!canApprove&&<p role="alert">已选建议存在冲突，请拒绝本轮修改并重新比较。</p>}
       <button type="button" className={a.secondary} disabled={busy} onClick={()=>void approve("reject")}>拒绝这次修改</button>
-      <button type="button" className={a.primary} disabled={busy||!canApprove} onClick={()=>setConfirm(true)}>确认保存选中的修改</button>
+      <button type="button" className={a.primary} disabled={busy||!canApprove} onClick={()=>setConfirm(true)}>确认应用修改</button>
     </div>}
     {artifact?.comparison&&<details className={s.disclosure} open={!preview||undefined}><summary>项目比较 · {artifact.comparison.items.length} 条</summary>
       {Object.entries(categories).map(([key,label])=>{const items=artifact.comparison!.items.filter(i=>i.category===key);return !!items.length&&<section key={key}><h3>{label}</h3>
@@ -100,10 +103,13 @@ export function ProjectComparison({view,busy,error,url,onControl,onLocate,onCont
       {task.recovery?.allowedControls.includes("retry")&&<button type="button" disabled={busy} onClick={()=>void send({action:"recover",mode:"retry"})}>重试已确认未成功的操作</button>}
       {!["ended","cancelled"].includes(task.status)&&<button type="button" disabled={busy} onClick={()=>void send({action:"cancel"})}>取消本轮</button>}
     </div>
-    <ArchivePresence open={confirm&&!!approving}>{confirm&&approving&&<ArchiveDialog open title="保存固定预览" onClose={()=>{if(!busy)setConfirm(false);}} footer={<div className={s.actions}>
+    <ArchivePresence open={confirm&&!!approving&&canApprove}>{confirm&&approving&&canApprove&&<ArchiveDialog open title="确认应用修改" onClose={()=>{if(!busy)setConfirm(false);}} footer={<div className={s.actions}>
       <button type="button" className={a.secondary} disabled={busy} onClick={()=>setConfirm(false)}>返回核对</button>
-      <button type="button" className={a.primary} disabled={busy||!canApprove} onClick={async()=>{if(await approve("approve"))setConfirm(false);}}>{busy?"正在保存…":"确认保存 "+selected.length+" 项"}</button>
-    </div>}><ul>{preview?.changes.filter(c=>selected.includes(c.change.key)).map(c=><li key={c.change.key}>{suggestion(c,artifact).title} → {describe(c.after)}</li>)}</ul>
-      <p>仅应用这次固定预览中选中的修改。</p>{error&&<p role="alert">{error}</p>}</ArchiveDialog>}</ArchivePresence>
+      <button type="button" className={a.primary} disabled={busy||!canApprove} aria-busy={busy} onClick={async()=>{if(await approve("approve"))setConfirm(false);}}>{busy?"正在应用…":"应用 "+fixedChanges.length+" 项修改"}</button>
+    </div>}><ul>{fixedChanges.map(item=>{
+      const {title,after}=suggestion(item,artifact);
+      return <li key={item.change.key}>{title} → {after}</li>;
+    })}</ul>
+      <p>仅应用本次选中的修改。</p>{error&&<p role="alert">{error}</p>}</ArchiveDialog>}</ArchivePresence>
   </article>;
 }

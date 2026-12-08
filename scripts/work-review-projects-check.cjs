@@ -130,9 +130,9 @@ async function film(){
   await switchTab("会后核对",page.getByRole("checkbox").first());await pause(320);
   mark("展开依据");await page.getByRole("button",{name:/核对依据/}).first().click();const loc=page.getByRole("button",{name:"查看上下文 →"}).first();await loc.waitFor();await pause(700);
   await loc.click();await page.locator("[data-located=true]").waitFor();await pause(650);mark("原文退场");await page.keyboard.press("Escape");await expect(loc).toBeFocused();await pause(500);
-  await page.getByRole("checkbox").first().check();await pause(450);await button("预览所选修改 →").click();await button("确认保存选中的修改").waitFor();mark("固定预览");await shot("fixed-preview");await pause(650);
-  await button("确认保存选中的修改").click();await pause(220);await shot("approve-dialog");await pause(400);mark("退出核对");await button("返回核对").click();await pause(350);
-  await button("确认保存选中的修改").click();await pause(450);mark("最终确认");await button("确认保存 1 项").click();await page.getByText(/已保存 1 项，未采用/).waitFor();await pause(750);
+  await page.getByRole("checkbox").first().check();await pause(450);await button("预览所选修改 →").click();await button("确认应用修改").waitFor();mark("固定预览");await shot("fixed-preview");await pause(650);
+  await button("确认应用修改").click();await pause(220);await shot("approve-dialog");await pause(400);mark("退出核对");await button("返回核对").click();await pause(350);
+  await button("确认应用修改").click();await pause(450);mark("最终确认");await button("应用 1 项修改").click();await page.getByText(/已应用 1 项，未采用/).waitFor();await pause(750);
   mark("顶栏离开");await page.getByRole("link",{name:"项目",exact:true}).click();await page.getByRole("heading",{name:"客户工单同步一期"}).waitFor();await pause(650);
 }
 
@@ -191,10 +191,10 @@ async function flow(){
   await page.route(u=>u.pathname===agent,async r=>{if(r.request().method()!=="PATCH"||r.request().postDataJSON().action!=="select"){await r.fallback();return;}
     const actual=await r.fetch();note("服务已接收选择，受控丢回执",{upstream:actual.status()});await r.abort("failed");});
   await button("预览所选修改 →").click();let fixed=await until(round,t=>t?.task.approval?.status==="pending");assert.deepEqual(fixed.artifact.preview.selectedKeys,["done_deploy"]);
-  await page.unrouteAll({behavior:"wait"});await page.reload();await button("确认保存选中的修改").waitFor();
+  await page.unrouteAll({behavior:"wait"});await page.reload();await button("确认应用修改").waitFor();
   assert.deepEqual(await getFacts(),initial);note("固定预览尚未应用",{selected:fixed.artifact.preview.selectedKeys,todos:initial.todos.map(v=>v.slice(1)),threads:initial.threads.length});
-  await button("确认保存选中的修改").click();const submit=button("确认保存 1 项");await submit.evaluate(b=>{b.click();b.click();});
-  const saved=await until(round,t=>!!t.artifact?.applied);await page.reload();await page.getByText(/已保存 1 项，未采用/).waitFor();
+  await button("确认应用修改").click();const submit=button("应用 1 项修改");await submit.evaluate(b=>{b.click();b.click();});
+  const saved=await until(round,t=>!!t.artifact?.applied);await page.reload();await page.getByText(/已应用 1 项，未采用/).waitFor();
   const final=await getFacts();assert.equal(final.todos[0][1],"completed");assert.deepEqual(final.todos[1],initial.todos[1]);assert.deepEqual(final.threads,initial.threads);
   assert.equal(network.filter(e=>e.action==="approval").length,1);note("最终批准与刷新读回",{selected:saved.artifact.applied.selectedKeys,rejected:saved.artifact.applied.rejectedKeys,todos:final.todos.map(v=>v.slice(1)),unchangedThreads:final.threads.length,approvalRequests:1});
 }

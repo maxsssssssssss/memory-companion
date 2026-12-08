@@ -99,19 +99,28 @@ describe("Work Agent actual confirmation page",()=>{
     fireEvent.click(screen.getByRole("button",{name:"选中全部"}));
     expect(screen.getByRole("checkbox",{name:"完成供应商等待"})).not.toBeChecked();
     fireEvent.click(screen.getByRole("button",{name:"预览所选修改 →"}));
-    await screen.findByRole("button",{name:"确认保存选中的修改"});
+    await screen.findByRole("button",{name:"确认应用修改"});
     expect(writes).toHaveLength(1);expect(writes[0]).toMatchObject({selection:{keys:["deploy"]}});
-    fireEvent.click(screen.getByRole("button",{name:"确认保存选中的修改"}));
-    const dialog=screen.getByRole("dialog",{name:"保存固定预览"});
-    fireEvent.click(within(dialog).getByRole("button",{name:"确认保存 1 项"}));
-    await screen.findByText("已保存 1 项，未采用 1 项");
-    expect(screen.getByText("已确认并保存",{exact:true})).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:"确认应用修改"}));
+    const dialog=screen.getByRole("dialog",{name:"确认应用修改"});
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(dialog).getByRole("listitem")).toHaveTextContent("调整原部署待办 → 内容：B方案部署");
+    expect(within(dialog).getByText("仅应用本次选中的修改。")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button",{name:"返回核对"}));
+    expect(writes).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button",{name:"确认应用修改"}));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"关闭"}));
+    expect(writes).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button",{name:"确认应用修改"}));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"应用 1 项修改"}));
+    await screen.findByText("已应用 1 项，未采用 1 项");
+    expect(screen.getByText("已应用",{exact:true})).toBeInTheDocument();
     expect(screen.queryByText("待用户确认",{exact:true})).not.toBeInTheDocument();
     expect(writes[1]).toMatchObject({action:"approval",fingerprint:"c".repeat(64),decision:"approve"});
     await showFacts();await screen.findByText("供应商等待仍需核实");
     fireEvent.click(screen.getByRole("tab",{name:"会后核对"}));
     rendered.unmount();render(<WorkAgentPage projectId="project_1"/>);
-    await screen.findByText("已保存 1 项，未采用 1 项");expect(writes).toHaveLength(2);
+    await screen.findByText("已应用 1 项，未采用 1 项");expect(writes).toHaveLength(2);
   });
   it("disables uncertain edits and an already-selected legacy contradiction",async()=>{
     const data=view(),task=data.tasks[0];
@@ -121,10 +130,10 @@ describe("Work Agent actual confirmation page",()=>{
     task.task.approval={id:"approval_1",actionId:"approval_1",taskVersion:1,tool:"work.apply_confirmed_changes",fingerprint:"c".repeat(64),status:"pending",createdAt:"2026-10-29T00:00:00Z",title:"保存",summary:"固定预览",target:"project_1",content:"",sourceFingerprint:"b".repeat(64)};
     const fetcher=vi.fn(async()=>Response.json(data));vi.stubGlobal("fetch",fetcher);
     render(<WorkAgentPage projectId="project_1"/>);
-    expect(await screen.findByRole("button",{name:"确认保存选中的修改"})).toBeDisabled();
+    expect(await screen.findByRole("button",{name:"确认应用修改"})).toBeDisabled();
     expect(screen.getByRole("checkbox",{name:"调整原部署待办"})).toBeDisabled();
     expect(screen.getByText(/实际新内容无法确认/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button",{name:"确认保存选中的修改"}));
+    fireEvent.click(screen.getByRole("button",{name:"确认应用修改"}));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it("renders completed work separately from an unresolved independent question",async()=>{
@@ -147,7 +156,7 @@ describe("Work Agent actual confirmation page",()=>{
     render(<WorkAgentPage projectId="project_1" meetingId="meeting_3"/>);
     await screen.findByRole("button",{name:"选择并保存这次比较的后续工作"});
     expect(screen.getByText(/缺少记录不证明未完成/)).toBeInTheDocument();
-    expect(screen.queryByRole("button",{name:"确认保存选中的修改"})).not.toBeInTheDocument();
+    expect(screen.queryByRole("button",{name:"确认应用修改"})).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button",{name:"查看原文 1"})[0]);
     await waitFor(()=>expect(screen.getByText(/会议、待办或任务状态已变化/)).toBeInTheDocument());
     expect(screen.getByRole("dialog")).toHaveTextContent("重新读取原文");
