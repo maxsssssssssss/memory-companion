@@ -109,9 +109,15 @@ test("90-second bound stops reads; update is immediate GET and starts another wi
   await page.clock.runFor(5_000);
   await expect(page.getByText(/本轮查询已满90秒/)).toBeVisible();
   const stopped = fixture.gets; await page.clock.runFor(20_000); expect(fixture.gets).toBe(stopped);
-  await page.getByRole("button", { name: "更新结果", exact: true }).click();
-  await expect.poll(() => fixture.gets).toBe(stopped + 1);
-  await expect(page.getByRole("button", {name:"更新结果",exact:true})).toBeEnabled();
+  const refresh = page.getByRole("button", { name: "更新结果", exact: true });
+  const [resumed] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith("/qa") && response.request().method() === "GET"),
+    refresh.click()
+  ]);
+  expect(await resumed.finished()).toBeNull();
+  await expect(page.getByText(/正在等待问答结果/)).toBeVisible();
+  await expect(refresh).toHaveAttribute("aria-busy", "false");
+  expect(fixture.gets).toBe(stopped + 1);
   fixture.ready = true; await page.clock.runFor(5_000);
   await expect(page.getByText(ANSWER, { exact: true })).toBeVisible(); expect(fixture.posts).toBe(1);
 });

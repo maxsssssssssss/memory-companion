@@ -102,6 +102,15 @@ li[data-origin="user_note"]>.itemEditor { grid-row:2; }
 .formError {color:#813a34;} .formError .textButton {text-decoration:underline;}
 .staleNotice h2 {font:400 23px/1.4 var(--archive-serif);}
 .liveNotice {font-size:15px;color:#355e55;margin:0 0 10px;animation:receipt 160ms ease-out;} .liveNotice:empty {display:none;}
+.saveReceipt {
+  position:fixed; z-index:4; inset-inline-end:max(16px,env(safe-area-inset-right));
+  bottom:max(16px,env(safe-area-inset-bottom)); max-width:calc(100% - 32px); pointer-events:none;
+}
+.saveReceipt span {
+  display:block; padding:7px 13px; border:1px solid #b9ccca; border-radius:4px;
+  background:var(--archive-paper); color:#355e55; font-size:15px; line-height:1.5;
+  box-shadow:0 2px 6px #213d5214; animation:savedBorder 160ms ease-out;
+}
 .sheetRoot {--visible-height:100dvh;--visible-top:0px;}
 .sheetRoot :has(>[role="dialog"]) {height:var(--visible-height);top:var(--visible-top);bottom:auto;z-index:calc(var(--db-z-overlay) + 1);}
 .sheetRoot [role="dialog"] {background:var(--archive-paper);border:1px solid #bdccd7;color:var(--archive-text);width:min(620px,100%);max-height:calc(var(--visible-height) - 24px);display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden;}
@@ -117,10 +126,16 @@ li[data-origin="user_note"]>.itemEditor { grid-row:2; }
 .qaPanel {flex:1;min-height:0;display:flex;flex-direction:column;}
 .qaReading {flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:9px 24px 16px;}
 .qaHeader {display:flex;justify-content:flex-end;gap:6px;}
+.qaReceipt {flex:1; min-width:0; align-self:center; color:#355e55; font-size:14px;}
 .qaEmpty {font:400 23px/1.5 var(--archive-serif);margin:21px 0 12px;}
 .qaMessages li {padding:16px 0;border-bottom:1px solid var(--archive-line);}
 .qaMessages li>header {display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:15px;color:var(--archive-ink);}
 .qaMessages time,.oldSnapshotNotice {font-size:14px;color:var(--archive-muted);}
+.messageTime {text-align:end; font-size:14px; color:var(--archive-muted);}
+.messageTime summary {position:relative; min-height:28px; display:inline-flex; align-items:center; list-style:none; text-decoration:underline dotted; text-underline-offset:4px;}
+.messageTime summary::after {content:""; position:absolute; inset:-8px -3px;}
+.messageTime summary::-webkit-details-marker {display:none;}
+.messageTime>time {display:block; line-height:1.6;}
 .qaMessages li p {font-size:17px;line-height:1.7;margin:9px 0;}
 .promptSuggestions {display:grid;gap:2px;margin:14px 0 0;}
 .promptSuggestions button {border:0;background:transparent;text-align:left;padding:8px 0;min-height:44px;color:var(--archive-ink);}
@@ -137,6 +152,7 @@ li[data-origin="user_note"]>.itemEditor { grid-row:2; }
 @keyframes sideOut {from{opacity:1;transform:none;}to{opacity:0;transform:translateX(12px);}}
 @keyframes paperIn {from{opacity:.25;transform:translateY(3px);}to{opacity:1;transform:none;}}
 @keyframes menuIn {from{opacity:0;transform:translateY(-2px);}to{opacity:1;transform:none;}}
+@keyframes savedBorder {from{border-color:#79978c;}to{border-color:#b9ccca;}}
 @keyframes receipt {from{background:#e6edeb;}to{background:transparent;}}
 .reviewDocument:not(:empty) {animation:paperIn 165ms var(--archive-ease);}
 @media(hover:hover) { .iconButton:hover,.textButton:hover,.askButton:hover,.disclosure:hover,.weekControl button:hover:not(:disabled),.actionMenu>button:hover:not(:disabled),.promptSuggestions button:hover:not(:disabled) {color:#172f4b;background:#e7eef377;} }

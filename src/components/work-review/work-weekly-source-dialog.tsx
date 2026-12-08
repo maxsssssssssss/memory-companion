@@ -159,13 +159,13 @@ function SourceBody({
 }
 
 
-type ReadingProps = Readonly<{ api: WorkReviewV2CoreApi; reviewId: string; sourceRef: string }>;
+type ReadingProps = Readonly<{ api: WorkReviewV2CoreApi; reviewId: string; sourceRef: string; verified?: boolean }>;
 type ReadResult = { response: WorkWeeklyLiveSourceResponse; meeting?: WorkMeetingDetail };
 type Reading = { state: "loading" } | { state: "error"; message: string; gone: boolean } | { state: "ready"; result: ReadResult };
 
 // Read the report-scoped citation again before admitting the meeting transcript.
 // No transcript survives a change of citation, publication, or failed authority check.
-function LiveReading({ api, reviewId, sourceRef, full = false, onOpenSource, onFull, revision = 0 }: ReadingProps & {
+function LiveReading({ api, reviewId, sourceRef, verified, full = false, onOpenSource, onFull, revision = 0 }: ReadingProps & {
   full?: boolean; onOpenSource: (ref: string) => void; onFull: () => void; revision?: number;
 }) {
   const meetingApi = useWorkReview().api;
@@ -222,12 +222,13 @@ function LiveReading({ api, reviewId, sourceRef, full = false, onOpenSource, onF
     })}</ol></div>;
   }
   return <div className={styles.sourceDialogContent}>
+    {verified && response.identity.included && <p className={styles.sourceBoundary}>来源已核对</p>}
     {!response.identity.included && <p className={styles.sourceBoundary}>这条历史来源未纳入当前生成范围。</p>}
     <SourceBody response={response} onOpenSource={onOpenSource} onFull={onFull}/>
   </div>;
 }
 
-function SourceReader({ api, reviewId, sourceRef }: ReadingProps) {
+function SourceReader({ api, reviewId, sourceRef, verified }: ReadingProps) {
   const [full, setFull] = useState(false);
   const [childSource, openSource] = useState<string|null>(null);
   const [revision, setRevision] = useState(0);
@@ -258,7 +259,7 @@ function SourceReader({ api, reviewId, sourceRef }: ReadingProps) {
     return ()=>observer.disconnect();
   },[revision,full]);
   return <><div ref={body} tabIndex={-1} style={restore.current ? {minHeight:height.current}:undefined}>
-    <LiveReading key={revision} api={api} reviewId={reviewId} sourceRef={sourceRef} revision={revision} onOpenSource={openSource} onFull={()=>{
+    <LiveReading key={revision} verified={verified} api={api} reviewId={reviewId} sourceRef={sourceRef} revision={revision} onOpenSource={openSource} onFull={()=>{
       height.current=body.current?.offsetHeight??0;
       const scroller=body.current?.closest<HTMLElement>('[role="dialog"] > div')??null;
       returnPoint.current={y:window.scrollY,scroller,top:scroller?.scrollTop??0};
@@ -269,8 +270,8 @@ function SourceReader({ api, reviewId, sourceRef }: ReadingProps) {
   </WeeklySheet><WorkWeeklySourceDialog api={api} reviewId={reviewId} sourceRef={childSource} onClose={()=>openSource(null)}/></>;
 }
 
-export function WeeklyInlineSources({api,reviewId,refs}:Readonly<{
-  api:WorkReviewV2CoreApi; reviewId:string; refs:readonly string[];
+export function WeeklyInlineSources({api,reviewId,refs,verified}:Readonly<{
+  api:WorkReviewV2CoreApi; reviewId:string; refs:readonly string[]; verified:boolean;
 }>) {
   const [open,setOpen]=useState(false);
   const [selected,setSelected]=useState<string|null>(null);
@@ -285,7 +286,7 @@ export function WeeklyInlineSources({api,reviewId,refs}:Readonly<{
     }}><div><ArchivePresence open={open}><div className={styles.inlineReading}>
       {refs.length>1 && <div className={styles.refChoices} aria-label="选择来源">{refs.map((ref,i)=><button type="button" key={ref} aria-pressed={ref===current}
         className={styles.textButton} onClick={()=>setSelected(ref)}>来源 {i+1}</button>)}</div>}
-      <SourceReader key={current} api={api} reviewId={reviewId} sourceRef={current}/>
+      <SourceReader key={current} verified={verified} api={api} reviewId={reviewId} sourceRef={current}/>
     </div></ArchivePresence></div></div>
   </div>;
 }

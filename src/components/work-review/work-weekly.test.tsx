@@ -268,6 +268,43 @@ afterEach(() => {
 });
 
 describe("Weekly reading layout interactions", () => {
+  it("shows a normal verification label only inside an available source", async () => {
+    const client = api({ getWeeklySource: vi.fn().mockResolvedValueOnce({
+      identity: { sourceKind: "project", included: true }, source: { name: "样例项目", status: "active" }
+    }).mockRejectedValue(new WorkReviewApiError(404, "weekly_source_not_found")) });
+    renderWeekly(client);
+    const trigger = await screen.findByRole("button", { name: /查看来源/ });
+    expect(screen.queryByText("来源已核对")).not.toBeInTheDocument();
+    fireEvent.click(trigger);
+    expect(await screen.findByText("来源已核对")).toBeVisible();
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.queryByText("来源已核对")).not.toBeInTheDocument());
+    fireEvent.click(trigger);
+    expect(await screen.findByText("来源已不可用")).toBeVisible();
+    expect(screen.queryByText("来源已核对")).not.toBeInTheDocument();
+    expect(client.getWeeklySource).toHaveBeenCalledTimes(2);
+  });
+
+  it("announces an item edit after readback and clears it on a change of report", async () => {
+    const client = api();
+    const view = renderWeekly(client);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+    fireEvent.change(screen.getByLabelText("编辑回顾内容"), { target: { value: "修订后的样例" } });
+    let finishRead!: (value: Awaited<ReturnType<WorkReviewV2CoreApi["getWeeklyReviewDetail"]>>) => void;
+    vi.mocked(client.getWeeklyReviewDetail).mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => expect(client.getWeeklyReviewDetail).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText("修改已保存。")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("编辑回顾内容")).toHaveValue("修订后的样例");
+    await act(async () => finishRead({ review: review(), items: [item({ userText: "修订后的样例" })], sourceSummary: summary }));
+    expect(screen.getByText("修改已保存。").closest("[role=status]")).toHaveAttribute("aria-atomic", "true");
+    navigation.search = new URLSearchParams("weekStart=2026-08-24&scope=all");
+    view.rerender(weeklyElement(client));
+    await waitFor(() => expect(screen.queryByText("修改已保存。")).not.toBeInTheDocument());
+    expect(client.updateWeeklyItem).toHaveBeenCalledTimes(1);
+    expect(client.generateWeeklyReview).not.toHaveBeenCalled();
+  });
+
   it("collapses detailed statistics while keeping omitted-source information visible", async () => {
     const limited = { ...summary, truncated: true, omittedFindingCount: 2 };
     renderWeekly(api({ getWeeklyReview: vi.fn().mockResolvedValue({ review: review(), items: [item()], sourceSummary: limited }) }));
@@ -471,7 +508,8 @@ describe("Weekly supplied content semantics", () => {
     expect(screen.getByRole("heading", { name: "关键决定与变化" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "仍在进行" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "AI建议关注" })).toBeVisible();
-    expect(screen.getAllByText("来源已核对")).toHaveLength(5);
+    expect(screen.queryByText("来源已核对")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /查看来源/ })).toHaveLength(5);
     fireEvent.click(screen.getByRole("button", { name: "复制全文" }));
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalled());
     const copied = vi.mocked(navigator.clipboard.writeText).mock.calls[0]![0];
@@ -533,6 +571,8 @@ describe("Weekly QA fixed query window", () => {
     await advance(5_000);
     expect(screen.queryByText("问题甲")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "更新结果" })).toBeEnabled();
+    await advance(2_601);
+    expect(screen.queryByText("结果已更新")).not.toBeInTheDocument();
     await advance(90_000);
     expect(client.getWeeklyQa).toHaveBeenCalledTimes(2);
   });
@@ -591,10 +631,21 @@ describe("Weekly QA fixed query window", () => {
     const client = api({ getWeeklyQa: vi.fn().mockResolvedValueOnce(waiting()).mockResolvedValue({ thread: thread(), messages: [question(), qaMessage({ answerStatus })] }) });
     await openQa(client);
     await advance(5_000);
-    expect(screen.getByText("这轮问答结果已更新。")).toBeVisible();
+    const receipt = screen.getByText("结果已更新");
+    expect(receipt).toHaveAttribute("role", "status");
+    expect(receipt.parentElement).toContainElement(screen.getByRole("button", { name: "更新结果" }));
+    const time = screen.getAllByLabelText(/查看详细时间/)[0]!;
+    expect(time).toHaveTextContent(/^\d{2}:\d{2}$/u);
+    const fullTime = time.parentElement!.querySelector(":scope > time")!;
+    expect(fullTime).not.toBeVisible();
+    fireEvent.click(time);
+    expect(fullTime).toBeVisible();
+    expect(fullTime).toHaveAttribute("datetime", question().createdAt);
     expect(screen.queryByText(/正在等待问答结果/u)).not.toBeInTheDocument();
     if (answerStatus === "answered") expect(screen.getByText("有来源的回答")).toBeVisible();
     else expect(screen.queryByText("有来源的回答")).not.toBeInTheDocument();
+    await advance(2_601);
+    expect(screen.queryByText("结果已更新")).not.toBeInTheDocument();
     await advance(90_000);
     expect(client.getWeeklyQa).toHaveBeenCalledTimes(2);
     expect(client.askWeeklyQa).not.toHaveBeenCalled();
@@ -979,7 +1030,8 @@ describe("Work Review Weekly UI", () => {
     }) }));
     expect(await screen.findByText(/这份回顾尚未评估完整性/u)).toBeVisible();
     expect(screen.getByText("有效概览")).toBeVisible();
-    expect(screen.getByText("来源已核对")).toBeVisible();
+    expect(screen.queryByText("来源已核对")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /查看来源/ })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText(/质量通过|完整性已通过/u)).not.toBeInTheDocument();
   });
 
@@ -998,7 +1050,7 @@ describe("Work Review Weekly UI", () => {
     expect(await screen.findByRole("heading", { name: "AI建议关注" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "下周关注" })).not.toBeInTheDocument();
     expect(screen.getByText("AI 建议，不是承诺")).toBeVisible();
-    expect(screen.getAllByText("来源已核对").length).toBeGreaterThan(0);
+    expect(screen.queryByText("来源已核对")).not.toBeInTheDocument();
     expect(screen.queryByText("已核对", { exact: true })).not.toBeInTheDocument();
     expect(screen.getByText("经限定核对")).toBeVisible();
     expect(screen.getByText("用户编辑")).toBeVisible();

@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   type MutableRefObject,
   type MouseEvent,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -245,6 +246,34 @@ function SourceButtons({onOpenSource,sourceRefs}:Readonly<{onOpenSource:(ref:str
   );
 }
 
+// Feedback belongs to the acknowledged operation and its visible report.
+function useTransientReceipt(scope: string | null) {
+  const [receipt, setReceipt] = useState<{ scope: string; text: string } | null>(null);
+  const publish = useCallback((text: string | null) => {
+    setReceipt(text && scope ? { scope, text } : null);
+  }, [scope]);
+  useLayoutEffect(() => { setReceipt(null); }, [scope]);
+  useEffect(() => {
+    if (!receipt) return;
+    const timer = window.setTimeout(() => setReceipt(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [receipt]);
+  return [receipt?.scope === scope ? receipt?.text : undefined, publish] as const;
+}
+
+const messageClock = new Intl.DateTimeFormat("zh-CN", {
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+});
+
+function MessageTime({ timestamp }: { timestamp: string }) {
+  const date = new Date(timestamp);
+  const clock = messageClock.format(date);
+  return <details className={styles.messageTime}>
+    <summary aria-label={"消息时间，" + clock + "，查看详细时间"}><time dateTime={timestamp}>{clock}</time></summary>
+    <time dateTime={timestamp}>{date.toLocaleString("zh-CN")}</time>
+  </details>;
+}
+
 type QaController = Readonly<{
   busy: boolean;
   clear: () => Promise<void>;
@@ -253,6 +282,7 @@ type QaController = Readonly<{
   loadState: LoadState;
   messages: WorkWeeklyQaMessage[];
   notice: string | null;
+  resultReceipt: string | undefined;
   pending: boolean;
   refreshing: boolean;
   reload: () => void;
@@ -291,6 +321,8 @@ function useWeeklyQa({
   const mutationRef = useRef<AbortController | null>(null);
   const skipInitialReadRef = useRef(false);
   const reviewId = review?.deletedAt ? null : review?.id ?? null;
+
+  const [resultReceipt, publishResult] = useTransientReceipt(active ? reviewId : null);
 
   const setDraft = (value:string) => {
     if (reviewId) { if (value) drafts.current.set(reviewId,value); else drafts.current.delete(reviewId); }
@@ -388,7 +420,7 @@ function useWeeklyQa({
           : null;
         if (correspondingAnswer?.role === "assistant" && correspondingAnswer.answerStatus !== null) {
           questionRef.current = null;
-          setNotice("这轮问答结果已更新。");
+          publishResult("结果已更新");
           finish();
           return;
         }
@@ -426,7 +458,7 @@ function useWeeklyQa({
     else if (!questionRef.current) finish();
     skipInitialReadRef.current = false;
     return stop;
-  }, [active, api, attempt, busy, enabled, reviewId, visible]);
+  }, [active, api, attempt, busy, enabled, publishResult, reviewId, visible]);
 
   const submit = async () => {
     if (!api || !reviewId || !review || mutationRef.current || busy || pending || messages.at(-1)?.role === "user" || !draft.trim()) return;
@@ -436,6 +468,7 @@ function useWeeklyQa({
     setError(null);
     setReadError(null);
     setNotice(null);
+    publishResult(null);
     stopReadRef.current();
     const controller = new AbortController();
     mutationRef.current = controller;
@@ -477,6 +510,7 @@ function useWeeklyQa({
     setError(null);
     setReadError(null);
     setNotice(null);
+    publishResult(null);
     stopReadRef.current();
     const controller = new AbortController();
     mutationRef.current = controller;
@@ -513,6 +547,7 @@ function useWeeklyQa({
     loadState,
     messages,
     notice,
+    resultReceipt,
     pending,
     refreshing,
     reload: () => {
@@ -521,6 +556,7 @@ function useWeeklyQa({
       skipInitialReadRef.current = false;
       setReadError(null);
       setNotice(null);
+      publishResult(null);
       setAttempt((value) => value + 1);
     },
     setDraft,
@@ -579,6 +615,7 @@ function WeeklyQaPanel({
     <section className={styles.qaPanel}>
       <div className={styles.qaReading}>
       <header className={styles.qaHeader}>
+        <span className={styles.qaReceipt} role="status" aria-atomic="true">{!qa.error && qa.resultReceipt}</span>
         <button aria-busy={qa.refreshing} className={styles.textButton} disabled={qa.busy || qa.refreshing} onClick={qa.reload} type="button">更新结果</button>
         {qa.thread && qa.messages.length > 0 && <button className={styles.textButton} disabled={qa.busy} onClick={() => setConfirmClear(true)} type="button">清空记录</button>}
       </header>
@@ -602,7 +639,7 @@ function WeeklyQaPanel({
               && (!verifierEnabled || invalidated || message.verifierProfile === null);
             return (
               <li data-role={message.role} key={message.id}>
-                <header><span>{message.role === "user" ? "你" : "本周回答"}</span><time>{new Date(message.createdAt).toLocaleString("zh-CN")}</time></header>
+                <header><span>{message.role === "user" ? "你" : "本周回答"}</span><MessageTime timestamp={message.createdAt}/></header>
                 {basedOnOldSnapshot ? <p className={styles.oldSnapshotNotice}>基于旧的数据版本</p> : null}
                 {message.role === "assistant" && message.answerStatus === "insufficient_evidence" ? (
                   <p>在本周已确认的工作记录中，没有找到足够依据回答这个问题。</p>
@@ -723,6 +760,7 @@ function WorkWeeklyScopePage() {
   const detailRequestRef = useRef<AbortController | null>(null);
   const scopeKey = `${weekStart}:${timeZone ?? "pending"}:${scopeKind}:${projectId ?? "none"}`;
 
+  const [saveReceipt, publishSave] = useTransientReceipt(scopeKey);
   const [deleteTarget,setDeleteTarget] = useState<WorkWeeklyReviewItem|null>(null);
   const [generationUncertain,setGenerationUncertain] = useState(false);
   const [checkedUnknown,setCheckedUnknown] = useState(false);
@@ -968,6 +1006,7 @@ function WorkWeeklyScopePage() {
       setBusyAction(label);
       setError(null);
       setNotice(null);
+      publishSave(null);
       recovery.current = null;
       try {
         if (!acknowledged) { await request(); acknowledged = true; }
@@ -996,7 +1035,7 @@ function WorkWeeklyScopePage() {
     const payload = {...change,expectedVersion:item.version,operationKey:workReviewOperationKey("weekly-item")};
     return commit("item:"+item.id, ()=>v2Api.updateWeeklyItem(review.id,item.id,payload), ()=>{
       if (change.text !== undefined) { setEditingId(null); focusRow(item.id); }
-      setNotice(message);
+      publishSave(message);
     });
   };
   const reorderItem = (item: WorkWeeklyReviewItem, neighbor: WorkWeeklyReviewItem) => {
@@ -1013,28 +1052,28 @@ function WorkWeeklyScopePage() {
         }
         throw failure;
       }
-    },()=>{ setNotice("条目顺序已保存。"); focusRow(item.id); });
+    },()=>{ publishSave("条目顺序已保存。"); focusRow(item.id); });
   };
   const createNote = () => {
     if (!v2Api || !review || !noteText.trim()) return;
     const payload={section:noteSection,text:noteText.trim(),sortOrder:items.filter(i=>i.section===noteSection).length+100,
       expectedVersion:review.version,operationKey:workReviewOperationKey("weekly-note")};
     return commit("note",()=>v2Api.createWeeklyUserNote(review.id,payload),()=>{
-      setNoteOpen(false); setNoteText(""); setNotice("个人补充已保存。");
+      setNoteOpen(false); setNoteText(""); publishSave("个人补充已保存。");
     });
   };
   const deleteNote = (item: WorkWeeklyReviewItem) => {
     if (!v2Api || !review) return;
     const payload={expectedVersion:item.version,operationKey:workReviewOperationKey("weekly-note-delete")};
     return commit("item:"+item.id,()=>v2Api.deleteWeeklyUserNote(review.id,item.id,payload),()=>{
-      setDeleteTarget(null); setNotice("个人补充已删除。"); document.getElementById("weekly-note-add")?.focus({preventScroll:true});
+      setDeleteTarget(null); publishSave("个人补充已删除。"); document.getElementById("weekly-note-add")?.focus({preventScroll:true});
     });
   };
   const reset = () => {
     if (!v2Api || !review) return;
     const payload={expectedVersion:review.version,operationKey:workReviewOperationKey("weekly-reset")};
     return commit("reset",()=>v2Api.resetWeeklyReview(review.id,payload),()=>{
-      setEditingId(null); setNotice("系统版本已恢复，个人补充已保留。");
+      setEditingId(null); publishSave("系统版本已恢复，个人补充已保留。");
     });
   };
 
@@ -1176,6 +1215,7 @@ function WorkWeeklyScopePage() {
             </div>
           ))}
         </div>) : <>
+      <div className={styles.saveReceipt} role="status" aria-atomic="true">{!error && saveReceipt && <span>{saveReceipt}</span>}</div>
       {feedback}
       <p className={styles.liveNotice} role="status" key={notice}>{notice}</p>
       {!capabilities.weeklyVerifier && <p className={styles.verifierNotice} role="status">来源核验暂未开放，当前可查看来源范围和个人补充。</p>}
@@ -1200,7 +1240,8 @@ function WorkWeeklyScopePage() {
               <button type="button" className={styles.secondaryButton} disabled={busyAction!==null} onClick={()=>{setEditingId(null);focusRow(item.id);}}>取消</button></div>
             </div> : <p className={styles.itemText}>{itemText(item)}</p>}
             <div className={styles.itemTools}>
-              {item.origin==="gpt" && <span className={styles.itemStatus}>{item.userEditedAt?"用户编辑":item.verificationState==="qualified"?"经限定核对":"来源已核对"}</span>}
+              {item.origin==="gpt" && (item.userEditedAt || item.verificationState==="qualified") &&
+                <span className={styles.itemStatus}>{item.userEditedAt ? "用户编辑" : "经限定核对"}</span>}
               {item.origin==="gpt" && item.systemVersion!==review.currentSystemVersion && <small>保留的旧版内容</small>}
               {editingId!==item.id && <button type="button" id={"weekly-edit-"+item.id} data-item-edit={item.id} className={styles.iconButton} aria-label="编辑" title="编辑" disabled={disabled} onClick={()=>{setEditText(itemText(item));setEditingId(item.id);}}><WeeklyIcon name="edit"/></button>}
               <ProductPopover className={styles.actionPopover} label="更多条目操作" panelClassName={styles.actionMenu} trigger={<WeeklyIcon name="more"/>} triggerClassName={styles.iconButton}>
@@ -1210,7 +1251,8 @@ function WorkWeeklyScopePage() {
                   : <button type="button" data-product-popover-close="true" disabled={disabled} onClick={e=>{focusMenuTrigger(e);setDeleteTarget(item);}}>删除补充</button>}
               </ProductPopover>
             </div>
-            <WeeklyInlineSources api={v2Api} reviewId={review.id} refs={item.sourceRefs}/>
+            <WeeklyInlineSources api={v2Api} reviewId={review.id} refs={item.sourceRefs}
+              verified={item.origin==="gpt" && !item.userEditedAt && item.verificationState==="verified"}/>
           </li>)}</ol>
         </section>)}</div>
         {(sections.length===0 || (!hasVisibleSystemContent && (generationProcessing||qualityInsufficient||generationFailed||outcomeUnknown))) && <ProductState tone="empty" title={!hasVisibleSystemContent && (generationProcessing||qualityInsufficient||generationFailed||outcomeUnknown)?"当前没有可展示的系统回顾":"暂无可展示的回顾内容"} description={hiddenItems.length?"可在已隐藏内容中恢复条目。":"当前没有可显示的有效条目。"}/>}
