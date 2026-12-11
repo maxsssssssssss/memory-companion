@@ -40,10 +40,13 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 it("requires a goal and visible scope confirmation, with history, notes and supplements excluded by default", async () => {
-  mount(); const start = await screen.findByRole("button", { name: "明确开始复习" });
+  mount(); const start = await screen.findByRole("button", { name: "开始复习" });
   expect(start).toBeDisabled();
-  for (const checkbox of screen.getAllByRole("checkbox")) expect(checkbox).not.toBeChecked();
-  expect(screen.getByText("本次材料：合成概率教材")).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "合成概率教材" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "未选择的材料" })).not.toBeChecked();
+  fireEvent.click(screen.getByText("范围与授权"));
+  for (const name of ["允许读取本范围的相关作答历史", "纳入本范围的个人笔记", "允许本范围的材料外补充解释"])
+    expect(screen.getByRole("checkbox", { name })).not.toBeChecked();
   expect(learningAgentApi.start).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("复习目标"), { target: { value: "  检查条件概率的理解  " } });
   fireEvent.click(start);
@@ -57,7 +60,7 @@ it("sends a short practice request unchanged without asking for quiz parameters"
   const goal = await screen.findByLabelText("复习目标");
   expect(goal).toHaveAttribute("placeholder", expect.stringContaining("考考我"));
   fireEvent.change(goal, { target: { value: "练习交集与并集" } });
-  fireEvent.click(screen.getByRole("button", { name: "明确开始复习" }));
+  fireEvent.click(screen.getByRole("button", { name: "开始复习" }));
   await waitFor(() => expect(learningAgentApi.start).toHaveBeenCalledOnce());
   expect(vi.mocked(learningAgentApi.start).mock.calls[0][1]).toMatchObject({ goal: "练习交集与并集", scope });
   expect(screen.queryByLabelText(/题量|难度|目标类型|requirements/)).not.toBeInTheDocument();
@@ -66,8 +69,8 @@ it("sends a short practice request unchanged without asking for quiz parameters"
 it("guides a short request to select material without starting an unscoped task", async () => {
   render(<LearningAgentPanel pageId="page-one" materials={materials} selected={[]} disabled={false} saveSelection={saveSelection} onSource={onSource} />);
   fireEvent.change(await screen.findByLabelText("复习目标"), { target: { value: "考考我" } });
-  expect(screen.getByRole("button", { name: "明确开始复习" })).toBeDisabled();
-  expect(screen.getByText(/本次材料：尚未选择/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "开始复习" })).toBeDisabled();
+  expect(screen.getByText("请至少勾选一份材料。")).toBeVisible();
   expect(learningAgentApi.start).not.toHaveBeenCalled();
 });
 
@@ -127,13 +130,13 @@ it("keeps an unknown generation distinct from a confirmed zero-publication failu
 });
 
 it("requires explicit node selection and sends only that narrow scope plus checked permissions", async () => {
-  mount(); await screen.findByRole("button", { name: "明确开始复习" });
+  mount(); await screen.findByRole("button", { name: "开始复习" });
   fireEvent.change(screen.getByLabelText("复习目标"), { target: { value: "我不懂条件概率" } });
   fireEvent.change(screen.getByLabelText("复习范围"), { target: { value: "nodes" } });
-  expect(screen.getByRole("button", { name: "明确开始复习" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "开始复习" })).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox", { name: "条件概率" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "允许读取本范围的相关作答历史" }));
-  fireEvent.click(screen.getByRole("button", { name: "明确开始复习" }));
+  fireEvent.click(screen.getByRole("button", { name: "开始复习" }));
   await waitFor(() => expect(learningAgentApi.start).toHaveBeenCalledOnce());
   expect(vi.mocked(learningAgentApi.start).mock.calls[0][1].scope).toEqual({ ...scope, materialIds: [], nodeIds: ["node-one"], includeHistory: true });
   expect(saveSelection).not.toHaveBeenCalled();
@@ -146,6 +149,7 @@ it.each([
   vi.mocked(learningAgentApi.list).mockResolvedValue({ tasks: [waiting] });
   vi.mocked(learningAgentApi.control).mockResolvedValue({ task: { ...waiting, status, wait: null, endReason: reason, usage, budget } });
   mount(); await screen.findByTestId("inline-quiz");
+  fireEvent.click(screen.getByText("本轮记录与管理"));
   const nextStep = within(screen.getByRole("region", { name: "接下来" }));
   expect(nextStep.getByText(waiting.wait!.message)).toBeVisible();
   expect(screen.getByTestId("inline-quiz")).toHaveAttribute("data-embedded", "true");
@@ -202,6 +206,8 @@ it("polls read-only after a scheduled waiting response, observes execution, then
   await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
   expect(screen.getByText("正在复习", { exact: true })).toBeVisible();
   await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(screen.getByTestId("inline-quiz")).toHaveTextContent("quiz-one");
+  fireEvent.click(screen.getByRole("button", { name: "返回当前步骤" }));
   expect(screen.getByText("现在还有哪里不清楚？")).toBeVisible();
   await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
   expect(learningAgentApi.list).toHaveBeenCalledTimes(3);
@@ -212,6 +218,7 @@ it("lets the user dispute a pending question without injecting scores or changin
   vi.mocked(learningAgentApi.list).mockResolvedValue({ tasks: [waiting] });
   vi.mocked(learningAgentApi.control).mockResolvedValue({ task: { ...waiting, status: "paused", wait: null, quizLinks: [{ quizId: "quiz-one", attemptId: "attempt-one", disputed: true }] } });
   mount(); await screen.findByLabelText("说明题目疑问");
+  fireEvent.click(screen.getByText("本轮记录与管理"));
   const question = screen.getByLabelText("说明题目疑问");
   expect(question).not.toBeVisible();
   fireEvent.click(screen.getByText("这组题有疑问", { selector: "summary" }));
@@ -229,8 +236,8 @@ it("shows task explanations as task content and sends subsequent feedback withou
   vi.mocked(learningAgentApi.list).mockResolvedValue({ tasks: [explain] });
   vi.mocked(learningAgentApi.control).mockResolvedValue({ task: { ...explain, status: "cancelled", endReason: "用户取消", wait: null } });
   mount(); await screen.findByText(explain.explanations![0].text);
-  expect(screen.getByText("本轮讲解 1", { selector: "summary" })).toBeVisible();
-  expect(screen.getByText("本轮讲解根据本轮授权材料生成，随本轮保存，不会自动写入个人笔记；材料外补充会明确标注。")).toBeVisible();
+  expect(screen.getByText(explain.explanations![0].text)).toBeVisible();
+  fireEvent.click(screen.getByText("补充反馈"));
   expect(screen.queryByText(/任务内解释/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "批准追加到个人笔记" })).not.toBeInTheDocument();
   expect(learningAgentApi.control).not.toHaveBeenCalled();
@@ -261,23 +268,24 @@ it("opens a PDF explanation reference at its physical page with the original par
 
 it("retains the same start identity after an unknown response without changing the original selected permissions", async () => {
   vi.mocked(learningAgentApi.start).mockRejectedValueOnce(new Error("network outcome unknown")).mockResolvedValueOnce({ task: waiting });
-  mount(); await screen.findByRole("button", { name: "明确开始复习" });
+  mount(); await screen.findByRole("button", { name: "开始复习" });
   fireEvent.change(screen.getByLabelText("复习目标"), { target: { value: waiting.goal } });
-  fireEvent.click(screen.getByRole("button", { name: "明确开始复习" }));
+  fireEvent.click(screen.getByRole("button", { name: "开始复习" }));
   await screen.findByRole("button", { name: "核对本次任务是否已开始" });
   expect(screen.getByLabelText("复习目标")).toBeDisabled();
   const input = vi.mocked(learningAgentApi.start).mock.calls[0][1];
   fireEvent.click(screen.getByRole("button", { name: "核对本次任务是否已开始" }));
   await screen.findByRole("heading", { name: waiting.goal });
   expect(vi.mocked(learningAgentApi.start).mock.calls[1][1]).toEqual(input);
+  fireEvent.click(screen.getByText("本轮记录与管理"));
   expect(within(screen.getByRole("region", { name: "复习向导" })).getByText(/不代表已经掌握/)).toBeVisible();
 });
 
 it("reports a missing decision configuration as a known blocker without locking the form behind an unknown receipt", async () => {
   vi.mocked(learningAgentApi.start).mockRejectedValueOnce(new LearningApiError(503, "agent_not_configured"));
-  mount(); await screen.findByRole("button", { name: "明确开始复习" });
+  mount(); await screen.findByRole("button", { name: "开始复习" });
   fireEvent.change(screen.getByLabelText("复习目标"), { target: { value: waiting.goal } });
-  fireEvent.click(screen.getByRole("button", { name: "明确开始复习" }));
+  fireEvent.click(screen.getByRole("button", { name: "开始复习" }));
   await screen.findByText("复习向导暂时不可用，你仍可阅读材料或自行练习。");
   expect(screen.getByLabelText("复习目标")).toBeEnabled();
   expect(screen.queryByRole("button", { name: "核对本次任务是否已开始" })).not.toBeInTheDocument();
@@ -558,13 +566,14 @@ it("shows authoritative whole-task review and opens a specific earlier wrong que
   expect(summary).toHaveTextContent("答对 8 题（其中 8 题未使用提示或提前看答案） · 答错 2 题");
   expect(within(summary).getByRole("region", { name: "专项讲解" })).toHaveTextContent(reviewSummary.topics[0].explanation);
   expect(within(summary).getAllByRole("listitem")).toHaveLength(2);
-  await waitFor(() => expect(screen.getByTestId("inline-quiz")).toHaveTextContent("quiz-two"));
+  expect(screen.queryByTestId("inline-quiz")).not.toBeInTheDocument();
   fireEvent.click(within(summary).getByRole("button", { name: "查看错题 · 题组 1 第 2 题" }));
   expect(screen.getByTestId("inline-quiz")).toHaveTextContent("quiz-one");
   expect(screen.getByTestId("inline-quiz")).toHaveAttribute("data-review-index", "1");
   expect(screen.getByRole("region", { name: "本轮练习" })).toHaveFocus();
   expect(new URLSearchParams(window.location.search).get("view")).toBe("agent");
-  fireEvent.click(within(summary).getByRole("button", { name: "查看原文 · 交集与并集" }));
+  fireEvent.click(screen.getByRole("button", { name: "返回当前步骤" }));
+  fireEvent.click(within(await screen.findByRole("region", { name: "本轮复习总结" })).getByRole("button", { name: "查看原文 · 交集与并集" }));
   expect(onSource).toHaveBeenCalledExactlyOnceWith("material-one", 3, undefined);
   expect(learningAgentApi.start).not.toHaveBeenCalled(); expect(learningAgentApi.control).not.toHaveBeenCalled();
 });
@@ -656,7 +665,8 @@ it.each(["quiz_submission", "feedback"] as const)("offers adjustment instead of 
   const current: LearningAgentTaskView = { ...waiting, completion,
     wait: { kind, refId: kind === "quiz_submission" ? "attempt-one" : "feedback:association", message: "旧等待说明" } };
   vi.mocked(learningAgentApi.list).mockResolvedValue({ tasks: [current] });
-  mount(); await screen.findByTestId("inline-quiz");
+  mount(); await screen.findByRole("heading", { name: "先核对本轮复习" });
+  expect(screen.queryByTestId("inline-quiz")).not.toBeInTheDocument();
   const next = within(screen.getByRole("region", { name: "接下来" }));
   expect(next.getByRole("heading", { name: "先核对本轮复习" })).toBeVisible();
   expect(next.queryByRole("heading", { name: "完成练习，再继续复习" })).not.toBeInTheDocument();
@@ -746,6 +756,7 @@ it("does not show resolution controls for a stale plan or reuse a previous versi
   fireEvent.click(screen.getByRole("button", { name: "刷新任务" }));
   await screen.findByRole("heading", { name: "解释新的概念" });
   expect(screen.queryByRole("button", { name: "疑问已解决" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("本轮记录与管理"));
   expect(screen.getByRole("heading", { name: "本轮判断需要更新" })).toBeVisible();
   expect(screen.queryByText("解释条件概率如何缩小样本空间")).not.toBeInTheDocument();
   expect(learningAgentApi.control).not.toHaveBeenCalled();
@@ -783,7 +794,9 @@ it("selects the most recent current task quiz when no quiz is waiting, before a 
     { quizId: "quiz-one", attemptId: "attempt-one", completed: true }, { quizId: "quiz-two", attemptId: "attempt-two", completed: true },
     { quizId: "historical-quiz", attemptId: "historical-attempt", historical: true, completed: true },
   ] }] });
-  mount(); await screen.findByTestId("inline-quiz");
+  mount(); fireEvent.click(await screen.findByText("本轮记录与管理"));
+  expect(screen.queryByTestId("inline-quiz")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "查看题组 2" }));
   expect(screen.getByTestId("inline-quiz")).toHaveTextContent("quiz-two");
   expect(screen.getByRole("button", { name: "查看题组 2" })).toHaveAttribute("aria-pressed", "true");
   expect(learningAgentApi.control).not.toHaveBeenCalled();
@@ -861,10 +874,39 @@ it("keeps an older content warning visible without blocking explicit feedback on
   vi.mocked(learningAgentApi.list).mockResolvedValue({ tasks: [current] });
   vi.mocked(learningAgentApi.control).mockResolvedValue({ task: current });
   mount(); await screen.findByRole("alert");
+  fireEvent.click(screen.getByText("本轮记录与管理"));
+  fireEvent.click(screen.getByText("讲解记录 · 1"));
   expect(screen.getByText(current.explanations[0].text)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "疑问已解决" }));
   await waitFor(() => expect(learningAgentApi.control).toHaveBeenCalledExactlyOnceWith("page-one", {
     id: current.id, action: "explanation_feedback", eventId: expect.any(String), expectedVersion: 1,
     explanationId: "explanation-one", outcome: "resolved",
   }));
+});
+
+
+it("starts with only the material explicitly kept on the goal card", async () => {
+  mount(); await screen.findByLabelText("复习目标");
+  fireEvent.click(screen.getByRole("checkbox", { name: "未选择的材料" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "合成概率教材" }));
+  expect(learningAgentApi.start).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("复习目标"), { target: { value: "核对所选材料" } });
+  fireEvent.click(screen.getByRole("button", { name: "开始复习" }));
+  await waitFor(() => expect(learningAgentApi.start).toHaveBeenCalledOnce());
+  expect(vi.mocked(learningAgentApi.start).mock.calls[0][1].scope).toEqual({ ...scope, materialIds: ["material-two"] });
+});
+
+it("keeps the last answer in hand when the next receipt offers a note, until the reader continues", async () => {
+  const proposal = { ...savedTask(waiting), approval: { ...approval, taskVersion: 1 }, wait: { kind: "confirmation", refId: approval.id, message: "确认笔记" } };
+  vi.mocked(learningAgentApi.list).mockResolvedValue({ tasks: [waiting] });
+  vi.mocked(learningAgentApi.control).mockResolvedValue({ task: proposal });
+  mount(); await screen.findByTestId("inline-quiz");
+  await act(async () => { quizCallbacks.saved!(attempt()); });
+  expect(screen.getByTestId("inline-quiz")).toBeVisible();
+  expect(screen.queryByRole("region", { name: "待确认笔记" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("本轮记录与管理"));
+  fireEvent.click(screen.getByRole("button", { name: "返回当前步骤" }));
+  expect(await screen.findByRole("region", { name: "待确认笔记" })).toBeVisible();
+  expect(screen.queryByTestId("inline-quiz")).not.toBeInTheDocument();
+  expect(learningAgentApi.control).toHaveBeenCalledTimes(1);
 });

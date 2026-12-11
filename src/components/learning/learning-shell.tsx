@@ -7,6 +7,7 @@ import { createDateCompanionApi } from "@/lib/client/date-companion-api";
 import { ProductAccountMenu } from "@/components/product-system/product-account-menu";
 import { ProductSwitcher } from "@/components/product-system/product-switcher";
 import { ProductState } from "@/components/product-system/product-primitives";
+import { LearningSurfaceLoading } from "./learning-text";
 import styles from "./learning.module.css";
 import { LearningReadingAccount } from "./learning-reading-state";
 
@@ -26,7 +27,10 @@ export function LearningShell({ children, dailyReflectionEnabled }: { children: 
         if (controller.signal.aborted || ticket !== latest) return;
         setUser(result);
         setError(false);
-        if (!result) router.replace("/date-companion");
+        if (!result) {
+          const { pathname, search, hash } = window.location;
+          router.replace("/date-companion?" + new URLSearchParams({ returnTo: pathname + search + hash }));
+        }
       } catch {
         if (!controller.signal.aborted && ticket === latest) setError(true);
       }
@@ -39,9 +43,11 @@ export function LearningShell({ children, dailyReflectionEnabled }: { children: 
     <div className={styles.app}>
       {user ? <Fragment key={user.id}>
         <header className={styles.shellHeader}>
-          <div className={styles.row}>
+          <div className={styles.brandGroup}><Link href="/" className={styles.wordmark}>Daily Brief</Link>
             <ProductSwitcher accountId={user.id} currentProduct="learning_organizer" dailyReflectionEnabled={dailyReflectionEnabled} />
           </div>
+          <div id="learning-task-bar" className={styles.taskSlot} />
+          <Link href="/learning" className={styles.headerList}>我的学习页</Link>
           <ProductAccountMenu userLabel={user.name || user.email} onLogout={async () => {
             await api.logout(); setUser(null); router.replace("/date-companion");
           }} />
@@ -52,8 +58,8 @@ export function LearningShell({ children, dailyReflectionEnabled }: { children: 
           <LearningReadingAccount.Provider value={user.id}>{children}</LearningReadingAccount.Provider>
         </main>
       </Fragment> : <main className={styles.main}>
-        <ProductState title={error ? "暂时无法确认登录状态" : "正在进入学习整理…"} tone={error ? "error" : "loading"}
-          action={error ? <button type="button" onClick={() => setAttempt((value) => value + 1)}>重试</button> : undefined} />
+        {error ? <ProductState title="暂时无法确认登录状态" tone="error" action={<button type="button" onClick={() => setAttempt((value) => value + 1)}>重试</button>} />
+          : <LearningSurfaceLoading title="正在进入学习整理…" />}
       </main>}
     </div>
   );

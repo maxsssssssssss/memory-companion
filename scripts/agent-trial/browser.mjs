@@ -176,7 +176,7 @@ try {
         assert.equal((await current()).id, saved.taskId); assert.equal(requestCount(), beforeLogin);
         record(account.key, 'browser logout denied task API; relogin reopened persisted task with zero model calls');
         await panel().getByRole('button', { name: `打开题组 ${task.quizLinks.findIndex(link => link.quizId === saved.quizId) + 1}`, exact: true }).click();
-        const quiz = page.getByRole('region', { name: '单选 Quiz', exact: true });
+        const quiz = page.getByRole('region', { name: '单选练习', exact: true });
         const answer = quiz.getByRole('article', { name: '当前作答', exact: true });
         if (await quiz.getByRole('button', { name: '开始作答', exact: true }).isVisible()) await quiz.getByRole('button', { name: '开始作答', exact: true }).click();
         await expect(answer).toBeVisible();
@@ -249,7 +249,7 @@ try {
         } else if (account.key === 'B') record(account.key, 'browser cancellation NOT RUN: model already ended/stopped this task; deterministic cancellation tests are separate evidence');
         await page.getByRole('navigation', { name: '学习任务' }).getByRole('button', { name: '阅读框架', exact: true }).click();
         await expect(page.getByRole('navigation', { name: '章节目录' })).toBeVisible();
-        await page.getByRole('navigation', { name: '学习任务' }).getByRole('button', { name: 'Quiz 练习', exact: true }).click();
+        await page.getByRole('navigation', { name: '学习任务' }).getByRole('button', { name: '练习', exact: true }).click();
         await expect(quiz).toBeVisible();
         record(account.key, 'existing framework and manual Quiz remain reachable after Agent use');
       } else {

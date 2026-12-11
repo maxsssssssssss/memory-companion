@@ -394,7 +394,11 @@ describe("DateCompanionShell", () => {
     "/reflection/sessions/saved?segment=source&scope=weekly#full-transcript",
     "/reflection/cards/card-1?from=reflect",
     "/work-review",
-    "/work-review/meetings/wrm_sample"
+    "/work-review/meetings/wrm_sample",
+    "/learning",
+    "/learning/2422fab6-fcb1-4eb7-9c6e-6774e5a395de?view=read&chapter=chapter-id#section",
+    "/learning/2422fab6-fcb1-4eb7-9c6e-6774e5a395de?view=read&material=material-id&pdfPage=2",
+    "/learning/2422fab6-fcb1-4eb7-9c6e-6774e5a395de?view=quiz&attempt=attempt-id&question=3"
   ])("returns to the requested product deep link after authentication: %s", async (returnTo) => {
     mockedUseDateCompanionSession.mockReturnValue(makeSession({
       auth: { status: "authenticated", user: { id: "user-1", email: "user@example.com" } }
@@ -404,11 +408,17 @@ describe("DateCompanionShell", () => {
     await waitFor(() => expect(routerMocks.replace).toHaveBeenCalledWith(returnTo));
   });
 
-  it("does not follow an external sign-in return address", async () => {
+  it.each([
+    "//example.com/date-companion/a",
+    "//example.com/learning",
+    "/learning/not-a-page-id",
+    "/learning/%2F%2Fexample.com",
+    "/learning/2422fab6-fcb1-4eb7-9c6e-6774e5a395de/unrecognized"
+  ])("rejects an unapproved sign-in return address: %s", async (returnTo) => {
     mockedUseDateCompanionSession.mockReturnValue(makeSession({
       auth: { status: "authenticated", user: { id: "user-1", email: "user@example.com" } }
     }));
-    routerMocks.searchParams = new URLSearchParams({ returnTo: "//example.com/date-companion/a" });
+    routerMocks.searchParams = new URLSearchParams({ returnTo });
     render(<DateCompanionShell entry="login" />);
     await waitFor(() => expect(routerMocks.replace).toHaveBeenCalledWith("/"));
   });

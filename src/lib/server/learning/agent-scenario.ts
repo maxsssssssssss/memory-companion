@@ -3,7 +3,7 @@ import { LearningId } from "@/lib/domain/learning";
 import { learningAgentActionPreferences } from "@/lib/domain/learning-agent-preferences";
 import type { LearningAgentExplanation } from "@/lib/domain/learning-agent";
 import { LearningCheckPurpose, LearningEvidenceProposal, LearningExplanationFeedback, LearningReviewPlanInput } from "@/lib/domain/learning-agent-completion";
-import type { QuizConfig } from "@/lib/domain/learning-quiz";
+import type { QuizConfig, QuizRunSummary } from "@/lib/domain/learning-quiz";
 import { GeneratedNodeAnswer } from "@/lib/domain/learning-study";
 import { AgentFailure, type AgentContext, type AgentScenario, type AgentTool, type AgentToolResult } from "@/lib/server/agent/types";
 import type { StructuredJsonDiagnostics } from "@/lib/server/openai/structured-json";
@@ -50,6 +50,12 @@ export function createLearningAgentScenario(learning: LearningRepository,
   const artifacts = new LearningAgentRepository(learning), quizzes = new LearningQuizRepository(learning);
   const version = (ctx: AgentContext) => ctx.task.version ?? 1;
   const currentArtifacts = (ctx: AgentContext) => artifacts.list(ctx.task.resourceId, ctx.task.id).filter(row => row.task_version === version(ctx));
+  const openReviewAttempt = (pageId: string, actionId: string, run: QuizRunSummary, practice: boolean) => {
+    const id = learningAgentOperationId(actionId, "attempt");
+    // The original attempt owns its mode even if only the Agent receipt was lost.
+    const mode = run.attemptId ? quizzes.attempt(pageId, run.attemptId).mode : practice ? "practice" : "test";
+    return quizzes.startAttempt(pageId, { id, quizId: run.id, mode }).id;
+  };
   const scoped = (ctx: AgentContext) => {
     if (ctx.task.accountId !== learning.accountId) throw new AgentFailure("forbidden", "agent_account_forbidden");
     try { return readLearningAgentScope(learning, ctx.task.resourceId, ctx.task.scope); }
@@ -332,8 +338,7 @@ export function createLearningAgentScenario(learning: LearningRepository,
                 : insufficient ? "agent_quiz_insufficient：本次生成没有可发布题目；未创建可作答题组，不能用于诊断。"
                 : "agent_quiz_failed：本次生成明确失败，未取得可作答题组。请根据当前范围决定其他合法行动或交回用户。");
           }
-          const attemptId = learningAgentOperationId(ctx.actionId, "attempt");
-          quizzes.startAttempt(ctx.task.resourceId, { id: attemptId, quizId: id, mode: "test" });
+          const attemptId = openReviewAttempt(ctx.task.resourceId, ctx.actionId, run, plan?.kind === "practice");
           artifacts.complete(ctx.task.resourceId, ctx.task.id, id, { attemptId });
           if (guarded.purpose) recordLearningPurpose(learning, ctx, "quiz", guarded.purpose, id);
           return quizReceipt(ctx, id);
@@ -392,15 +397,12 @@ export function createLearningAgentScenario(learning: LearningRepository,
         if (row && ["reserved", "failed"].includes(row.state) && run?.status === "completed") {
           await check(ctx); quizzes.assertSources(ctx.task.resourceId, id);
           if (row.state === "failed") artifacts.retryKnownFailure(ctx.task.resourceId, ctx.task.id, id, version(ctx), scoped(ctx).fingerprint);
-          const attemptId = learningAgentOperationId(actionId, "attempt");
-          quizzes.startAttempt(ctx.task.resourceId, { id: attemptId, quizId: id, mode: "test" });
-          artifacts.complete(ctx.task.resourceId, ctx.task.id, id, { attemptId });
           const review = quizzes.review(ctx.task.resourceId, id);
-          if (review) {
-            const plan = readLearningReviewPlan(learning, ctx.task);
-            if (!plan || review.context.planId !== plan.id || review.context.taskVersion !== version(ctx)) throw new AgentFailure("forbidden", "agent_result_version_changed");
-            recordLearningPurpose(learning, ctx, "quiz", review.context.purpose, id);
-          }
+          const plan = review ? readLearningReviewPlan(learning, ctx.task) : null;
+          if (review && (!plan || review.context.planId !== plan.id || review.context.taskVersion !== version(ctx))) throw new AgentFailure("forbidden", "agent_result_version_changed");
+          const attemptId = openReviewAttempt(ctx.task.resourceId, actionId, run, plan?.kind === "practice");
+          artifacts.complete(ctx.task.resourceId, ctx.task.id, id, { attemptId });
+          if (review) recordLearningPurpose(learning, ctx, "quiz", review.context.purpose, id);
           return quizReceipt(ctx, id);
         }
         return null;

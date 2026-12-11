@@ -23,6 +23,7 @@ import {
 } from "@/lib/client/date-companion-proactive-value";
 import type { AuthState, DateCompanionMemoryBridgeState, SourceRefVM, UploadState } from "@/lib/domain/date-companion";
 import type { PreparationSource } from "@/lib/domain/date-companion-preparation";
+import { LearningId } from "@/lib/domain/learning";
 import { bookPersonHref, bookPreparationHref, canonicalCompanionPath, preparationDiscussionFromQuery, safePersonReturnTo, safePreparationReturnTo } from "@/lib/domain/date-companion-book-navigation";
 import { clearFormalNotebookDraftsForAccount } from "@/lib/client/date-companion-notebook";
 import { keepPreparationSourceReturnFor } from "@/lib/client/preparation-source-return";
@@ -112,6 +113,9 @@ function safeProductReturn(value: string | null | undefined) {
   if (/^\/work-review(?:\/(?:todos|weekly|(?:meetings|projects)(?:\/[\w-]+)?))?\/?$/u.test(url.pathname))
     return url.pathname + url.search + url.hash;
   if (/^\/reflection(?:\/(?:(?:sessions|cards|memory)(?:\/[^/]+)?|reflect|think|capture|ask))?\/?$/u.test(url.pathname))
+    return url.pathname + url.search + url.hash;
+  const learningPageId = /^\/learning\/([^/]+)\/?$/u.exec(url.pathname)?.[1];
+  if (/^\/learning\/?$/u.test(url.pathname) || LearningId.safeParse(learningPageId).success)
     return url.pathname + url.search + url.hash;
   return /^\/date-companion\/a(?:\/(?:home|person|recap|prepare|people(?:\/[^/]+)?))?\/?$/u.test(url.pathname)
     ? canonicalCompanionPath(url) : null;

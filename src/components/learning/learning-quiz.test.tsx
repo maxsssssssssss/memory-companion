@@ -9,7 +9,7 @@ const run: QuizRunSummary = { id: "q", createdAt: "2026-09-21T12:00:00Z", status
 let a: QuizAttemptView;
 const materials = [{ id: "m", title: "合成文本", kind: "text" as const, byteLength: 8, createdAt: "", filename: null, selected: true }];
 const save = vi.fn();
-async function mount() { const r = render(<LearningQuiz pageId="p" materials={materials} selected={["m"]} disabled={false} saveSelection={save} onSource={vi.fn()} />); await screen.findByRole("button", { name: "生成 Quiz" }); return r; }
+async function mount() { const r = render(<LearningQuiz pageId="p" materials={materials} selected={["m"]} disabled={false} saveSelection={save} onSource={vi.fn()} />); await screen.findByRole("region", { name: "单选练习" }); return r; }
 async function ready() { fireEvent.click(screen.getByRole("button", {name:"题组与历史"})); fireEvent.click(await screen.findByRole("button", {name:"使用这组题"})); }
 beforeEach(() => {
   vi.clearAllMocks(); sessionStorage.clear(); window.history.replaceState(null,"","/learning/p?view=quiz"); save.mockResolvedValue(undefined);
@@ -122,7 +122,7 @@ it("clears a deleted in-progress generation receipt so it cannot be resumed on r
   expect(screen.getByText("还没有题组，选择材料后可以开始生成。")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "生成另一组" }));
   expect(screen.queryByRole("button", { name: "核对并继续本次生成" })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "生成 Quiz" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "生成练习" })).toBeEnabled();
   expect(learningApi.generateQuiz).not.toHaveBeenCalled();
 });
 
@@ -172,7 +172,7 @@ it("keeps explicit history navigation when an old attempt restoration arrives la
   await screen.findByRole("button", { name: "使用这组题" });
   fireEvent.click(screen.getByRole("button", { name: "生成另一组" }));
   await act(async () => { finish({ attempt: structuredClone(a) }); });
-  expect(screen.getByRole("button", { name: "生成 Quiz" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "生成练习" })).toBeVisible();
   expect(screen.queryByRole("heading", { name: "测验" })).not.toBeInTheDocument();
   expect(learningApi.quizAttempt).toHaveBeenCalledTimes(1);
   expect(learningApi.quizAction).not.toHaveBeenCalled();
@@ -262,7 +262,7 @@ it.each([
     expect(alert).toHaveTextContent("重新生成新题组");
     expect(screen.queryByRole("button", { name: "继续未完成部分" })).not.toBeInTheDocument();
   }
-  expect(screen.getByRole("button", { name: "生成 Quiz" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "生成练习" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "题组与历史" }));
   expect(await screen.findByText(new RegExp(message))).toBeVisible();
   expect(screen.getByRole("button", { name: "使用这组题" })).toBeEnabled();
@@ -271,7 +271,7 @@ it.each([
 it("shows explicit included and excluded ranges without treating chapter bodies as sources", async () => {
   vi.mocked(learningApi.framework).mockResolvedValue({framework:{runs:[],overview:[],chapters:[{id:"c",runId:"f",revision:0,title:"容量章节",explanation:"AI正文不是依据",edited:false,nodes:[{id:"n",title:"容量规则",explanation:"AI正文",note:"个人笔记",supplement:null,edited:false,sources:[{materialId:"m",paragraph:2,start:0,end:8,originalSha256:"old",paragraphSha256:"p"}]}]}]}});
   render(<LearningQuiz pageId="p" materials={[...materials,{...materials[0],id:"other",title:"未选材料",selected:false}]} selected={["m"]} disabled={false} saveSelection={save} onSource={vi.fn()}/>);
-  await screen.findByRole("button",{name:"生成 Quiz"});fireEvent.click(screen.getByText(/本次范围预览/));
+  await screen.findByRole("button",{name:"生成练习"});fireEvent.click(screen.getByText(/本次范围预览/));
   expect(screen.getByText(/未包含材料：未选材料/)).toBeVisible();expect(screen.getByText(/已保存正文全文/)).toBeVisible();
   fireEvent.change(screen.getByLabelText("出题范围"),{target:{value:"chapters"}});fireEvent.click(await screen.findByLabelText("容量章节"));
   expect(screen.getByText(/仅引用段落 2/)).toBeVisible();expect(screen.getByText(/不读取框架正文/)).toBeVisible();
@@ -293,8 +293,8 @@ it("uses persisted order for display letters while saving stable option IDs and 
   await screen.findByText(/正确选项 B/); fireEvent.click(screen.getByText("各选项说明")); expect(screen.getByText("A：乙的理由")).toBeVisible(); expect(screen.getByText("B：甲的理由")).toBeVisible();
 });
 it("defaults to material-only independent quiz, with explicit optional evidence and no fake answers", async () => {
-  await mount(); expect(screen.getByLabelText("纳入所选范围的个人笔记")).not.toBeChecked(); expect(screen.getByLabelText("纳入所选知识点已保存的补充解释")).not.toBeChecked();
-  vi.mocked(learningApi.generateQuiz).mockResolvedValue({ quizzes: [run] }); fireEvent.click(screen.getByRole("button", { name: "生成 Quiz" }));
+  await mount(); expect(screen.getByLabelText("纳入所选范围的个人笔记")).not.toBeChecked(); expect(screen.getByLabelText("纳入所选知识点已保存的补充解释（材料外）")).not.toBeChecked();
+  vi.mocked(learningApi.generateQuiz).mockResolvedValue({ quizzes: [run] }); fireEvent.click(screen.getByRole("button", { name: "生成练习" }));
   await waitFor(() => expect(learningApi.generateQuiz).toHaveBeenCalledWith("p", expect.any(String), settings)); expect(save).toHaveBeenCalledTimes(1);
   expect(screen.queryByText(/正确选项/)).not.toBeInTheDocument();
 });
@@ -319,7 +319,7 @@ it("hides preparation while answering and advances a test only after choose is s
   a.questions.push({ ...structuredClone(a.questions[0]), index: 1, stem: "第二题" });
   await mount(); await ready(); fireEvent.click(screen.getByRole("button", {name:"开始作答"}));
   await screen.findByText("合成问题");
-  expect(screen.queryByRole("button", {name:"生成 Quiz"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", {name:"生成练习"})).not.toBeInTheDocument();
   expect(screen.queryByRole("button", {name:"确认答案"})).not.toBeInTheDocument();
   expect(screen.getByRole("button", {name:"下一题"})).toBeDisabled();
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("请选择一个选项"));
@@ -361,7 +361,7 @@ it("keeps feedback citations closed until expanded and preserves source lookup a
   vi.mocked(learningApi.quizSource).mockResolvedValue({source: {kind:"material", materialId:"m", paragraph: {number:2, start:0, end:4, text:"合成来源"}}});
   const onSource = vi.fn();
   render(<LearningQuiz pageId="p" materials={materials} selected={["m"]} disabled={false} saveSelection={save} onSource={onSource}/>);
-  await screen.findByRole("button", {name:"生成 Quiz"}); await ready();
+  await screen.findByRole("button", {name:"生成练习"}); await ready();
   fireEvent.click(screen.getByRole("button", {name:"开始作答"}));
   await screen.findByText("合成问题");
   expect(screen.queryByLabelText("解析引用")).not.toBeInTheDocument();
@@ -388,7 +388,7 @@ it("keeps feedback citations closed until expanded and preserves source lookup a
   expect(learningApi.quizAction).toHaveBeenCalledTimes(1);
 });
 
-it("starts completed test result citations collapsed when restoring saved feedback", async () => {
+it("keeps citations collapsed within the restored completed test question", async () => {
   a.completed = true;
   a.questions[0].progress.optionId = "A";
   a.questions[0].progress.submitted = true;
@@ -400,9 +400,8 @@ it("starts completed test result citations collapsed when restoring saved feedba
   await mount();
   await screen.findByText("已保存的测验解析");
   const review = screen.getByLabelText("第 1 题回顾");
-  expect(review).not.toHaveAttribute("open");
-  expect(screen.getByText("已保存的测验解析")).not.toBeVisible();
-  fireEvent.click(review.querySelector("summary")!);
+  await waitFor(() => expect(review).toHaveAttribute("open"));
+  expect(screen.getByText("已保存的测验解析")).toBeVisible();
   expect(screen.getByLabelText("解析引用")).not.toHaveAttribute("open");
   expect(screen.getByText("个人笔记依据")).not.toBeVisible();
   fireEvent.click(screen.getByText("引用 · 1"));
@@ -411,7 +410,7 @@ it("starts completed test result citations collapsed when restoring saved feedba
   expect(learningApi.quizSource).not.toHaveBeenCalled();
 });
 
-it("keeps every result collapsed despite the saved question position and groups stable answers without changing history", async () => {
+it("keeps an untargeted result collapsed and groups saved answers without changing history", async () => {
   a.completed = true;
   a.score = {correct:1,total:2,unassistedCorrect:0,hinted:1,revealed:0,skipped:1};
   const first = a.questions[0];
@@ -422,7 +421,7 @@ it("keeps every result collapsed despite the saved question position and groups 
   first.feedback = {correct:true,correctOptionId:"B",explanation:"合成的已保存解析。",reasons:[{id:"A",reason:"甲不满足材料前提。"},{id:"B",reason:"乙满足完整条件。"}],sources:[]};
   a.questions.push({...structuredClone(first),index:1,stem:"第二题完整题干",progress:{optionId:null,submitted:false,skipped:true,hinted:false,revealed:false},feedback:{...structuredClone(first.feedback),correct:false}});
   const before = structuredClone(a);
-  window.history.replaceState(null,"","/learning/p?view=quiz&attempt=a&question=1");
+  window.history.replaceState(null,"","/learning/p?view=quiz&attempt=a");
   await mount();
   const reviews = await screen.findAllByLabelText(/第 \d 题回顾/);
   expect(reviews).toHaveLength(2);
@@ -491,7 +490,7 @@ it("embeds only the requested group and keeps practice completion on its final e
   await screen.findByText("合成问题");
   expect(screen.queryByRole("button", {name:"题组与历史"})).not.toBeInTheDocument();
   expect(screen.queryByRole("button", {name:"返回本轮复习"})).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", {name:"生成 Quiz"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", {name:"生成练习"})).not.toBeInTheDocument();
   expect(learningApi.framework).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("radio", {name:"A. 选项甲"}));
   await waitFor(() => expect(screen.getByRole("button", {name:"确认答案"})).toBeEnabled());
@@ -624,6 +623,27 @@ it("opens the requested saved wrong question after the embedded group loads and 
   expect(learningApi.quizAction).not.toHaveBeenCalled(); expect(learningApi.generateQuiz).not.toHaveBeenCalled(); expect(learningApi.startQuiz).not.toHaveBeenCalled();
 });
 
+it("opens and focuses the exact question from a completed attempt deep link without replaying the answer", async () => {
+  a = completedReviewAttempt();
+  window.history.replaceState(null, "", "/learning/p?view=quiz&attempt=a&question=1");
+  await mount();
+  const review = await screen.findByLabelText("第 2 题回顾");
+  await waitFor(() => expect(review).toHaveAttribute("open"));
+  expect(screen.getByLabelText("第 1 题回顾")).not.toHaveAttribute("open");
+  expect(review.querySelector("summary")).toHaveFocus();
+  expect(within(review).getByText("原题解析")).toBeVisible();
+  expect(learningApi.quizAction).not.toHaveBeenCalled();
+  expect(learningApi.startQuiz).not.toHaveBeenCalled();
+});
+
+it.each(["&question=", "&question=20"])("leaves the result summary collapsed when the question target is invalid: %s", async query => {
+  a = completedReviewAttempt();
+  window.history.replaceState(null, "", "/learning/p?view=quiz&attempt=a" + query);
+  await mount();
+  await screen.findByText("本次答对 0/2 题");
+  for (const label of ["第 1 题回顾", "第 2 题回顾"]) expect(screen.getByLabelText(label)).not.toHaveAttribute("open");
+});
+
 it("applies a wrong-question target only after the newly selected embedded group is restored", async () => {
   const first = completedReviewAttempt(); const next = { ...completedReviewAttempt(), id: "attempt-next", quizId: "quiz-next", title: "另一个题组" };
   vi.mocked(learningApi.quizzes).mockResolvedValue({ quizzes: [{ ...run, attemptId: "a" }, { ...run, id: "quiz-next", attemptId: "attempt-next", title: "另一个题组" }] });
@@ -638,13 +658,101 @@ it("applies a wrong-question target only after the newly selected embedded group
   expect(learningApi.quizAction).not.toHaveBeenCalled(); expect(learningApi.generateQuiz).not.toHaveBeenCalled();
 });
 
-it("can review an already submitted wrong answer in an unfinished attempt without submitting remaining questions", async () => {
+it("keeps an unfinished test private even when a review request includes feedback", async () => {
   const saved = completedReviewAttempt();
   a = { ...saved, completed: false, score: null, completedAt: null, questions: [saved.questions[0], { ...saved.questions[1], feedback: undefined, progress: { optionId: null, submitted: false, skipped: false, hinted: false, revealed: false } }] };
   vi.mocked(learningApi.quizzes).mockResolvedValue({ quizzes: [{ ...run, attemptId: "a", count: 2 }] });
   render(<LearningQuiz pageId="p" materials={materials} selected={["m"]} disabled={false} saveSelection={save} onSource={vi.fn()} embedded openQuizId="q" openReview={{ index: 0, requestId: "review-partial" }} />);
   await screen.findByText("第一道错题");
-  expect(screen.getByText("原题解析")).toBeVisible(); expect(screen.getByText("第 1/2 题 · 已选择 1 题")).toBeVisible();
+  expect(screen.queryByText("原题解析")).not.toBeInTheDocument(); expect(screen.getByText(/第 1 题 \/ 共 2 题/)).toBeVisible();
   expect(screen.getByRole("radio", { name: "A. 选项甲" })).toBeDisabled();
   expect(learningApi.quizAction).not.toHaveBeenCalled(); expect(learningApi.generateQuiz).not.toHaveBeenCalled(); expect(learningApi.startQuiz).not.toHaveBeenCalled();
+});
+
+it("restores a linked attempt before displaying any preparation controls", async () => {
+  window.history.replaceState(null, "", "/learning/p?view=quiz&attempt=a");
+  let resolve!: (result: { attempt: QuizAttemptView }) => void;
+  vi.mocked(learningApi.quizAttempt).mockReturnValueOnce(new Promise(r => { resolve = r; }));
+  render(<LearningQuiz pageId="p" materials={materials} selected={["m"]} disabled={false} saveSelection={save} onSource={vi.fn()} />);
+  expect(await screen.findByText("正在恢复作答…")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "生成练习" })).not.toBeInTheDocument();
+  await act(async () => resolve({ attempt: a }));
+  expect(await screen.findByRole("radio", { name: "A. 选项甲" })).toBeVisible();
+  expect(learningApi.generateQuiz).not.toHaveBeenCalled();
+});
+
+it("reads back a committed choice after the receipt is lost", async () => {
+  window.history.replaceState(null, "", "/learning/p?view=quiz&attempt=a");
+  vi.mocked(learningApi.quizAction).mockImplementationOnce(async () => {
+    a.revision++; a.questions[0].progress.optionId = "A";
+    throw new Error("response lost after commit");
+  });
+  render(<LearningQuiz pageId="p" materials={materials} selected={["m"]} disabled={false} saveSelection={save} onSource={vi.fn()} />);
+  const option = await screen.findByRole("radio", { name: "A. 选项甲" });
+  fireEvent.click(option);
+  fireEvent.click(await screen.findByRole("button", { name: "核对并重试同一作答操作" }));
+  await waitFor(() => expect(option).toBeChecked());
+  expect(learningApi.quizAction).toHaveBeenCalledTimes(1);
+  expect(learningApi.quizAttempt).toHaveBeenLastCalledWith("p", "a");
+});
+
+it.each(["practice", "test"] as const)("keeps premature feedback, option marks and citations out of the DOM in %s", async mode => {
+  a.mode = mode;
+  a.questions[0].progress.optionId = "A";
+  a.questions[0].feedback = { correct: false, correctOptionId: "B", explanation: "仅在允许揭示后显示", reasons: [], sources: [] };
+  window.history.replaceState(null, "", "/learning/p?view=quiz&attempt=a&question=0");
+  await mount();
+  await screen.findByText("合成问题");
+  expect(screen.queryByText("仅在允许揭示后显示")).not.toBeInTheDocument();
+  expect(screen.queryByRole("complementary", { name: "本题解析" })).not.toBeInTheDocument();
+  expect(document.querySelector("[data-result]")).toBeNull();
+});
+
+it("places revealed feedback between the options and next action and preserves the reader's focus choice", async () => {
+  a.mode = "practice";
+  a.questions[0].progress.optionId = "A";
+  a.questions.push({ ...structuredClone(a.questions[0]), index: 1, stem: "第二题" });
+  window.history.replaceState(null, "", "/learning/p?view=quiz&attempt=a&question=0");
+  let respond!: (response: { attempt: QuizAttemptView }) => void;
+  vi.mocked(learningApi.quizAction).mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }));
+  await mount();
+  const trigger = await screen.findByRole("button", { name: "确认答案" });
+  trigger.focus(); fireEvent.click(trigger);
+  expect(screen.queryByRole("heading", { name: "答案解析" })).not.toBeInTheDocument();
+  const elsewhere = document.createElement("button");
+  document.body.append(elsewhere);
+  try {
+    elsewhere.focus();
+    a.questions[0].progress.submitted = true;
+    a.questions[0].feedback = { correct: false, correctOptionId: "B", explanation: "选项乙的依据", reasons: [], sources: [] };
+    await act(async () => respond({ attempt: structuredClone(a) }));
+    const panel = screen.getByRole("complementary", { name: "本题解析" });
+    expect(screen.getByRole("group", { name: "合成问题" }).compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(panel.compareDocumentPosition(screen.getByRole("button", { name: "下一题" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(elsewhere).toHaveFocus();
+  } finally { elsewhere.remove(); }
+});
+
+it("turns a review card back and forward with its confirmed answer and no write, then restores its read point", async () => {
+  a = completedReviewAttempt();
+  a.mode = "practice";
+  a.completed = false;
+  a.questions[1] = { ...a.questions[1], feedback: undefined, progress: { optionId: null, submitted: false, skipped: false, hinted: false, revealed: false } };
+  vi.mocked(learningApi.quizzes).mockResolvedValue({ quizzes: [{ ...run, attemptId: a.id, count: 2 }] });
+  const props = { pageId: "p", materials, selected: ["m"], disabled: false, saveSelection: save, onSource: vi.fn(), embedded: true, openQuizId: "q", onContinueReview: vi.fn() };
+  const first = render(<LearningQuiz {...props} />);
+  fireEvent.click(await screen.findByRole("button", { name: "上一题" }));
+  expect(await screen.findByRole("region", { name: "本题解析" })).toBeVisible();
+  const choice = screen.getAllByRole("radio").find(radio => (radio as HTMLInputElement).checked);
+  expect(choice).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "继续复习" }));
+  expect(screen.queryByRole("region", { name: "本题解析" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "上一题" }));
+  expect(screen.getByRole("region", { name: "本题解析" })).not.toHaveAttribute("data-reveal");
+  first.unmount();
+  render(<LearningQuiz {...props} />);
+  expect(await screen.findByRole("region", { name: "本题解析" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "本题解析" })).not.toHaveAttribute("data-reveal");
+  expect(screen.getByRole("radio", { name: choice!.getAttribute("aria-label")! })).toBeChecked();
+  expect(learningApi.quizAction).not.toHaveBeenCalled();
 });

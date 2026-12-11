@@ -36,7 +36,7 @@ export const PRODUCT_CATALOG: readonly ProductDefinition[] = [
   {
     id: "learning_organizer",
     name: "学习整理",
-    description: "整理课件、录音和笔记，理清知识关系，再用 Quiz 检查理解。",
+    description: "整理课件、录音和笔记，理清知识关系，再用练习检查理解。",
     href: "/learning",
     mark: "学"
   }

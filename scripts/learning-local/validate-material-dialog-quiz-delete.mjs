@@ -31,8 +31,10 @@ try {
  browser=await chromium.launch({headless:true});const ctx=await browser.newContext({viewport:{width:1280,height:580},serviceWorkers:'block'}),page=await ctx.newPage();page.setDefaultTimeout(90000);page.setDefaultNavigationTimeout(180000);page.on('pageerror',e=>errors.push(e.message));
  const email='dialog-'+randomUUID()+'@synthetic.invalid',password='SYNTHETIC-only-pass-123';assert.equal((await ctx.request.post(base+'/api/auth/register',{data:{email,password,inviteCode:'synthetic-auto-only'}})).status(),201);
  const id=randomUUID();assert.equal((await ctx.request.post(base+'/api/learning/pages',{data:{id,title:'[合成测试] 材料进度滚动'}})).status(),200);await page.goto(`${base}/learning/${id}?view=materials`,{waitUntil:'domcontentloaded'});
+ await page.getByRole('button',{name:'添加材料',exact:true}).click();
+
  await page.getByLabel('添加文件',{exact:true}).setInputFiles(Array.from({length:13},(_,i)=>({name:`合成测试第${i+1}份材料_条件与案例说明.txt`,mimeType:'text/plain',buffer:Buffer.from('[合成测试] 满足适用前提时才可应用规则。')})));
- const dialog=page.getByRole('dialog',{name:'材料与进度',exact:true});await expect(dialog).toBeVisible();const metrics=[];
+ const dialog=page.getByRole('dialog',{name:/^(添加材料|材料与进度)$/});await expect(dialog).toBeVisible();const metrics=[];
  for(const size of[{width:1280,height:580},{width:390,height:640}]){
   await page.setViewportSize(size);
   for(const beforeStyle of[true,false]){
@@ -50,22 +52,23 @@ try {
   const read=async(url)=>{const response=await ctx.request.get(base+url);assert(response.ok(),await response.text());return response.json();};
   const courseUrl=`/api/learning/pages/${id}`;
   await expect.poll(async()=>(await read(courseUrl+'/preparation')).runs.at(-1)?.status,{timeout:90000}).toBe('completed');
-  await expect(dialog.getByText('本次整理已完成',{exact:true})).toBeVisible();
+  await expect(dialog.getByText('章节已保存',{exact:true})).toBeVisible();
+  await dialog.locator('summary').filter({hasText:/^本次材料/}).click();
   for(const size of[{width:1280,height:580},{width:390,height:640}]){
    await page.setViewportSize(size);await dialog.evaluate(d=>d.querySelector(':scope > header + div').scrollTop=0);const box=await dialog.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.wheel(0,6000);await page.waitForTimeout(400);
    const bounds=await dialog.evaluate(d=>{const b=d.querySelector(':scope > header + div');return{dialogBottom:d.getBoundingClientRect().bottom,scrollTop:b.scrollTop,clientHeight:b.clientHeight,scrollHeight:b.scrollHeight,lastBottom:b.lastElementChild.getBoundingClientRect().bottom};});
    assert(bounds.scrollTop>0);assert(bounds.scrollTop+bounds.clientHeight>=bounds.scrollHeight-2);assert(bounds.lastBottom<=bounds.dialogBottom+1);record(`saved-progress-${size.width}.json`,bounds);await page.screenshot({path:root+`/saved-progress-${size.width}.png`,fullPage:true});
   }pass('saved long progress list reaches bottom at desktop/mobile');
-  await page.keyboard.press('Escape');await expect(dialog).toBeHidden();await page.getByRole('button',{name:/^材料进度/}).click();await expect(dialog.getByText('本次整理已完成',{exact:true})).toBeVisible();await page.keyboard.press('Escape');pass('close/reopen retains saved progress');
-  await page.setViewportSize({width:1280,height:800});await page.getByRole('button',{name:'Quiz 练习',exact:true}).click();
+  await page.keyboard.press('Escape');await expect(dialog).toBeHidden();await page.getByRole('button',{name:/^材料进度/}).click();await expect(dialog.getByText('章节已保存',{exact:true})).toBeVisible();await page.keyboard.press('Escape');pass('close/reopen retains saved progress');
+  await page.setViewportSize({width:1280,height:800});await page.getByRole('button',{name:'练习',exact:true}).click();
   const groups=async()=>(await read(courseUrl+'/quiz')).quizzes;
   const generate=async mode=>{
-   const ids=new Set((await groups()).map(q=>q.id));await page.getByLabel('题量',{exact:true}).fill('3');await page.getByRole('button',{name:'生成 Quiz',exact:true}).click();await expect(page.getByRole('button',{name:'开始作答',exact:true})).toBeVisible();
+   const ids=new Set((await groups()).map(q=>q.id));await page.getByLabel('题量',{exact:true}).fill('3');await page.getByRole('button',{name:'生成练习',exact:true}).click();await expect(page.getByRole('button',{name:'开始作答',exact:true})).toBeVisible();
    if(mode==='test')await page.getByRole('radio',{name:/测验/}).check();await page.getByRole('button',{name:'开始作答',exact:true}).click();await expect(page.getByRole('article',{name:'当前作答'})).toBeVisible();await page.locator('input[type=radio][value]').first().click();await expect(page.locator('input[type=radio][value]').first()).toBeChecked();await expect(page.getByText('选择已保存',{exact:true})).toBeVisible();const group=(await groups()).find(q=>!ids.has(q.id));assert(group?.attemptId);return group;
   };
   const target=await generate('practice');await page.getByRole('button',{name:'题组与历史',exact:true}).click();await page.getByRole('button',{name:'生成另一组',exact:true}).click();const keep=await generate('test');
   const keepBefore=await read(courseUrl+'/quiz?attempt='+keep.attemptId),courseBefore=await read(courseUrl),frameworkBefore=await read(courseUrl+'/framework'),calls=count('mock-calls.jsonl');pass('two actual saved groups/attempts generated only by labelled in-memory mock');
-  await page.getByRole('button',{name:'题组与历史',exact:true}).click();const rows=()=>page.locator('section[aria-label="单选 Quiz"] ul > li');
+  await page.getByRole('button',{name:'题组与历史',exact:true}).click();const rows=()=>page.locator('section[aria-label="单选练习"] ul > li');
   const openTarget=async()=>{const index=(await groups()).findIndex(q=>q.id===target.id);assert(index>=0);await rows().nth(index).getByRole('button',{name:/^删除题组 /}).click();};
   await openTarget();let dd=page.getByRole('dialog',{name:/删除「/});await expect(dd.getByText(/全部作答记录/)).toBeVisible();await dd.getByRole('button',{name:'取消',exact:true}).click();assert.equal((await groups()).length,2);assert.equal((await ctx.request.get(base+courseUrl+'/quiz?attempt='+target.attemptId)).status(),200);pass('cancel retains group and attempt');
   let injected=0;await page.route('**'+courseUrl+'/quiz',r=>{if(r.request().method()==='DELETE'&&injected++===0)return r.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'learning_storage_unavailable'})});return r.continue();});

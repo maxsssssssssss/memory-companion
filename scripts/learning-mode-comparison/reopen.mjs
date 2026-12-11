@@ -24,7 +24,7 @@ try {
       assert.equal(response.status, 200); return response.body.attempt;
     };
     await tab.goto(saved.url);
-    const region = tab.getByRole('region', { name: '单选 Quiz', exact: true });
+    const region = tab.getByRole('region', { name: '单选练习', exact: true });
     await expect(region).toBeVisible();
     if (label === 'test') await expect(region.getByLabel('本次结果', { exact: true })).toBeVisible();
     else await expect(region.getByRole('article', { name: '当前作答' })).toBeVisible();

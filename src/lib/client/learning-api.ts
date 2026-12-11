@@ -7,8 +7,17 @@ import type { LearningPreparationRun } from "@/lib/domain/learning-preparation";
 export class LearningApiError extends Error {
   constructor(public readonly status: number, public readonly code: string) { super(code); }
 }
-export function learningErrorMessage(error: unknown): string {
+export function learningErrorMessage(error: unknown, stage?: "overview"): string {
   if (!(error instanceof LearningApiError)) return "未能确认保存或读取结果，请检查网络后重试；刷新页面可核对已保存的内容。";
+  if (stage === "overview") {
+    const reasons: Record<string, string> = {
+      framework_invalid_result: "关系总览的返回内容不符合格式要求。",
+      framework_provider_failed: "关系总览的生成结果未能确认。",
+      framework_save_failed: "这次关系总览未能保存。",
+      framework_interrupted: "这次关系总览更新中断或超时。",
+    };
+    if (reasons[error.code]) return reasons[error.code];
+  }
   const messages: Record<string, string> = {
     learning_preparation_interrupted: "整理已暂停，已保存材料和已完成内容都还在。继续时会先核对已有处理结果。",
     preparation_interrupted: "本次整理状态已变化，请重新读取进度；不会重复提交未确认的请求。",
@@ -122,7 +131,7 @@ export function learningErrorMessage(error: unknown): string {
     pdf_parser_service_changed: "上次处理对应的解析服务已变化，已完成页仍保留。需要先核对原请求，再继续未完成页。",
     pdf_parser_budget_exhausted: "本轮解析额度已用完，已完成页和原件仍保留。未完成页不会自动重试。",
     pdf_parser_session_expired: "本轮解析服务使用时段已结束，已完成页和原件仍保留。未完成页不会自动重试。",
-    pdf_not_parsed: "PDF 原件已保存，但尚未解析，当前不能作为框架或 Quiz 的文字依据。请使用原页查看。",
+    pdf_not_parsed: "PDF 原件已保存，但尚未解析，当前不能作为框架或练习的文字依据。请使用原页查看。",
     pdf_not_found: "找不到这份 PDF，或它不属于当前学习页。",
     source_changed: "材料或选择范围已在其他操作中改变，请重新载入后选择。",
     submission_conflict: "本次提交与已保存内容不一致，请重新载入核对。",

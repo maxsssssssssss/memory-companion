@@ -1,0 +1,113 @@
+/* The horizontal weave matches the cloth already used on the course shelf. */
+.guide { --plum: #582d45; --ink: #332930; --rule: #d3c7b9; --paper: #fbf6ec; color: var(--ink); max-width: 930px; margin: 0 auto; padding: 12px 0 20px; }
+.heading { margin: 0 0 33px; }
+.course { margin: 0 0 12px; font: 400 clamp(16px,1.4vw,21px)/1.5 var(--atlas-serif); overflow-wrap: anywhere; }
+.heading h1 { margin: 0; padding-left: 18px; border-left: 7px solid var(--plum); font: 400 clamp(32px,3.4vw,48px)/1.12 var(--atlas-serif); letter-spacing: .035em; color: #442136; }
+.deck { position: relative; isolation: isolate; padding: 14px 13px 0; filter: drop-shadow(0 10px 7px #35272c22); }
+.well { position: relative; }
+.deck::before { content: ""; position: absolute; inset: auto 0 0; height: 27%; background: #553341 url("/learning/bookcloth.png") repeat; border-radius: 8px 8px 5px 5px; }
+.farEdge, .nearEdge, .paper { background-color: var(--paper); background-image: url("/learning/review-paper.png"); border: 1px solid #d6cabb; border-radius: 8px 8px 4px 4px; box-shadow: inset 0 1px 0 #fffdf8, 0 2px 5px #4230291c; }
+.farEdge, .nearEdge { position: absolute; height: 94%; }
+.farEdge { top: -13px; left: 2.4%; right: 2.4%; background-color: #f0e7d7; }
+.nearEdge { top: -7px; left: .8%; right: .8%; background-color: #f6edde; }
+.frame { position: relative; isolation: isolate; }
+.sweep:has(> .frame:is([data-direction=next], [data-direction=back])) {
+  overflow-x: clip;
+  margin-left: calc(-1 * var(--paper-gutter-left));
+  margin-right: calc(-1 * var(--paper-gutter-right));
+  padding-left: var(--paper-gutter-left);
+  padding-right: var(--paper-gutter-right);
+}
+.paper { position: relative; min-height: max(430px, var(--review-paper-floor, 0px)); min-width: 0; padding: clamp(28px,3.4vw,50px) clamp(30px,4.2vw,65px) 59px; box-sizing: border-box; transform-origin: 50% 0; overflow-wrap: anywhere; }
+.ghost { position: absolute; inset: 0; pointer-events: none; }
+.ghost:empty { display: none; }
+.frame[data-direction=next] .ghost, .frame[data-direction=waiting] .ghost { z-index: 2; }
+.frame[data-direction=waiting] > .paper { opacity: 0; }
+.well:has(.frame[data-direction=next]) .nearEdge, .well:has(.frame[data-direction=back]) .nearEdge { visibility: hidden; }
+.frame[data-direction=back] > .paper { z-index: 2; }
+.frame[data-direction=next] .ghost > .paper, .frame[data-direction=back] > .paper { box-shadow: inset 0 1px 0 #fffdf8, -2px 2px 5px #48362935; }
+.sleeve { position: relative; z-index: 3; height: 63px; margin: -29px -13px 0; border: 1px solid #4e2f3c; border-radius: 2px 2px 6px 6px; background: #563542 url("/learning/bookcloth.png") repeat; box-shadow: inset 0 2px 1px #dbb7c19c, inset 2px 0 2px #c59daa55, inset 0 -3px 3px #32172770; mask-image: radial-gradient(ellipse 40px 23px at 50% -1px, transparent 96%, #000 100%); }
+.guide button, .guide summary, .guide label { -webkit-tap-highlight-color: transparent; }
+.guide :is(button, summary, input, textarea, select):focus-visible, .guide [data-review-title]:focus-visible { outline: 2px solid #75435d; outline-offset: 4px; }
+.guide button { font-weight: 400; }
+.mainButton { composes: primary from "./learning.module.css"; }
+.guide button.mainButton { background: #61364d; border: 1px solid #61364d; border-radius: 6px; color: #fff9f2; min-height: 45px; width: fit-content; padding: 8px 25px; font-size: 18px; }
+.guide button.mainButton:hover:enabled { background: #4c273c; }
+.guide button.mainButton:disabled { background: #746670; border-color: #746670; opacity: 1; cursor: not-allowed; }
+.guide button:disabled { cursor: default; }
+.guide .quiet, .guide .tools button { background: transparent; border: 0; padding: 6px 4px; color: var(--plum); min-height: 37px; text-align: start; }
+.guide .quiet:hover:enabled, .tools button:hover:enabled { text-decoration: underline; text-underline-offset: 4px; }
+.start, .checks, .options { margin: 0; padding: 0; min-width: 0; border: 0; }
+.start { display: grid; gap: 23px; }
+.field, .checks { display: grid; gap: 9px; }
+.field > span, .checks legend, .paper h3, .paper h4, .stem { font: 400 clamp(24px,2.4vw,34px)/1.4 var(--atlas-serif); color: var(--plum); margin: 0; padding: 0; text-wrap: pretty; }
+.checks legend { margin-bottom: 6px; }
+.guide .field textarea { border: 1px solid #aa998f; border-radius: 5px; background: #fffdf530; color: var(--ink); font: 400 clamp(19px,1.85vw,26px)/1.5 var(--atlas-serif); min-height: 48px; resize: vertical; padding: 8px 13px; width: 100%; }
+.guide .check { display: flex; gap: 12px; align-items: baseline; width: fit-content; cursor: pointer; font-size: clamp(17px,1.5vw,21px); line-height: 1.6; }
+.guide .check input, .guide .option input { width: 20px; height: 20px; min-width: 20px; padding: 0; margin: 0; align-self: baseline; transform: translateY(3px); accent-color: #65394e; }
+.guide .option input { appearance: none; flex-shrink: 0; border: 2px solid #7c7069; border-radius: 50%; background: transparent; }
+.guide .option input:checked { border-color: var(--plum); background: radial-gradient(circle at center, var(--plum) 0 43%, transparent 48%); }
+@media (forced-colors: active) { .guide .option input { appearance: auto; } }
+.more { color: #665962; font-size: 14px; }
+.more summary { cursor: pointer; width: fit-content; padding: 5px 0; }
+.more[open] > :not(summary) { margin-top: 10px; }
+.more .check { font-size: 15px; }
+.more select { margin-left: 8px; max-width: 100%; }
+.tail, .actions, .tools { display: flex; align-items: center; gap: 9px 17px; flex-wrap: wrap; }
+.tail { justify-content: flex-end; margin-top: 0; }
+.tools { margin: 14px 10px 0; font-size: 14px; color: #655860; align-items: baseline; }
+.tools > details { flex: 1 1 330px; }
+.tools summary { width: fit-content; cursor: pointer; padding: 8px 0; }
+.tools p { margin: 8px 0; }
+.status { color: #695d61; font-size: 14px; margin: 0 0 10px; }
+.stem { font-size: clamp(27px,2.5vw,37px); margin: 0 0 19px; }
+.paper .stem { font-size: clamp(27px,2.5vw,37px); margin-block-end: 18px; }
+.guide .option { display: flex; align-items: baseline; gap: 12px; padding: 9px 12px; margin: 0 -12px 3px; border-radius: 5px; font: 400 clamp(18px,1.65vw,23px)/1.55 var(--atlas-serif); cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
+.option[data-selected=true] { background: #eadddf; }
+.option:has(input:focus-visible) { outline: 2px solid #75435d; outline-offset: 1px; }
+.option:has(input:disabled) { cursor: default; }
+.option input:disabled { opacity: 1; }
+.feedback { display: grid; grid-template-rows: 1fr; margin-top: 13px; border: 1px solid #d9cabc; border-radius: 7px; background: #fffaf239; }
+.feedback[data-reveal=true] { animation: feedbackOpen 165ms ease-out; }
+.ghost .feedback { animation: none; }
+.feedbackClip { overflow: hidden; min-height: 0; }
+.feedbackInner { margin: 13px 18px; padding: 0 0 0 14px; border-left: 4px solid #75425a; }
+.feedbackInner strong { font-size: 15px; font-weight: 600; color: var(--plum); }
+.feedbackInner p { margin: 5px 0; font-size: clamp(17px,1.35vw,20px); line-height: 1.7; white-space: pre-wrap; }
+@keyframes feedbackOpen { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
+.actions { margin-top: 22px; }
+.actions .mainButton { margin-left: auto; }
+.choiceTools { display: flex; gap: 13px; flex-wrap: wrap; }
+.bodyText { font-size: clamp(18px,1.5vw,21px); line-height: 1.85; white-space: pre-wrap; margin: 12px 0; }
+.result { display: grid; gap: 14px; }
+.result > section { margin: 0; padding: 0; background: transparent; }
+.note { margin: 10px 0; font-size: 15px; line-height: 1.6; }
+.sr { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 650px) {
+  .guide { padding: 9px 0 12px; }
+  .heading { margin-bottom: 24px; }
+  .course { margin-bottom: 10px; }
+  .heading h1 { padding-left: 11px; border-width: 5px; }
+  .deck { padding: 10px 5px 0; }
+  .paper { min-height: max(380px, var(--review-paper-floor, 0px)); padding: 25px 17px 41px; border-radius: 6px 6px 3px 3px; }
+  .farEdge { top: -9px; } .nearEdge { top: -5px; }
+  .sleeve { margin: -17px -5px 0; height: 40px; mask-image: radial-gradient(ellipse 26px 14px at 50% -1px, transparent 96%, #000 100%); }
+  .start { gap: 16px; }
+  .guide .field textarea { font-size: 19px; }
+  .paper .stem { font-size: 25px; }
+  .guide .option { gap: 9px; padding: 8px 6px; margin-inline: -6px; font-size: 18px; }
+  .feedbackInner { margin: 11px 9px; padding-left: 9px; }
+  .actions { gap: 6px 11px; }
+  .guide button.mainButton { min-height: 43px; font-size: 16px; padding: 8px 15px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .guide *, .guide *::before, .guide *::after { animation: none !important; transition: none !important; }
+}
+
+.guide .heading h1 { font-weight: 600; }
+.guide .course { color: #483640; }
+.guide .field > span, .guide .checks legend, .guide .stem { font-weight: 600; }
+.nextStep { margin: 16px 0 0; line-height: 1.7; }
+.nextStep > div > button { display: block; margin-left: auto; }
+.nextStep textarea { width: 100%; }
+.paper :is([aria-label="调整本轮复习"], [aria-label="待确认笔记"], [aria-label="处理任务中断"]) { padding: 0; background: transparent; border: 0; box-shadow: none; }

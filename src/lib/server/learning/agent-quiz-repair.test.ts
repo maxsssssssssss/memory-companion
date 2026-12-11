@@ -29,10 +29,10 @@ const claims = () => rows().filter(row => row.recordType === "quiz_repair");
 const decide = (choose: (input: AgentDecisionInput) => AgentDecision): AgentDecisionProvider => vi.fn(async (input, ctx) => ctx.call({ kind: "offline_decision", inputChars: 100, maxOutputTokens: 100 }, async () => ({ value: choose(input), usage: { inputTokens: 10, outputTokens: 4 } })));
 const engine = (generate: typeof generateStudyJson, decision: AgentDecisionProvider) => new AgentRuntime({ store, checkpointPath: join(directory, "checkpoints.sqlite"), scenario: createLearningAgentScenario(learning, { configure: () => config, generate }), decision: withLearningCompletionDecision(learning, decision) });
 const context = (): AgentContext => ({ task, actionId: randomUUID(), signal: new AbortController().signal, assertActive: async () => {}, call: async (_request, invoke) => (await invoke()).value });
-function seed(budget?: { maxCalls: number }) {
+function seed(budget?: { maxCalls: number }, kind: "practice" | "chapter_check" = "chapter_check") {
   task = store.createTask({ accountId: "owner", resourceId: pageId, scenario: "learning.adaptive-review.v1", goal: "[合成] 检查规则适用条件", budget,
     scope: { ...freezeLearningAgentScope(learning, pageId, { materialIds: [materialId], chapterIds: [], nodeIds: [], includeHistory: false, includeNotes: false, includeSupplements: false }), completionVersion: 1 } });
-  establishLearningReviewPlan(learning, context(), { kind: "chapter_check", objectives: [{ id: "condition", label: "判断必要条件",
+  establishLearningReviewPlan(learning, context(), { kind, objectives: [{ id: "condition", label: "判断必要条件",
     sources: [{ materialId, paragraph: 1 }], requirements: [{ role: "boundary", description: "必要前提未满足时不能应用规则", independent: true }] }] });
 }
 type Wire = { taskContext: { referenceScope: string; repairContext?: { attempt: 1; previousQuizId: string; purpose: LearningCheckPurpose; rejected: Array<{code: string; count: number}> } }; materials: Array<{ paragraphs: Array<{referenceId: string}> }> };
@@ -224,13 +224,20 @@ it("an explicit retry of the original failed operation uses the same single repa
   expect(generate).toHaveBeenCalledTimes(2); expect(new LearningQuizRepository(learning).list(pageId)).toHaveLength(1);
 });
 
-it("recovers an already published repair after its local receipt is lost without issuing another generation", async () => {
+it.each(["chapter_check", "practice"] as const)("retains a published test attempt and its original mode after a lost %s receipt", async kind => {
+  if (kind === "practice") seed(undefined, kind);
   const generate = generator((_wire, invocation) => invocation === 1 ? "equivalent" : "valid");
   const scene = createLearningAgentScenario(learning, { configure: () => config, generate });
   const ctx = context(), action = quiz(); if (!("args" in action)) throw Error("fixture_action");
   await expect(scene.tools["learning.create_quiz"].execute(action.args, ctx)).rejects.toMatchObject({ code: "known_failure" });
   ctx.actionId = randomUUID();
   const original = LearningAgentRepository.prototype.complete;
+  const start = LearningQuizRepository.prototype.startAttempt;
+  // A pre-cartridge practice session opened its group in test mode.
+  const legacy = vi.spyOn(LearningQuizRepository.prototype, "startAttempt").mockImplementation(function(this: LearningQuizRepository, page, input) {
+    if (kind === "chapter_check") expect(input).toMatchObject({ mode: "test" });
+    return start.call(this, page, { ...(input as object), mode: "test" });
+  });
   const complete = vi.spyOn(LearningAgentRepository.prototype, "complete").mockImplementation(function(this: LearningAgentRepository, ...args) {
     const row = this.get(args[0], args[1], args[2]);
     if (row?.kind === "quiz") throw new AgentFailure("known_failure", "synthetic_receipt_lost");
@@ -238,10 +245,11 @@ it("recovers an already published repair after its local receipt is lost without
   });
   try {
     await expect(scene.tools["learning.create_quiz"].execute(action.args, ctx)).rejects.toMatchObject({ code: "known_failure", publicSummary: expect.stringContaining("已经通过发布并保存") });
-  } finally { complete.mockRestore(); }
+  } finally { complete.mockRestore(); legacy.mockRestore(); }
   const run = new LearningQuizRepository(learning).list(pageId).find(run => run.status === "completed")!;
   expect(run.count).toBe(1); expect(generate).toHaveBeenCalledTimes(3);
   const receipt = await scene.tools["learning.create_quiz"].recover!(ctx.actionId, ctx);
+  expect(new LearningQuizRepository(learning).attempt(pageId, run.attemptId!)).toMatchObject({ mode: "test", revision: 0, completed: false });
   expect(receipt).toMatchObject({ ref: { kind: "learning.quiz", id: run.id }, wait: { kind: "quiz_submission" } });
   const repeated = await scene.tools["learning.create_quiz"].recover!(ctx.actionId, ctx);
   expect(repeated).toEqual(receipt); expect(generate).toHaveBeenCalledTimes(3); expect(claims()).toHaveLength(1);
