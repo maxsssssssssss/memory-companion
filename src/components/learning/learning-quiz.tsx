@@ -52,6 +52,12 @@ function feedbackAvailable(attempt: QuizAttemptView, question: QuizAttemptView["
   return Boolean(question.feedback && (attempt.completed || (attempt.mode === "practice" && (submitted || skipped || revealed))));
 }
 
+function openReviewItem(details: HTMLDetailsElement) {
+  details.open = true;
+  details.querySelector("summary")?.focus({ preventScroll: true });
+  details.scrollIntoView?.({ block: "start" });
+}
+
 function LearningQuizSession({ courseTitle, pageId, materials, selected, disabled, saveSelection, onSource, openQuizId, openQuizRequest, onReturnToAgent, embedded = false, onAttemptSaved, openReview, onContinueReview, reviewNextReady }: LearningQuizProps) {
   const openCitation = useLearningCitation(onSource);
   const open = true;
@@ -87,10 +93,18 @@ function LearningQuizSession({ courseTitle, pageId, materials, selected, disable
     } catch { return null; }
   }
   const reviewItems = useRef(new Map<number, HTMLDetailsElement>());
+  const linkedQuestionReview = useRef<number | null>(null);
   const analysisHeading = useRef<HTMLHeadingElement>(null);
   const revealTrigger = useRef<{ attemptId: string; question: number; element: Element } | null>(null);
   const reviewOpened = useRef<string | null>(null);
   const lastNotified = useRef<string | null>(null);
+  useEffect(() => {
+    if (stage !== "results" || linkedQuestionReview.current === null) return;
+    const details = reviewItems.current.get(linkedQuestionReview.current);
+    if (!details) return;
+    linkedQuestionReview.current = null;
+    openReviewItem(details);
+  }, [attempt, stage]);
   useEffect(() => {
     if (!embedded || !openReview || !attempt || attempt.quizId !== openQuizId || busy || pendingAction.current || reviewOpened.current === openReview.requestId) return;
     const question = attempt.questions[openReview.index];
@@ -101,7 +115,7 @@ function LearningQuizSession({ courseTitle, pageId, materials, selected, disable
     if (stage !== "results") { setStage("results"); return; }
     const details = reviewItems.current.get(openReview.index);
     if (!details) return;
-    details.open = true; details.querySelector("summary")?.focus({ preventScroll: true }); details.scrollIntoView?.({ block: "start" });
+    openReviewItem(details);
     reviewOpened.current = openReview.requestId;
   }, [embedded, openReview, attempt, openQuizId, busy, stage]);
   const reportSaved = useCallback((saved: QuizAttemptView) => {
@@ -127,8 +141,15 @@ function LearningQuizSession({ courseTitle, pageId, materials, selected, disable
       setRuns(embedded ? r.quizzes.filter(item => item.id === openQuizId) : r.quizzes); setChapters(f.framework.chapters); if (a?.attempt && (!embedded || a.attempt.quizId === openQuizId)) {
         setAttempt(a.attempt); reportSaved(a.attempt);
         if (!restored.current) {
-          const position = embedded ? savedReviewIndex(a.attempt) ?? Math.max(0, a.attempt.questions.findIndex(item => !item.progress.submitted && !item.progress.skipped && !item.progress.revealed)) : Number(new URLSearchParams(window.location.search).get("question"));
-          setIndex(Number.isInteger(position) && position >= 0 && position < a.attempt.questions.length ? position : 0);
+          const linkedQuestion = new URLSearchParams(window.location.search).get("question");
+          const position = embedded
+            ? savedReviewIndex(a.attempt) ?? Math.max(0, a.attempt.questions.findIndex(item => !item.progress.submitted && !item.progress.skipped && !item.progress.revealed))
+            : Number(linkedQuestion);
+          const validPosition = Number.isInteger(position) && position >= 0 && position < a.attempt.questions.length;
+          if (!embedded && a.attempt.completed && linkedQuestion !== null && /^\d+$/u.test(linkedQuestion) && validPosition) {
+            linkedQuestionReview.current = position;
+          }
+          setIndex(validPosition ? position : 0);
           setStage(a.attempt.completed && !onContinueReview && savedReviewIndex(a.attempt) === null ? "results" : "answer"); restored.current = true;
         }
       } else if (attemptId) {

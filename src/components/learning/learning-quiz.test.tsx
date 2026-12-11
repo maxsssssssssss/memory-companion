@@ -388,7 +388,7 @@ it("keeps feedback citations closed until expanded and preserves source lookup a
   expect(learningApi.quizAction).toHaveBeenCalledTimes(1);
 });
 
-it("starts completed test result citations collapsed when restoring saved feedback", async () => {
+it("keeps citations collapsed within the restored completed test question", async () => {
   a.completed = true;
   a.questions[0].progress.optionId = "A";
   a.questions[0].progress.submitted = true;
@@ -400,9 +400,8 @@ it("starts completed test result citations collapsed when restoring saved feedba
   await mount();
   await screen.findByText("已保存的测验解析");
   const review = screen.getByLabelText("第 1 题回顾");
-  expect(review).not.toHaveAttribute("open");
-  expect(screen.getByText("已保存的测验解析")).not.toBeVisible();
-  fireEvent.click(review.querySelector("summary")!);
+  await waitFor(() => expect(review).toHaveAttribute("open"));
+  expect(screen.getByText("已保存的测验解析")).toBeVisible();
   expect(screen.getByLabelText("解析引用")).not.toHaveAttribute("open");
   expect(screen.getByText("个人笔记依据")).not.toBeVisible();
   fireEvent.click(screen.getByText("引用 · 1"));
@@ -411,7 +410,7 @@ it("starts completed test result citations collapsed when restoring saved feedba
   expect(learningApi.quizSource).not.toHaveBeenCalled();
 });
 
-it("keeps every result collapsed despite the saved question position and groups stable answers without changing history", async () => {
+it("keeps an untargeted result collapsed and groups saved answers without changing history", async () => {
   a.completed = true;
   a.score = {correct:1,total:2,unassistedCorrect:0,hinted:1,revealed:0,skipped:1};
   const first = a.questions[0];
@@ -422,7 +421,7 @@ it("keeps every result collapsed despite the saved question position and groups 
   first.feedback = {correct:true,correctOptionId:"B",explanation:"合成的已保存解析。",reasons:[{id:"A",reason:"甲不满足材料前提。"},{id:"B",reason:"乙满足完整条件。"}],sources:[]};
   a.questions.push({...structuredClone(first),index:1,stem:"第二题完整题干",progress:{optionId:null,submitted:false,skipped:true,hinted:false,revealed:false},feedback:{...structuredClone(first.feedback),correct:false}});
   const before = structuredClone(a);
-  window.history.replaceState(null,"","/learning/p?view=quiz&attempt=a&question=1");
+  window.history.replaceState(null,"","/learning/p?view=quiz&attempt=a");
   await mount();
   const reviews = await screen.findAllByLabelText(/第 \d 题回顾/);
   expect(reviews).toHaveLength(2);
@@ -622,6 +621,27 @@ it("opens the requested saved wrong question after the embedded group loads and 
   view.rerender(<LearningQuiz {...props} openReview={{ index: 1, requestId: "review-two" }} />);
   await waitFor(() => expect(review).toHaveAttribute("open"));
   expect(learningApi.quizAction).not.toHaveBeenCalled(); expect(learningApi.generateQuiz).not.toHaveBeenCalled(); expect(learningApi.startQuiz).not.toHaveBeenCalled();
+});
+
+it("opens and focuses the exact question from a completed attempt deep link without replaying the answer", async () => {
+  a = completedReviewAttempt();
+  window.history.replaceState(null, "", "/learning/p?view=quiz&attempt=a&question=1");
+  await mount();
+  const review = await screen.findByLabelText("第 2 题回顾");
+  await waitFor(() => expect(review).toHaveAttribute("open"));
+  expect(screen.getByLabelText("第 1 题回顾")).not.toHaveAttribute("open");
+  expect(review.querySelector("summary")).toHaveFocus();
+  expect(within(review).getByText("原题解析")).toBeVisible();
+  expect(learningApi.quizAction).not.toHaveBeenCalled();
+  expect(learningApi.startQuiz).not.toHaveBeenCalled();
+});
+
+it.each(["&question=", "&question=20"])("leaves the result summary collapsed when the question target is invalid: %s", async query => {
+  a = completedReviewAttempt();
+  window.history.replaceState(null, "", "/learning/p?view=quiz&attempt=a" + query);
+  await mount();
+  await screen.findByText("本次答对 0/2 题");
+  for (const label of ["第 1 题回顾", "第 2 题回顾"]) expect(screen.getByLabelText(label)).not.toHaveAttribute("open");
 });
 
 it("applies a wrong-question target only after the newly selected embedded group is restored", async () => {

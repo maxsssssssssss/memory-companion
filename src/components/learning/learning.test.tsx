@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import type { LearningPage } from "@/lib/domain/learning";
 import { LearningMaterialInput } from "./learning-material-input";
+import { LearningShell } from "./learning-shell";
 import { LearningWorkspace } from "./learning-workspace";
 import { LearningApiError, learningApi } from "@/lib/client/learning-api";
 
@@ -19,6 +20,19 @@ const page: LearningPage = { id: "test-page", title: "合成测试学习页", cr
   materials: [{ id: "test-material", title: "合成材料", kind: "text", filename: null, byteLength: 40, createdAt: "", selected: true }] };
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(learningApi.source).mockResolvedValue({ source: { material: page.materials[0], text: "合成原文", paragraphs: [{ number: 1, start: 0, end: 4, text: "合成原文" }] } }); vi.mocked(learningApi.preparation).mockResolvedValue({ runs: [] }); vi.spyOn(window, "scrollTo").mockImplementation(() => {}); window.history.replaceState(null, "", "/learning/test-page"); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it.each([
+  "?view=read&chapter=chapter-id#section",
+  "?view=read&material=material-id&pdfPage=2",
+  "?view=quiz&attempt=attempt-id&question=3"
+])("sends the complete anonymous learning link to the shared sign-in page: %s", async query => {
+  const returnTo = "/learning/2422fab6-fcb1-4eb7-9c6e-6774e5a395de" + query;
+  window.history.replaceState(null, "", returnTo);
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 401 })));
+  render(<LearningShell dailyReflectionEnabled={false}><span>当前课程</span></LearningShell>);
+  await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/date-companion?" + new URLSearchParams({ returnTo })));
+  expect(screen.queryByText("当前课程")).not.toBeInTheDocument();
+});
 
 describe("learning stage 1 truthful UI", () => {
   it("keeps manual transcription receipts and late completion when the material window is closed", async () => {

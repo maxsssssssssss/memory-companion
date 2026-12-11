@@ -27,7 +27,10 @@ export function LearningShell({ children, dailyReflectionEnabled }: { children: 
         if (controller.signal.aborted || ticket !== latest) return;
         setUser(result);
         setError(false);
-        if (!result) router.replace("/date-companion");
+        if (!result) {
+          const { pathname, search, hash } = window.location;
+          router.replace("/date-companion?" + new URLSearchParams({ returnTo: pathname + search + hash }));
+        }
       } catch {
         if (!controller.signal.aborted && ticket === latest) setError(true);
       }
