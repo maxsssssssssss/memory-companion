@@ -4,24 +4,26 @@ import type { FrameworkChapter, FrameworkNode } from "@/lib/domain/learning-fram
 import type { LearningMaterial } from "@/lib/domain/learning";
 import type { NodeConversation, OverviewView } from "@/lib/domain/learning-study";
 import { learningApi, LearningApiError, learningErrorMessage } from "@/lib/client/learning-api";
+import { useLearningCitation } from "./learning-citation";
 import styles from "./learning.module.css";
 import { ProductDialog } from "@/components/product-system/product-primitives";
 import { useLearningUnsaved } from "./use-learning-unsaved";
 import { LearningMindMap } from "./learning-mind-map";
-type SourceProps = { pageId: string; materials: LearningMaterial[]; onSource: (material: string, paragraph: number, parsed?: import("@/lib/domain/learning-pdf-study").ParsedTextBinding) => void };
+type SourceProps = { onOverview?: (view: OverviewView | null) => void; pageId: string; materials: LearningMaterial[]; onSource: (material: string, paragraph: number, parsed?: import("@/lib/domain/learning-pdf-study").ParsedTextBinding) => void };
 const kindLabels = { prerequisite: "前置知识", distinction: "概念区别", complement: "互补内容", connection: "相关联系", conflict: "材料冲突" };
 const rejectionLabels: Record<string, string> = { invalid_structure: "关系结构不完整", unknown_chapter: "章节引用不在本次范围", duplicate_chapter: "重复引用同一章节", same_batch: "仅涉及同一批次", source_outside_scope: "来源不在本次材料范围", chapter_evidence_missing: "缺少所关联章节的段落依据" };
 
-export function LearningRelations({ pageId, materials, onSource, refreshKey, chapters, onChapter, onNode, readingKey }: SourceProps & { refreshKey: string; chapters: FrameworkChapter[]; onChapter?: (id: string) => void; onNode?: (chapterId: string, nodeId: string) => void; readingKey?: string }) {
+export function LearningRelations({ onOverview, pageId, materials, onSource, refreshKey, chapters, onChapter, onNode, readingKey }: SourceProps & { refreshKey: string; chapters: FrameworkChapter[]; onChapter?: (id: string) => void; onNode?: (chapterId: string, nodeId: string) => void; readingKey?: string }) {
   const [view, setView] = useState<OverviewView | null>(null), [error, setError] = useState("");
   const [busy, setBusy] = useState(false), [pending, setPending] = useState<string | null>(null);
   const sequence = useRef(0), mounted = useRef(true), writing = useRef(false);
   const reload = useCallback(async () => {
     const seq = ++sequence.current;
-    try { const next = await learningApi.overview(pageId); if (mounted.current && seq === sequence.current) setView(next.overview); }
-    catch (e) { if (mounted.current && seq === sequence.current) { setError(learningErrorMessage(e)); if (e instanceof LearningApiError && [401,404,410].includes(e.status)) setView(null); } }
-  }, [pageId]);
+    try { const next = await learningApi.overview(pageId); if (mounted.current && seq === sequence.current) { setView(next.overview); onOverview?.(next.overview); } }
+    catch (e) { if (mounted.current && seq === sequence.current) { setError(learningErrorMessage(e)); onOverview?.(null); if (e instanceof LearningApiError && [401,403,404,410].includes(e.status)) setView(null); } }
+  }, [pageId, onOverview]);
   useEffect(() => { mounted.current = true; void reload(); return () => { mounted.current = false; sequence.current++; }; }, [reload, refreshKey]);
+  const openCitation = useLearningCitation(onSource);
   const active = view?.latest?.status === "generating";
   useEffect(() => { if (!active && !busy && !pending) return; let polling = false; const timer = setInterval(() => { if (polling) return; polling = true; void reload().finally(() => { polling = false; }); }, 1500); return () => clearInterval(timer); }, [active, busy, pending, reload]);
   useEffect(() => { if (pending && view?.latest?.id === pending) setPending(null); }, [pending, view]);
@@ -33,13 +35,13 @@ export function LearningRelations({ pageId, materials, onSource, refreshKey, cha
   };
   const source = async (item: number, index: number) => {
     if (!view?.published) return;
-    try { const r = await learningApi.studySource(pageId, "overview", view.published.id, item, index); if (mounted.current) onSource(r.source.materialId, r.source.paragraph.parsed?.physicalPage ?? r.source.paragraph.number, r.source.paragraph.parsed); }
+    try { await openCitation(() => learningApi.studySource(pageId, "overview", view.published!.id, item, index)); }
     catch (e) { if (mounted.current) setError(learningErrorMessage(e)); }
   };
   return <section aria-label="章节关系" className={styles.section}>
     {error ? <p role="alert">{error}</p> : null}
     {active || busy ? <p role="status">正在整理关系，旧总览仍可阅读。</p> : null}
-    {view?.latest?.status === "failed" ? <p role="status">关系更新未完成，旧版保留。{learningErrorMessage(new LearningApiError(409, view.latest.failure ?? "framework_provider_failed"))}</p> : null}
+    {view?.latest?.status === "failed" ? <p role="status">{view.published ? "关系总览未更新，仍可查看上次发布的版本。" : "本次关系总览未发布。"}{learningErrorMessage(new LearningApiError(409, view.latest.failure ?? "framework_provider_failed"), "overview")}</p> : null}
     {view?.latest?.validation?.rejected.length ? <details aria-label="未发布关系说明">
       <summary>本次 {view.latest.validation.accepted}/{view.latest.validation.submitted} 条关系通过检查，范围不完整</summary>
       <ul>{view.latest.validation.rejected.map(r => <li key={r.index}>第 {r.index + 1} 条：{rejectionLabels[r.reason] ?? "未通过检查"}</li>)}</ul>
@@ -76,6 +78,7 @@ export function LearningNodeConversation({ pageId, materials, onSource, chapter,
     catch (e) { if (mounted.current && seq === sequence.current) { setError(learningErrorMessage(e)); if (e instanceof LearningApiError && [401,404,410].includes(e.status)) { setConversations([]); setLoaded(false); } } }
   }, [pageId, chapter.id, node.id]);
   useEffect(() => { mounted.current = true; void reload(); return () => { mounted.current = false; sequence.current++; }; }, [reload, chapter.revision, materials]);
+  const openCitation = useLearningCitation(onSource);
   const current = conversations.filter(c => c.state === "current").at(-1);
   const active = conversations.some(c => c.turns.some(t => t.status === "generating"));
   useEffect(() => { if (!active && !pending && !busy) return; let polling = false; const timer = setInterval(() => { if (polling) return; polling = true; void reload().finally(() => { polling = false; }); }, 1500); return () => clearInterval(timer); }, [active, pending, busy, reload]);
@@ -97,11 +100,11 @@ export function LearningNodeConversation({ pageId, materials, onSource, chapter,
     finally { writing.current = false; if (mounted.current) setBusy(false); }
   };
   const source = async (id: string, index: number) => {
-    try { const r = await learningApi.studySource(pageId, "answer", id, 0, index); if (mounted.current) { onClose?.(); onSource(r.source.materialId, r.source.paragraph.parsed?.physicalPage ?? r.source.paragraph.number, r.source.paragraph.parsed); } }
+    try { await openCitation(() => learningApi.studySource(pageId, "answer", id, 0, index)); }
     catch (e) { if (mounted.current) setError(learningErrorMessage(e)); }
   };
   const content = <section aria-label="知识点对话" className={styles.conversation}>
-    <h4>围绕「{node.title}」追问</h4><p className={styles.muted}>对话独立保存，不改框架；只有手动存为笔记才写入个人笔记。历史回答不是新的材料依据。</p>
+    <h4>围绕「{node.title}」追问</h4><p className={styles.muted}>对话独立保存。选「存为笔记」后，回答才会写入个人笔记。</p>
     {error ? <p role="alert">{error}</p> : null}
     {!loaded ? <p>正在读取对话…</p> : null}
     {conversations.map((c,i) => <div key={c.id}><h5>对话 {i+1} · {c.title}</h5>

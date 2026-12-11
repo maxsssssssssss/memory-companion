@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { LearningPageSummary } from "@/lib/domain/learning";
 import { learningApi, learningErrorMessage } from "@/lib/client/learning-api";
 import { ProductDialog, ProductState } from "@/components/product-system/product-primitives";
-import { useCallback } from "react";
 import styles from "./learning.module.css";
+import book from "./learning-library.module.css";
 import { useLearningUnsaved } from "./use-learning-unsaved";
 import { clearLearningReadingState, LearningReadingAccount, learningReadingKey } from "./learning-reading-state";
 
@@ -17,13 +17,21 @@ export function LearningPages() {
   const [pages, setPages] = useState<LearningPageSummary[] | null>(null);
   const [title, setTitle] = useState("");
   const [titleError, setTitleError] = useState(false);
+  const [createError, setCreateError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [managing, setManaging] = useState(false);
   const [deleting, setDeleting] = useState<LearningPageSummary | null>(null);
   const newButton = useRef<HTMLButtonElement>(null);
-  const nameInput = useRef<HTMLInputElement>(null);
+  const nameInput = useRef<HTMLTextAreaElement>(null);
+  const restoreNewFocus = useRef(false);
+  const titlePage = creating || pages?.length === 0;
+  useLayoutEffect(() => {
+    if (creating) nameInput.current?.focus();
+    else if (restoreNewFocus.current) { restoreNewFocus.current = false; newButton.current?.focus(); }
+  }, [creating]);
   useLearningUnsaved(Boolean(title.trim()));
   const submission = useRef<{ id: string; title: string } | null>(null);
   const inFlight = useRef(false);
@@ -35,41 +43,59 @@ export function LearningPages() {
     return () => controller.abort();
   }, [attempt]);
   return <>
-    <header className={styles.pageHeader}>
-      <div><h1>我的学习页</h1><p className={styles.muted}>整理课件、录音和笔记，理清知识关系，再用 Quiz 检查理解。</p></div>
-      {pages?.length ? <button ref={newButton} className={styles.primary} aria-expanded={creating} onClick={() => { setCreating(true); requestAnimationFrame(() => nameInput.current?.focus()); }}>新建学习页</button> : null}
+    <header className={`${styles.pageHeader} ${book.heading}`} data-atlas="library">
+      <h1>{titlePage ? "新建学习页" : "我的学习页"}</h1>
+      {pages?.length && !creating ? <div className={book.headingActions}>
+        <button type="button" className={book.quiet} aria-label="管理学习页" aria-pressed={managing} onClick={() => setManaging(value => !value)}>{managing ? "完成" : "管理"}</button>
+        <button ref={newButton} className={`${styles.primary} ${book.addButton}`} onClick={() => setCreating(true)}>新建学习页</button>
+      </div> : null}
     </header>
-    {(creating || pages?.length === 0) ? <form className={styles.create} noValidate onSubmit={async (event) => {
+    {titlePage ? <form className={book.titleLeaf} noValidate onSubmit={async (event) => {
       event.preventDefault();
       if (inFlight.current) return;
       if (!title.trim()) { setTitleError(true); nameInput.current?.focus(); return; }
       setTitleError(false);
-      inFlight.current = true; setBusy(true); setError("");
+      inFlight.current = true; setBusy(true); setCreateError("");
       try {
         if (!submission.current || submission.current.title !== title.trim()) submission.current = { id: crypto.randomUUID(), title: title.trim() };
         const result = await learningApi.create(submission.current.id, submission.current.title);
         setTitle("");
-        router.push(`/learning/${result.page.id}`);
-      } catch (reason) { setError(learningErrorMessage(reason)); }
+        router.push(`/learning/${result.page.id}?view=materials`);
+      } catch (reason) { setCreateError(learningErrorMessage(reason)); }
       finally { inFlight.current = false; setBusy(false); }
     }}>
-      <div className={styles.createField}>
-        <label>学习页名称<input ref={nameInput} required maxLength={160} value={title}
+      <div className={book.leafPaper}>
+        <label htmlFor="learning-page-title">学习页名称</label>
+        <div className={book.titleLine}>
+          <span aria-hidden="true">{title || "写下课程名称"}{" "}</span>
+          <textarea id="learning-page-title" ref={nameInput} rows={1} required maxLength={160} value={title}
           aria-invalid={titleError || undefined} aria-describedby={titleError ? "learning-page-name-error" : undefined}
-          onChange={(event) => { setTitle(event.target.value); if (event.target.value.trim()) setTitleError(false); }}
-          placeholder="例如：线性代数 · 第二周" disabled={busy} /></label>
+          onChange={(event) => { setTitle(event.target.value.replace(/[\r\n]+/g, " ")); if (event.target.value.trim()) setTitleError(false); }}
+          onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
+          enterKeyHint="done" placeholder="写下课程名称" disabled={busy} />
+        </div>
         {titleError ? <p id="learning-page-name-error" role="alert" className={styles.error}>请先给学习页起个名字。</p> : null}
+        {createError ? <p role="alert" className={styles.error}>{createError}</p> : null}
+        <div className={book.leafActions}>
+          <button className={styles.primary} type="submit" disabled={busy}>{busy ? "正在创建…" : "创建学习页"}<span aria-hidden="true"> →</span></button>
+          {pages?.length ? <button className={book.textAction} type="button" disabled={busy} onClick={() => { restoreNewFocus.current = true; setTitleError(false); setCreateError(""); setCreating(false); }}>取消</button> : null}
+        </div>
       </div>
-      <button className={styles.primary} type="submit" disabled={busy}>{busy ? "正在创建…" : "创建学习页"}</button>
-      {pages?.length ? <button type="button" disabled={busy} onClick={() => { setCreating(false); newButton.current?.focus(); }}>取消</button> : null}
     </form> : null}
     {error ? <ProductState tone="error" title={error} action={<button type="button" onClick={() => { setError(""); setAttempt((n) => n + 1); }}>重新载入</button>} /> : null}
-    <section className={styles.section} aria-label="已保存的学习页">
+    <section aria-label="已保存的学习页" hidden={creating}>
       {pages === null ? <ProductState tone="loading" title="正在读取…" /> : pages.length === 0 ?
-        <ProductState tone="empty" title="还没有学习页" description="创建后可以添加文本、TXT、PDF 和已有录音。" /> :
-        <ul className={styles.pageList}>{pages.map((page) => <li key={page.id}>
-          <Link href={`/learning/${page.id}`}><div><strong>{page.title}</strong><p className={styles.muted}>{page.materialCount} 份材料{Number.isFinite(Date.parse(page.updatedAt)) ? ` · 更新于 ${new Date(page.updatedAt).toLocaleDateString("zh-CN")}` : ""}</p></div><span>继续学习 →</span></Link>
-          <button type="button" className={styles.listDelete} disabled={busy} aria-label={`删除学习页 ${page.title}`} onClick={() => { setDeleting(page); setError(""); }}>删除</button>
+        <p className={styles.srOnly}>还没有学习页</p> :
+        <ul className={book.shelf}>{pages.map((page, index) => <li key={page.id} className={index === 0 ? book.cover : book.volume}>
+          <Link href={`/learning/${page.id}${page.materialCount ? "" : "?view=materials"}`} className={book.bookLink}>
+            <h2>{page.title}</h2><span className={book.count}>{page.materialCount} 份材料</span>
+            <span className={index === 0 ? book.continue : book.enter}>{index === 0 ? (page.materialCount ? "继续学习" : "添加第一份材料") : !page.materialCount ? "添加第一份材料" : null}
+              <svg aria-hidden="true" width="22" height="18" viewBox="0 0 24 20" fill="none" stroke="currentColor" strokeWidth="1.4"><path d={index === 0 ? "M2 10h18M14 4l6 6-6 6" : "m9 3 7 7-7 7"}/></svg>
+            </span>
+          </Link>
+          {managing ? <button type="button" className={book.deleteBook} disabled={busy} aria-label={`删除学习页 ${page.title}`} onClick={() => { setDeleting(page); setError(""); }}>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>
+          </button> : null}
         </li>)}</ul>}
     </section>
     <ProductDialog open={Boolean(deleting)} title={`删除「${deleting?.title ?? ""}」？`} onClose={closeDelete}

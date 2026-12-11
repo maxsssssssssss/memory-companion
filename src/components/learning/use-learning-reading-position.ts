@@ -9,7 +9,7 @@ export function useLearningReadingPosition({ readingKey, chapters, ready, active
   readingKey?: string; chapters: FrameworkChapter[]; ready: boolean; active: boolean; pageId: string;
 }) {
   const [chapterId, setChapterId] = useState<string | null>(null);
-  const [mapOpen, setMapOpen] = useState(true);
+  const [mapOpen, setMapOpen] = useState(false);
   const [navigation, setNavigation] = useState<{ chapterId: string; nodeId?: string } | null>(null);
   const reader = useRef<HTMLElement>(null), map = useRef<HTMLDetailsElement>(null);
   const initialized = useRef(false), restored = useRef(false);
@@ -22,7 +22,7 @@ export function useLearningReadingPosition({ readingKey, chapters, ready, active
     if (!ready || initialized.current) return;
     initialized.current = true;
     const saved = readLearningReadingState(readingKey), query = new URLSearchParams(window.location.search);
-    setMapOpen(saved.mapOpen ?? true);
+    setMapOpen(saved.mapOpen ?? false);
     const explicit = query.get("chapter");
     // A refresh keeps our history marker; a link opened elsewhere takes precedence over local history.
     const fromReader = window.history.state?.learningReadingPage === pageId;
@@ -46,21 +46,32 @@ export function useLearningReadingPosition({ readingKey, chapters, ready, active
 
   const capture = useCallback(() => {
     const state = current.current;
-    if (!state.active || !restored.current || !reader.current || document.querySelector('[role="dialog"], dialog[open]')) return;
+    if (!state.active || !restored.current || !reader.current) return;
+    // Materials keeps its dialog mounted inside a hidden backdrop when closed.
+    const dialogs = document.querySelectorAll('[role="dialog"], dialog[open]');
+    if (Array.from(dialogs).some(dialog => !dialog.closest("[hidden]"))) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("material")) return;
     const chapter = state.chapters.find(c => c.id === state.chapterId) ?? state.chapters[0];
     if (!chapter) return;
     const chapterElement = document.getElementById(`chapter-${chapter.id}`);
     if (!chapterElement || chapterElement.hidden) return;
     let target: HTMLElement = chapterElement;
     let nodeId: string | undefined, section: "map" | undefined;
-    if (chapterElement.getBoundingClientRect().top > 140 && map.current) { target = map.current; section = "map"; }
+    if (map.current?.open && map.current.getBoundingClientRect().top <= 140 && map.current.getBoundingClientRect().bottom > 140) { target = map.current; section = "map"; }
     else for (const node of chapter.nodes) {
       const element = document.getElementById(`knowledge-${node.id}`);
       if (element && element.getBoundingClientRect().top <= 140) { target = element; nodeId = node.id; }
     }
     latest.current = { chapterId: chapter.id, nodeId, section, offset: -target.getBoundingClientRect().top };
+    // Give this reader entry a chapter for refresh and citation history to restore.
+    const historyState = window.history.state;
+    if (historyState?.learningReadingPage !== pageId || url.searchParams.get("chapter") !== chapter.id) {
+      url.searchParams.set("chapter", chapter.id);
+      window.history.replaceState({ ...historyState, learningReadingPage: pageId }, "", url);
+    }
     clearTimeout(timer.current); timer.current = setTimeout(flush, 200);
-  }, [flush]);
+  }, [flush, pageId]);
 
   useEffect(() => {
     if (!ready || !active || !initialized.current) return;
@@ -92,10 +103,18 @@ export function useLearningReadingPosition({ readingKey, chapters, ready, active
     };
   }, [capture, flush]);
 
+  useEffect(() => {
+    const restoreChapter = () => {
+      const next = new URLSearchParams(window.location.search).get("chapter") ?? current.current.chapters[0]?.id;
+      if (next && current.current.chapters.some(c => c.id === next)) setChapterId(next);
+    };
+    window.addEventListener("popstate", restoreChapter);
+    return () => window.removeEventListener("popstate", restoreChapter);
+  }, []);
   const chooseChapter = (id: string, nodeId?: string) => {
     setChapterId(id);
     const url = new URL(window.location.href); url.searchParams.set("chapter", id);
-    window.history.replaceState({ ...window.history.state, learningReadingPage: pageId }, "", url);
+    if (url.href !== window.location.href) window.history.pushState({ ...window.history.state, learningReadingPage: pageId }, "", url);
     latest.current = { chapterId: id, ...(nodeId ? { nodeId } : {}), offset: 0 }; flush();
   };
   const readInMap = (id: string, nodeId?: string) => {

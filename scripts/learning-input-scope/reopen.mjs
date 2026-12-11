@@ -12,7 +12,7 @@ try{
  await login();
  for(const [label,file] of [['practice',fs.existsSync(root+'/restart-one-B1-result.json')?'restart-one-B1-result.json':'practice-open-B1-result.json'],['test','test-complete-A2-result.json']]){
   const saved=JSON.parse(fs.readFileSync(root+'/'+file)),pageId=new URL(saved.url).pathname.split('/').at(-1);
-  await tab.goto(saved.url);const quiz=tab.getByRole('region',{name:'单选 Quiz',exact:true});await expect(quiz).toBeVisible();
+  await tab.goto(saved.url);const quiz=tab.getByRole('region',{name:'单选练习',exact:true});await expect(quiz).toBeVisible();
   if(label==='test')await expect(quiz.getByLabel('本次结果',{exact:true})).toBeVisible();else await expect(quiz.getByRole('article',{name:'当前作答'})).toBeVisible();
   const read=async()=>tab.evaluate(async url=>{const r=await fetch(url);return{status:r.status,body:await r.json()};},'/api/learning/pages/'+pageId+'/quiz?attempt='+saved.attempt.id);
   const result=await read();assert.equal(result.status,200);assert.deepEqual(result.body.attempt,saved.attempt);

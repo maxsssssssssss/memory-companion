@@ -71,9 +71,12 @@ it("G3 synthetic: ordinary practice gets only its frozen sources, a valid partia
   expect(quiz.list(page)[0]).toMatchObject({ status: "completed", count: 1, delivery: { requested: 2, published: 1 } });
   const originalPlan = readLearningReviewPlan(learning, waiting);
   let attempt = quiz.attempt(page, waiting.wait!.refId!);
+  expect(attempt.mode).toBe("practice");
   expect(JSON.stringify(attempt)).not.toContain("correctOptionId");
   attempt = quiz.act(page, { id: randomUUID(), attemptId: attempt.id, revision: attempt.revision, action: "choose", question: 0, optionId: "F" });
-  attempt = quiz.act(page, { id: randomUUID(), attemptId: attempt.id, revision: attempt.revision, action: "finish", question: 0, optionId: null });
+  expect(attempt.questions[0].feedback).toBeUndefined();
+  attempt = quiz.act(page, { id: randomUUID(), attemptId: attempt.id, revision: attempt.revision, action: "submit", question: 0, optionId: null });
+  expect(attempt.questions[0].feedback?.correct).toBe(true);
   const event = { id: randomUUID(), kind: "quiz_submission" as const, refId: attempt.id, version: 1 };
   const ended = await runtime.submitEvent("owner", task.id, event, { expectedVersion: 1 });
   expect(ended.status).toBe("ended");

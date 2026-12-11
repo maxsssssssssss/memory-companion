@@ -47,9 +47,17 @@ it("explicit note save carries CAS revision; a conflict preserves the explanatio
 it("stale conversation needs explicit new conversation and cannot silently continue old context",async()=>{
  conversations[0].state="study_content_changed";mount();await screen.findByText(/不能直接续聊/);expect(screen.getByRole("button",{name:"换个说法"})).toBeDisabled();fireEvent.click(screen.getByRole("button",{name:"基于当前知识点开始新对话"}));vi.mocked(learningApi.askNode).mockResolvedValue({conversations});fireEvent.click(screen.getByRole("button",{name:"换个说法"}));await waitFor(()=>expect(learningApi.askNode).toHaveBeenCalled());expect(vi.mocked(learningApi.askNode).mock.calls[0][1].conversationId).not.toBe("conversation");
 });
+it("describes a failed first relationship overview without claiming there is a previous version", async () => {
+  vi.mocked(learningApi.overview).mockResolvedValue({ overview: {
+    latest: { id: "second-batch", status: "failed", failure: "framework_invalid_result" }, published: null,
+  } });
+  render(<LearningRelations pageId="p" materials={[]} onSource={onSource} refreshKey="test" chapters={[chapter]} />);
+  expect(await screen.findByText("本次关系总览未发布。关系总览的返回内容不符合格式要求。")).toBeVisible();
+  expect(screen.queryByText(/旧版保留|本次未保存新成果/)).toBeNull();
+});
 it("retains old overview after failure, labels stale sources and never disguises directory text as generated relations",async()=>{
  vi.mocked(learningApi.overview).mockResolvedValue({overview:{latest:{id:"new",status:"failed",failure:"framework_provider_failed"},published:{id:"old",stale:true,sourceState:"material_deleted",result:{summary:"旧关系说明",items:[]}}}});
- render(<LearningRelations pageId="p" materials={[]} onSource={onSource} refreshKey="test" chapters={[chapter,{...chapter,id:"c2",runId:"r2"}]} />);await screen.findByText("旧关系说明");expect(screen.getByText("旧关系说明")).not.toBeVisible();expect(screen.getByText("总览说明").closest("details")).not.toHaveAttribute("open");expect(screen.getByText(/相关来源已删除/)).toBeVisible();expect(screen.getByText(/关系更新未完成/)).toBeVisible();fireEvent.click(screen.getByText("总览说明"));expect(screen.getByText("旧关系说明")).toBeVisible();expect(learningApi.updateOverview).not.toHaveBeenCalled();
+ render(<LearningRelations pageId="p" materials={[]} onSource={onSource} refreshKey="test" chapters={[chapter,{...chapter,id:"c2",runId:"r2"}]} />);await screen.findByText("旧关系说明");expect(screen.getByText("旧关系说明")).not.toBeVisible();expect(screen.getByText("总览说明").closest("details")).not.toHaveAttribute("open");expect(screen.getByText(/相关来源已删除/)).toBeVisible();expect(screen.getByText(/仍可查看上次发布的版本/)).toBeVisible();fireEvent.click(screen.getByText("总览说明"));expect(screen.getByText("旧关系说明")).toBeVisible();expect(learningApi.updateOverview).not.toHaveBeenCalled();
 });
 it("discloses partial publication and rejected relation reasons separately from the saved summary",async()=>{
  const validation={submitted:3,accepted:1,rejected:[{index:1,reason:'same_batch'},{index:2,reason:'unknown_chapter'}]};
@@ -65,11 +73,11 @@ it("keeps answer references collapsed, preserves deleted sources and shows sourc
  vi.mocked(learningApi.studySource).mockRejectedValue(new LearningApiError(410,"learning_material_not_found"));fireEvent.click(screen.getByRole("button",{name:"合成原文 · 第 1 段"}));
  await screen.findByRole("alert");expect(screen.getByText("[模拟] 材料内说明")).toBeVisible();expect(onClose).not.toHaveBeenCalled();expect(onSource).not.toHaveBeenCalled();
 });
-it("opens a parsed answer reference using its physical page and closes the conversation only after the source resolves",async()=>{
+it("opens a parsed answer reference using its physical page and preserves the conversation underneath the source",async()=>{
  const parsed={documentId:"doc",version:2,blockId:"block",physicalPage:8,sourceHash:"mock"};conversations[0].turns[0].answer!.items=[{...source,parsed}];
  const onClose=vi.fn();render(<LearningNodeConversation pageId="p" chapter={chapter} node={node} materials={materials} onSource={onSource} onSaved={onSaved} onClose={onClose} open/>);
  fireEvent.click(await screen.findByText("引用 · 1"));vi.mocked(learningApi.studySource).mockResolvedValue({source:{materialId:"m",title:"合成原文",paragraph:{number:1,text:"原文",start:0,end:2,parsed}}});
- fireEvent.click(screen.getByRole("button",{name:"合成原文 · 第 8 物理页 · 来源区域"}));await waitFor(()=>expect(onSource).toHaveBeenCalledWith("m",8,parsed));expect(onClose).toHaveBeenCalledOnce();expect(learningApi.studySource).toHaveBeenCalledWith("p","answer","turn",0,0);
+ fireEvent.click(screen.getByRole("button",{name:"合成原文 · 第 8 物理页 · 来源区域"}));await waitFor(()=>expect(onSource).toHaveBeenCalledWith("m",8,parsed));expect(onClose).not.toHaveBeenCalled();expect(learningApi.studySource).toHaveBeenCalledWith("p","answer","turn",0,0);
 });
 it("renders chapters without a published overview and keeps chapter/node navigation connected",async()=>{
  vi.mocked(learningApi.overview).mockResolvedValue({overview:{latest:null,published:null}});const onChapter=vi.fn(),onNode=vi.fn();

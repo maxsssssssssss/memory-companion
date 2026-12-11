@@ -20,11 +20,24 @@ it("refreshes completed content without navigating away from reading", async () 
   vi.mocked(learningApi.preparation).mockResolvedValueOnce({ runs: [run()] });
   const ui = render(<LearningPreparation {...props} />);
   await screen.findByText("正在准备学习材料");
-  vi.mocked(learningApi.preparation).mockResolvedValueOnce({ runs: [run({ status: "completed", completed: 1, updatedAt: "2026-09-24T00:01:00Z", frameworkRunId: "f" })] });
+  vi.mocked(learningApi.preparation).mockResolvedValueOnce({ runs: [run({ status: "completed", completed: 1, updatedAt: "2026-09-24T00:01:00Z", frameworkRunId: "f", frameworkPublished: true })] });
   ui.rerender(<LearningPreparation {...props} refreshKey={1} />);
-  await screen.findByText("本次整理已完成");
+  await screen.findByText("章节已保存");
   expect(props.onUpdated).toHaveBeenCalledTimes(2); expect(props.onRead).not.toHaveBeenCalled(); expect(props.onQuiz).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "阅读框架" })); expect(props.onRead).toHaveBeenCalledTimes(1);
+});
+it("keeps the workspace busy when a list read predates the active upload receipt", async () => {
+  const receipt = run({ id: "new", status: "generating", createdAt: "2026-09-25T00:00:00Z", updatedAt: "2026-09-25T00:00:00Z" });
+  vi.mocked(learningApi.preparation).mockResolvedValueOnce({ runs: [run({ status: "completed", frameworkPublished: true })] });
+  const ui = render(<LearningPreparation {...props} receipt={receipt} />);
+  await screen.findByText("正在整理阅读章节");
+  await waitFor(() => expect(props.onUpdated).toHaveBeenCalledTimes(1));
+  expect(props.onActive).toHaveBeenLastCalledWith(true);
+  expect(props.onActive).not.toHaveBeenCalledWith(false);
+  vi.mocked(learningApi.preparation).mockResolvedValueOnce({ runs: [{ ...receipt, status: "completed", frameworkPublished: true, updatedAt: "2026-09-25T00:01:00Z" }] });
+  ui.rerender(<LearningPreparation {...props} receipt={receipt} refreshKey={1} />);
+  await screen.findByText("章节已保存");
+  await waitFor(() => expect(props.onActive).toHaveBeenLastCalledWith(false));
 });
 it("requires an explicit action for partial scope and keeps its consequences visible", async () => {
   const partial = run({ status: "needs_attention", canContinue: true, materials: [{ materialId: "m", title: "合成课件", kind: "pdf", status: "partial", completed: 1, total: 2, issues: ["第 2 页缺少可用文字", "第 2 页缺少可用文字"] }] });
@@ -77,6 +90,8 @@ it("retains partial-scope completion after the user chooses available pages inst
   const onStatus = vi.fn(); render(<LearningPreparation {...props} onStatus={onStatus} />);
   await screen.findByText("已按可用范围整理");
   await waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("部分完成"));
+  expect(screen.getByText("3 页未覆盖")).not.toBeVisible();
+  fireEvent.click(screen.getByText("本次材料 · 1 份"));
   expect(screen.getByText("3 页未覆盖")).toBeVisible();
   expect(learningApi.resumePreparation).not.toHaveBeenCalled();
 });
@@ -156,7 +171,7 @@ it("keeps a failed page refresh visible and retries the read before announcing p
   vi.mocked(learningApi.resumePreparation).mockResolvedValue({ run: completed });
   props.onUpdated.mockReturnValueOnce(undefined).mockRejectedValueOnce(new Error("page read failed")).mockResolvedValue(undefined);
   render(<LearningPreparation {...props} />);
-  fireEvent.click(await screen.findByRole("button", { name: "先整理可用部分" }));
+  fireEvent.click(await screen.findByRole("button", { name: "先准备可用部分" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("未能确认");
   expect(screen.queryByText("材料已准备，可以开始练习")).not.toBeInTheDocument();
   expect(props.onBusy).toHaveBeenLastCalledWith(false);

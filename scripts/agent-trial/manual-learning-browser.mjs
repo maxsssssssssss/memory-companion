@@ -69,7 +69,7 @@ export async function verifyManualLearning(h, { runtime, expect, pass, save, cal
   persist();
   const url = query => `${runtime.base}/learning/${account.pageId}?${query}`;
   const nav = () => page.getByRole('navigation', { name: '学习任务' });
-  const quiz = () => page.getByRole('region', { name: '单选 Quiz', exact: true });
+  const quiz = () => page.getByRole('region', { name: '单选练习', exact: true });
   const reader = () => page.getByRole('region', { name: '知识框架', exact: true });
   const node = () => reader().getByRole('article', { name: '交集与并集的归属条件', exact: true });
   const data = async suffix => { const result = await api(suffix); assert.equal(result.status, 200); return result.value; };
@@ -104,13 +104,13 @@ export async function verifyManualLearning(h, { runtime, expect, pass, save, cal
     assert.equal((await pageData()).materials.find(item => item.id === account.materialId).selected, true);
     let extra = (await pageData()).materials.find(item => item.title === extraTitle);
     if (!extra) {
+      await page.getByRole('button', { name: '添加材料', exact: true }).click();
       await page.getByText('粘贴文本或笔记', { exact: true }).click();
       await page.getByRole('textbox', { name: '文本标题', exact: true }).fill(extraTitle);
       await page.getByRole('textbox', { name: '粘贴文本', exact: true }).fill(extraText);
       await page.getByRole('button', { name: '加入本次材料', exact: true }).click();
-      const dialog = page.getByRole('dialog', { name: '材料与进度', exact: true });
-      await dialog.getByText('其他整理方式', { exact: true }).click();
-      await dialog.getByRole('combobox', { name: '完成后', exact: true }).selectOption('save');
+      const dialog = page.getByRole('dialog', { name: '添加材料', exact: true });
+      await dialog.getByRole('combobox', { name: '保存后', exact: true }).selectOption('save');
       await actResponse('/materials', 'POST', () => dialog.getByRole('button', { name: '只保存 · 1 份', exact: true }).click());
       await page.keyboard.press('Escape');
       extra = (await pageData()).materials.find(item => item.title === extraTitle);
@@ -174,11 +174,11 @@ export async function verifyManualLearning(h, { runtime, expect, pass, save, cal
   const quizRound = async mode => {
     const record = saved[mode] ??= {}; persist();
     if (!record.quizId) {
-      await page.goto(url('view=quiz')); await expect(quiz().getByRole('button', { name: '生成 Quiz', exact: true })).toBeVisible();
+      await page.goto(url('view=quiz')); await expect(quiz().getByRole('button', { name: '生成练习', exact: true })).toBeVisible();
       await quiz().getByRole('spinbutton', { name: '题量', exact: true }).fill('2');
       await quiz().getByRole('combobox', { name: '难度', exact: true }).selectOption('basic');
       expect(await quiz().getByRole('checkbox', { name: '纳入所选范围的个人笔记', exact: true }).isChecked()).toBe(false);
-      const generated = await actResponse('/quiz', 'POST', () => quiz().getByRole('button', { name: '生成 Quiz', exact: true }).click());
+      const generated = await actResponse('/quiz', 'POST', () => quiz().getByRole('button', { name: '生成练习', exact: true }).click());
       record.quizId = generated.input.id; persist();
     } else await page.goto(url('view=quiz&quiz=' + record.quizId));
     if (!record.attemptId) {
@@ -252,6 +252,8 @@ export async function verifyManualLearning(h, { runtime, expect, pass, save, cal
     assert.equal((await attempt(saved.test.attemptId)).completed, true);
     await nav().getByRole('button', { name: '材料', exact: true }).click();
     if ((await pageData()).materials.some(item => item.id === saved.extraMaterialId)) {
+      await page.getByRole('button', { name: '预览 ' + extraTitle, exact: true }).click();
+      await page.getByText('原件详情', { exact: true }).click();
       await page.getByRole('button', { name: '删除材料 ' + extraTitle, exact: true }).click();
       const dialog = page.getByRole('dialog', { name: '删除「' + extraTitle + '」？', exact: true });
       await actResponse('/materials/' + saved.extraMaterialId, 'DELETE', () => dialog.getByRole('button', { name: '删除这份材料', exact: true }).click());

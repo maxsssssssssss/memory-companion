@@ -21,7 +21,8 @@ it("prioritizes existing pages and preserves an unfinished title across cancel a
 
 it("retains the page after a failed delete, and removes it only on confirmed success", async () => {
   vi.mocked(learningApi.deletePage).mockRejectedValueOnce(new LearningApiError(503,"learning_storage_unavailable")).mockResolvedValueOnce({deleted:true});
-  render(<LearningPages />);fireEvent.click(await screen.findByRole("button",{name:"删除学习页 统计学基础"}));
+  render(<LearningPages />);fireEvent.click(await screen.findByRole("button",{name:"管理学习页"}));
+  fireEvent.click(screen.getByRole("button",{name:"删除学习页 统计学基础"}));
   const dialog=within(screen.getByRole("dialog"));expect(dialog.getByText(/永久删除/)).toHaveTextContent("无法恢复");
   fireEvent.click(dialog.getByRole("button",{name:"删除学习页"}));await waitFor(()=>expect(dialog.getByRole("alert")).toBeVisible());
   expect(screen.getByRole("link",{name:/统计学基础/})).toBeInTheDocument();
@@ -49,7 +50,7 @@ it("creates from the empty account form once and opens the saved page", async ()
   fireEvent.submit(input.closest("form")!);expect(learningApi.create).toHaveBeenCalledTimes(1);
   expect(learningApi.create).toHaveBeenCalledWith(expect.any(String),"合成课程");
   resolve({page:{...page,title:"合成课程",revision:0,materials:[]}});
-  await waitFor(()=>expect(router.push).toHaveBeenCalledWith("/learning/p"));expect(input).toHaveValue("");
+  await waitFor(()=>expect(router.push).toHaveBeenCalledWith("/learning/p?view=materials"));expect(input).toHaveValue("");
 });
 
 it("keeps the title and submission identity when a failed create is retried", async () => {
@@ -59,7 +60,7 @@ it("keeps the title and submission identity when a failed create is retried", as
   fireEvent.change(input,{target:{value:"合成课程"}});fireEvent.click(screen.getByRole("button",{name:"创建学习页"}));
   await screen.findByText(/未能确认保存或读取结果/);expect(input).toHaveValue("合成课程");
   expect(screen.getByRole("button",{name:"创建学习页"})).toBeEnabled();expect(router.push).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button",{name:"创建学习页"}));await waitFor(()=>expect(router.push).toHaveBeenCalledWith("/learning/p"));
+  fireEvent.click(screen.getByRole("button",{name:"创建学习页"}));await waitFor(()=>expect(router.push).toHaveBeenCalledWith("/learning/p?view=materials"));
   expect(vi.mocked(learningApi.create).mock.calls[1]).toEqual(vi.mocked(learningApi.create).mock.calls[0]);
 });
 
@@ -70,4 +71,18 @@ it("releases the pending state when local request identity creation fails", asyn
   fireEvent.click(screen.getByRole("button",{name:"创建学习页"}));
   await screen.findByText(/未能确认保存或读取结果/);expect(screen.getByRole("button",{name:"创建学习页"})).toBeEnabled();
   expect(learningApi.create).not.toHaveBeenCalled();expect(router.push).not.toHaveBeenCalled();
+});
+
+it("uses server order once, and routes empty courses straight to their first material", async () => {
+  const courses = Array.from({ length: 5 }, (_, index) => ({ ...page, id: String(index), title: index === 4 ? "关于叙述与观察的课程".repeat(8) : `课程 ${index + 1}`, materialCount: index }));
+  vi.mocked(learningApi.list).mockResolvedValueOnce({pages:courses});
+  render(<LearningPages />);
+  const shelf = await screen.findByRole("region", {name:"已保存的学习页"});
+  const links = await within(shelf).findAllByRole("link");
+  expect(links).toHaveLength(courses.length);
+  expect(links[0]).toHaveAccessibleName(/添加第一份材料/);
+  for (const [index, course] of courses.entries()) {
+    expect(links[index]).toHaveAttribute("href", `/learning/${course.id}${index ? "" : "?view=materials"}`);
+    expect(within(links[index]).getByRole("heading")).toHaveTextContent(course.title);
+  }
 });

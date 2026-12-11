@@ -5,10 +5,22 @@ import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist";
 import type { LearningMaterial } from "@/lib/domain/learning";
 import { LearningApiError, learningErrorMessage, learningPdfResponse, LEARNING_INVALIDATION_CHANNEL } from "@/lib/client/learning-api";
 import styles from "./learning.module.css";
+import book from "./learning-library.module.css";
 
 const EMPTY_REGIONS:Array<{physicalPage:number;box:[number,number,number,number]}>=[];
-export default function LearningPdfViewer({ pageId, material, initialPage, regions=EMPTY_REGIONS }: { pageId: string; material: LearningMaterial; initialPage?:number; regions?:Array<{physicalPage:number;box:[number,number,number,number]}> }) {
+// The same pending interval spans the PDF engine, authorized bytes and first paint.
+function PdfOpeningStatus() {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(true), 350);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return <div className={book.paperStatus} role="status">{visible ? "正在打开原件…" : null}</div>;
+}
+
+export default function LearningPdfViewer({ pageId, material, initialPage, regions=EMPTY_REGIONS, onPaperPage }: { pageId: string; material: LearningMaterial; initialPage?:number; regions?:Array<{physicalPage:number;box:[number,number,number,number]}>; onPaperPage?: (page: number) => void }) {
   const metadata = material.pdf!;
+  const inline = Boolean(onPaperPage);
   const [document, setDocument] = useState<PDFDocumentProxy | null>(null);
   const [physicalPage, setPhysicalPage] = useState(() => {
     const value = initialPage ?? (Number(new URLSearchParams(window.location.search).get("pdfPage")) || 1);
@@ -25,12 +37,12 @@ export default function LearningPdfViewer({ pageId, material, initialPage, regio
   const measuredWidth = useRef(800);
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
-      const next = Math.max(200, entry.contentRect.width - 24);
+      const next = Math.max(1, entry.contentRect.width - (inline ? 0 : 24));
       if (next !== measuredWidth.current) { measuredWidth.current = next; setReady(false); setWidth(next); }
     });
     if (viewport.current) observer.observe(viewport.current);
     return () => observer.disconnect();
-  }, []);
+  }, [inline]);
   useEffect(() => {
     const visibility = () => { setHidden(window.document.hidden); if (!window.document.hidden) setEpoch((value) => value + 1); };
     const hide = () => setHidden(true);
@@ -86,6 +98,7 @@ export default function LearningPdfViewer({ pageId, material, initialPage, regio
       const rendering = page.render({ canvas: target, viewport: view, transform: [ratio, 0, 0, ratio, 0, 0], annotationMode: 1 });
       cancel = () => rendering.cancel();
       await rendering.promise;
+      if (controller.signal.aborted) return;
       const ctx=target.getContext("2d");
       if(ctx){ctx.strokeStyle="#c45316";ctx.fillStyle="rgba(255,160,30,0.16)";ctx.lineWidth=2*ratio;
         for(const region of regions.filter(r=>r.physicalPage===physicalPage)){const [x0,y0,x1,y1]=region.box;ctx.fillRect(x0*target.width,y0*target.height,(x1-x0)*target.width,(y1-y0)*target.height);ctx.strokeRect(x0*target.width,y0*target.height,(x1-x0)*target.width,(y1-y0)*target.height);}}
@@ -94,7 +107,7 @@ export default function LearningPdfViewer({ pageId, material, initialPage, regio
     })().catch((reason) => {
       if (!controller.signal.aborted) {
         setReady(false);
-        if (reason instanceof LearningApiError && [401, 404, 410].includes(reason.status)) { void document.loadingTask.destroy(); setDocument(null); }
+        if (reason instanceof LearningApiError && [401, 403, 404, 410].includes(reason.status)) { void document.loadingTask.destroy(); setDocument(null); }
         setError(reason instanceof LearningApiError ? learningErrorMessage(reason) : "这一页暂时无法显示。原件仍已保存，可换页或重新打开；没有补猜页面内容。");
       }
     });
@@ -104,10 +117,30 @@ export default function LearningPdfViewer({ pageId, material, initialPage, regio
   const jump = (number: number) => {
     if (!Number.isInteger(number) || number < 1 || number > metadata.pageCount) return;
     if (number !== physicalPage) { setReady(false); setPhysicalPage(number); }
+    if (onPaperPage) { onPaperPage(number); return; }
     const url = new URL(window.location.href); url.searchParams.set("material", material.id);
     url.searchParams.set("pdfPage", String(number)); url.searchParams.delete("paragraph");
     window.history.replaceState(window.history.state, "", url);
   };
+  const pageCanvas = <div ref={viewport} className={inline ? book.canvasWindow : styles.pdfViewport}>
+    <canvas ref={canvas} role="img" aria-label={`PDF 原页：${material.filename}，物理页 ${physicalPage}`} data-physical-page={physicalPage} data-ready={ready} style={{ visibility: ready && !hidden && !error ? "visible" : "hidden" }} />
+  </div>;
+  if (inline) return <div className={book.pdfPaper}>
+    {pageCanvas}
+    {error ? <div className={book.paperStatus} role="alert">{error}
+      <button type="button" onClick={() => setEpoch(value => value + 1)}>重新读取原件</button>
+    </div> : hidden ? <div className={book.paperStatus} role="status">返回后会重新检查原件访问权限。</div>
+      : !ready ? <PdfOpeningStatus /> : null}
+    <div className={book.folio}>
+      <label className={book.zoomMenu}><span className={styles.srOnly}>原页缩放</span><select aria-label="原页缩放" value={zoom} onChange={event => { setReady(false); setZoom(Number(event.target.value)); }}>
+        <option value={1}>适合宽度</option><option value={1.5}>150%</option><option value={2}>200%</option>
+      </select></label>
+      <button className={book.quickZoom} type="button" onClick={() => { setReady(false); setZoom(zoom === 1 ? 2 : 1); }}>{zoom === 1 ? "放大原页" : "适合宽度"}</button>
+      <button type="button" aria-label="上一物理页" disabled={physicalPage <= 1} onClick={() => jump(physicalPage - 1)}>‹</button>
+      <span aria-label={`物理页 ${physicalPage}，共 ${metadata.pageCount} 页`}>{physicalPage} / {metadata.pageCount}</span>
+      <button type="button" aria-label="下一物理页" disabled={physicalPage >= metadata.pageCount} onClick={() => jump(physicalPage + 1)}>›</button>
+    </div>
+  </div>;
   return <div>
     <h3>{material.filename}</h3>
     <p className={styles.muted}>原件已保存 · {metadata.pageCount} 个物理页。可按原文件页序查看。</p>
@@ -126,8 +159,6 @@ export default function LearningPdfViewer({ pageId, material, initialPage, regio
     <p className={styles.muted}>物理页从 PDF 第一页开始计数，与纸面印刷页码可能不同。橙色框标记解析来源区域，不表示内容已核实。</p>
     {error ? <p role="alert" className={styles.error}>{error} <button type="button" onClick={() => setEpoch((value) => value + 1)}>重新读取原件</button></p>
       : <p role="status">{ready ? `原页可查看 · 第 ${physicalPage} / ${metadata.pageCount} 个物理页` : hidden ? "返回页面时会重新检查原件访问权限。" : "正在读取原页…"}</p>}
-    <div ref={viewport} className={styles.pdfViewport}>
-      <canvas ref={canvas} role="img" aria-label={`PDF 原页：${material.filename}，物理页 ${physicalPage}`} data-physical-page={physicalPage} data-ready={ready} style={{ visibility: ready && !hidden && !error ? "visible" : "hidden" }} />
-    </div>
+    {pageCanvas}
   </div>;
 }

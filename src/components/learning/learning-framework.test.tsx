@@ -21,6 +21,25 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("framework reader and editor (explicit mock data)", () => {
+  it("returns focus to the note trigger after the saved revision finishes loading", async () => {
+    mount();
+    const trigger = await screen.findByRole("button", { name: "记笔记" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    fireEvent.change(screen.getByRole("textbox", { name: "个人笔记" }), { target: { value: "已改笔记" } });
+    const submit = screen.getByRole("button", { name: "保存修改" });
+    vi.mocked(learningApi.editFramework).mockResolvedValue({ framework: view });
+    let finishRead!: () => void;
+    vi.mocked(learningApi.framework).mockImplementationOnce(() => new Promise(resolve => {
+      finishRead = () => resolve({ framework: view });
+    }));
+    submit.focus();
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit).not.toBeInTheDocument());
+    expect(trigger).toBeDisabled();
+    finishRead();
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
   it("omits retired coverage sentences from saved overviews even after expansion without rewriting notes or stored data", async () => {
     const overview = "[合成] 三角形面积是底乘高除以二。本次未覆盖全文；内容未核实。其他关系保持原样。";
     view.runs = [{ id: "run", status: "completed", materialIds: ["material"], createdAt: "", deadline: 0, failure: null, overview }];

@@ -100,7 +100,8 @@ describe("optional account/page-scoped reading preferences", () => {
     expect(() => saveLearningReadingState(key, { mapOpen: false })).not.toThrow();
     expect(() => clearLearningReadingState(key)).not.toThrow();
     render(<Reader />); flushFrames(); expect(screen.getByTestId("current-chapter")).toHaveTextContent(chapters[0].id);
-    fireEvent.click(screen.getByText("切换导图")); expect(document.getElementById("synthetic-map")).not.toHaveAttribute("open");
+    expect(document.getElementById("synthetic-map")).not.toHaveAttribute("open");
+    fireEvent.click(screen.getByText("切换导图")); expect(document.getElementById("synthetic-map")).toHaveAttribute("open");
   });
 
   it("clears a deleted page preference and prevents an unmount's late write from resurrecting it", () => {
@@ -121,12 +122,34 @@ describe("reading position hook with synthetic scroll geometry", () => {
     expect(document.getElementById("synthetic-map")).not.toHaveAttribute("open");
   });
 
-  it("prioritizes an external explicit chapter link over browser reading history", () => {
+  it("opens an explicit chapter link first, then restores the new reading position on refresh", () => {
     saveLearningReadingState(key, { position: { chapterId: chapters[0].id, nodeId: chapters[0].nodes[0].id, offset: 90 } });
     window.history.replaceState(null, "", `?chapter=${chapters[1].id}`);
-    render(<Reader />); flushFrames();
+    const ui = render(<Reader />); flushFrames();
     expect(screen.getByTestId("current-chapter")).toHaveTextContent(chapters[1].id);
     expect(scrollTo).toHaveBeenLastCalledWith({ top: 1200, behavior: "instant" });
+
+    persistScroll(1375);
+    ui.unmount();
+    scrollY = 0;
+    render(<Reader />); flushFrames();
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 1375, behavior: "instant" });
+  });
+
+  it("preserves the resumed chapter when a citation returns to the bookshelf entry", () => {
+    saveLearningReadingState(key, { position: { chapterId: chapters[1].id, nodeId: chapters[1].nodes[0].id, offset: 34 } });
+    render(<Reader />); flushFrames();
+    const readerEntry = window.location.href;
+    const sourceEntry = new URL(readerEntry);
+    sourceEntry.searchParams.set("material", "synthetic-material");
+    window.history.pushState(window.history.state, "", sourceEntry);
+    persistScroll(2500);
+    expect(readLearningReadingState(key).position?.offset).toBe(34);
+    scrollY = 1334;
+    window.history.replaceState(window.history.state, "", readerEntry);
+    fireEvent.popState(window);
+    expect(screen.getByTestId("current-chapter")).toHaveTextContent(chapters[1].id);
+    expect(scrollY).toBe(1334);
   });
 
   it("restores an own-reader refresh URL without losing the deeper node offset", () => {
@@ -202,6 +225,26 @@ describe("reading position hook with synthetic scroll geometry", () => {
     expect(readLearningReadingState(key).position).toEqual(saved);
     ui.rerender(<Reader active />); flushFrames();
     expect(scrollTo).toHaveBeenLastCalledWith({ top: 575, behavior: "instant" });
+  });
+
+  it("saves and restores the scroll offset with the materials dialog mounted but hidden", () => {
+    const scene = <>
+      <Reader />
+      <div hidden><section role="dialog" aria-label="材料与进度" /></div>
+    </>;
+    const ui = render(scene);
+    flushFrames();
+    fireEvent.click(screen.getByRole("button", { name: `选择 ${chapters[1].id}` }));
+    persistScroll(1375);
+    expect(readLearningReadingState(key).position).toEqual({
+      chapterId: chapters[1].id, nodeId: chapters[1].nodes[0].id, offset: 75
+    });
+
+    ui.unmount();
+    scrollY = 0;
+    render(scene);
+    flushFrames();
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 1375, behavior: "instant" });
   });
 
   it("preserves map position and folded state across a normal unmount/remount", () => {
