@@ -83,7 +83,9 @@ async function logoutAndUnmount(strict = false) {
   await screen.findByText("内容 account_A");
   fireEvent.click(screen.getByRole("button", { name: "账号菜单，当前账号合成 A" }));
   fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
-  await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/date-companion?returnTo=%2Freflection"));
+  // Explicit logout ends the current navigation intent. The anonymous
+  // remount below must still preserve the exact legitimate deep link.
+  await waitFor(() => expect(navigation.replace.mock.calls).toEqual([["/date-companion"]]));
   expect(screen.queryByText("内容 account_A")).not.toBeInTheDocument();
   view.unmount();
   navigation.replace.mockClear();

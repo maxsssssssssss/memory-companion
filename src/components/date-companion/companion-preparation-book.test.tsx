@@ -1,9 +1,10 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptyDateCompanionViewModel } from "@/lib/domain/date-companion";
 import type { DateCompanionSessionValue } from "@/lib/client/date-companion-session";
 import type { FormalNotebookAdapter } from "@/lib/client/date-companion-notebook";
 import type { PreviewSnapshot } from "./prepare-notebook/model";
+import * as editorLoader from "./prepare-notebook/load-editor";
 import { CompanionPreparationBook, PreparationRestoring } from "./companion-preparation-book";
 
 const harness = vi.hoisted(() => ({ adapters: [] as FormalNotebookAdapter[], initialIds: [] as Array<string | null | undefined>, firstRelationship: false, catalogPending: null as Promise<void> | null }));
@@ -47,6 +48,24 @@ function session(): DateCompanionSessionValue {
 afterEach(() => { cleanup(); harness.adapters.length = 0; harness.initialIds.length = 0; harness.firstRelationship = false; harness.catalogPending = null; window.history.replaceState({}, "", "/"); });
 
 describe("restoring a formal preparation", () => {
+  it("retries a failed editor download without replaying the discussion read", async () => {
+    const load = vi.spyOn(editorLoader, "loadPreparationEditor").mockRejectedValueOnce(new Error("Chunk unavailable"));
+    try {
+      const bound = { ...session(), memoryBridgeState: { status: "ready", mapping: null } } as DateCompanionSessionValue;
+      render(<CompanionPreparationBook session={bound} initialDiscussionId="history-id" />);
+      expect(await screen.findByRole("alert")).toHaveTextContent("准备手帐未能加载");
+      expect(screen.queryByTestId("notebook")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
+      expect(await screen.findByTestId("notebook")).toHaveAttribute("data-identity", "unmapped");
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(harness.adapters).toHaveLength(1);
+      expect(harness.adapters[0].load).toHaveBeenCalledTimes(1);
+      expect(harness.adapters[0].openDiscussion).not.toHaveBeenCalled();
+    } finally {
+      load.mockRestore();
+    }
+  });
+
   it("only draws inert contents for the first read of an existing discussion", () => {
     const { container, rerender } = render(<PreparationRestoring />);
     const status = screen.getByRole("status");

@@ -7,6 +7,7 @@ import {
   authenticateUser,
   createAuthenticatedSession,
   createUser,
+  deleteSessionForRequest,
   getAuthenticatedUser,
   getUserDataRootDir,
   getUserScopedStore,
@@ -58,6 +59,32 @@ describe("auth session", () => {
     expect(cookie).toContain("HttpOnly");
     expect(cookie).toContain("SameSite=Lax");
     await expect(getAuthenticatedUser(request, store)).resolves.toEqual(expect.objectContaining({ id: user.id }));
+  });
+
+  it("matches a single login, even when another session belongs to the same account", async () => {
+    const user = await createUser({ email: "owner@example.test", password: "test-only-123" }, store);
+    async function login() {
+      const session = await createAuthenticatedSession(user.id, store);
+      const request = new Request("http://localhost/api/auth/me", {
+        headers: { cookie: SESSION_COOKIE_NAME + "=" + session.token }
+      });
+      let revision = "";
+      await getAuthenticatedUser(request, store, value => { revision = value; });
+      expect(revision).toHaveLength(64);
+      expect(revision).not.toContain(session.id);
+      return { request, revision };
+    }
+    const first = await login(), second = await login();
+    expect(await deleteSessionForRequest(second.request, store, first.revision)).toBe("replaced");
+    expect(await deleteSessionForRequest(first.request, store, first.revision)).toBe("revoked");
+    expect(await deleteSessionForRequest(first.request, store, first.revision)).toBe("expired");
+    expect(await getAuthenticatedUser(first.request, store)).toBeNull();
+    expect(await getAuthenticatedUser(second.request, store)).toEqual(user);
+    const race = await login();
+    const results = await Promise.all(Array.from({ length: 4 }, () =>
+      deleteSessionForRequest(race.request, store, race.revision)));
+    expect(results.sort()).toEqual(["expired", "expired", "expired", "revoked"]);
+    expect(await getAuthenticatedUser(second.request, store)).toEqual(user);
   });
 
   it("uses a separate data root and store for each user", async () => {

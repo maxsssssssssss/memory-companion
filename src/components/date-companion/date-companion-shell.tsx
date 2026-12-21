@@ -1,5 +1,6 @@
 "use client";
 
+import { useInitialEntryRead, useLetterIdentity } from "@/components/product-system/entry-navigation";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -36,6 +37,7 @@ import { BookRecapDetailReading, bookMeetingTitle } from "./book-recap";
 import { bookHomeReading, keepBookHomeReadingFor } from "./book-home-reading-state";
 import { CompanionLogin, type CompanionAuthMode } from "./companion-login";
 import { CompanionMasthead } from "./companion-masthead";
+import { onPreparationClick } from "./prepare-notebook/load-editor";
 import { CompanionPersonEdition, PersonEditionReading } from "./companion-person-edition";
 import { confirmedDirectory, currentScrapbookPerson } from "./companion-person-scrapbook-model";
 import { usePersonBookEntryCapture } from "./person-book-entrance";
@@ -264,6 +266,8 @@ function DateCompanionShellContent({
   usePersonBookEntryCapture(homeReadingScope);
   useEffect(() => keepBookHomeReadingFor(homeReadingScope), [homeReadingScope]);
   const homeScreen = props.entry === "companion" && props.screen === "home";
+  useInitialEntryRead(homeScreen && (auth.status === "checking" || (auth.status === "authenticated"
+    && (session.relationshipState.status === "idle" || session.relationshipState.status === "loading"))));
   const personScreen = props.entry === "companion" && (props.screen === "people" || props.screen === "person");
   const recapScreen = props.entry === "companion" && props.screen === "recap";
   const personSection = searchParams?.get("section") ?? null;
@@ -271,6 +275,9 @@ function DateCompanionShellContent({
   const historyDetailId = lastSaved?.interaction.detailLoaded === false ? lastSaved.interaction.relationshipInteractionId : undefined;
   const historyRead = historyDetailId && (session.detailReadState.status === "loading" || session.detailReadState.status === "error")
     && session.detailReadState.interactionId === historyDetailId ? session.detailReadState : null;
+  const unavailable = session.relationshipState.status === "error" || session.relationshipState.status === "absent"
+    || historyRead?.status === "error";
+  useLetterIdentity(!homeScreen || auth.status === "checking" ? undefined : unavailable ? null : scopeAccount ?? null);
   useEffect(() => {
     if (homeScreen && historyDetailId && session.relationshipState.status === "ready") void session.readSavedMeeting(historyDetailId);
   }, [homeScreen, historyDetailId, session.readSavedMeeting, session.relationshipState.status]);
@@ -680,13 +687,13 @@ function DateCompanionShellContent({
       dailyReflectionEnabled={props.dailyReflectionEnabled ?? false}
     />}
     accountMenu={<ProductAccountMenu
+      accountId={auth.user.id}
       paperMotion
       onLogout={async () => {
         signingOut.current = true;
         try { await session.logout(); }
         catch (error) { signingOut.current = false; throw error; }
         clearQaDrafts(auth.user.id);
-        clearFormalNotebookDraftsForAccount(auth.user.id);
         router.replace("/date-companion");
       }}
       userLabel={auth.user.name?.trim() || auth.user.email}
@@ -694,6 +701,7 @@ function DateCompanionShellContent({
     LinkComponent={Link}
     tabs={primaryDateCompanionScreens.map(candidate => ({
       label: SCREEN_LABELS[candidate],
+      onClick: candidate === "prepare" ? onPreparationClick : undefined,
       active: screen === candidate || candidate === "people" && screen === "person",
       // Resolve the known book before navigating: /people → /people/id mounts
       // two catch-all pages and can replace already readable papers with loading.

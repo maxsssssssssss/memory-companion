@@ -73,6 +73,9 @@
 /* Adaptation: real content height, 280/200ms, a folding paper edge rather than moving/scaling form text. */
 .uploadFold { position: relative; display: grid; grid-template-rows: 0fr; visibility: hidden; }
 .uploadFold[data-open="true"] { grid-template-rows: 1fr; visibility: visible; }
+/* Keep the native inputs and selected file mounted. The resting fold is
+   already zero-height. Never suppress layout during either moving phase. */
+.uploadFold[data-open="false"][data-fold-motion="static"] .uploadClip { display: none; }
 .uploadClip { min-height: 0; overflow: hidden; }
 .uploadFold::after {
   content: ""; position: absolute; z-index: 1; inset-inline: 0; bottom: 0; height: 16px;

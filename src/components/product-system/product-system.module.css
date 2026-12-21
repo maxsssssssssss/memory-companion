@@ -3,10 +3,14 @@
 .globalEntry {
   min-height: 100svh;
   padding: 0 max(24px, env(safe-area-inset-right)) 64px max(24px, env(safe-area-inset-left));
-  background: #fffefa;
-  color: var(--db-text);
+  --entry-width: var(--db-workspace-width);
+  --entry-display: "Songti SC", "Noto Serif SC", "STZhongsong", "STSong", "SimSun", serif;
+  background: #faf9f5;
+  color: #262520;
   font-family: var(--db-font-ui);
 }
+/* Keep the site's fixed grain off the entry's glass and type. */
+:global(body):has(.globalEntry)::before { content: none; }
 .globalEntry a { color: inherit; text-decoration: none; }
 .globalEntry a,
 .globalEntry button,
@@ -41,71 +45,181 @@
 }
 .globalWordmark b { font-family: var(--db-font-display); font-size: 16px; font-weight: 620; }
 .globalWordmark > span { background: var(--db-text); }
-.globalEntryIntro { width: min(100%, var(--db-workspace-width)); margin: 0 auto; padding: clamp(64px, 10vh, 104px) 0 32px; }
 .globalEntryStatus { width: min(100%, 560px); margin: 0 auto; padding-top: clamp(80px, 18vh, 180px); }
 .globalEntryStatus button { min-height: var(--db-touch-target); padding: 0 15px; border: 1px solid var(--db-border-strong); border-radius: var(--db-radius-control); background: var(--db-surface); color: var(--db-accent); cursor: pointer; font: 700 12px/1 var(--db-font-ui); }
-.globalEntryIntro h1 { max-width: 760px; margin: 0; font-family: var(--db-font-display); font-size: clamp(42px, 5vw, 62px); font-weight: 570; letter-spacing: -.045em; line-height: 1.12; text-wrap: balance; }
-.globalEntryIntro p { margin: 16px 0 0; color: var(--db-text-secondary); font-size: 15px; line-height: 1.7; }
-.continueLast { display: inline-flex; align-items: center; min-height: 44px; margin-top: 16px; color: var(--db-text); text-underline-offset: 4px; }
-@media (max-width: 700px) {
-  .globalEntry .globalEntryIntro { padding: 28px 0 20px; }
-  .globalEntry .globalEntryIntro h1 { font-size: 32px; }
-  .globalEntry .globalEntryIntro p { display: none; }
-  .globalEntry .globalProductGrid { gap: 12px; }
-  .globalEntry .globalProductCard, .globalEntry .globalProductUnavailable { min-height: 0; padding: 16px 20px; gap: 8px; grid-template-columns: 38px minmax(0, 1fr); grid-template-rows: auto auto; }
-  .globalEntry .globalProductCard > div, .globalEntry .globalProductUnavailable > div { grid-row: 1; grid-column: 1; }
-  .globalEntry .globalProductCard h2, .globalEntry .globalProductUnavailable h2 { grid-row: 1; grid-column: 2; margin: 0; font-size: 25px; align-self: center; }
-  .globalEntry .globalProductCard p, .globalEntry .globalProductUnavailable p { grid-column: 1 / -1; line-height: 1.65; }
-  .globalEntry .globalProductCard > b { position: absolute; inset: 16px 16px auto auto; min-height: 38px; margin: 0; font-size: 12px; }
-  .globalEntry .globalProductCard > div > small { position: absolute; right: 20px; bottom: 8px; }
-  .globalEntry .globalProductCard:has(small) { padding-bottom: 28px; }
+.globalEntryIntro, .globalProductGrid {
+  width: min(100%, var(--entry-width));
+  margin-inline: auto;
+  font-family: var(--entry-display);
+  font-synthesis: none;
 }
-.globalProductGrid { display: grid; width: min(100%, var(--db-workspace-width)); grid-template-columns: repeat(4, minmax(0, 1fr)); margin-inline: auto; gap: 18px; }
-/* Match each product's current theme without changing shared shell tokens. */
-.globalProductGrid > [data-product="date_companion"] { --entry-accent: #5a4240; --entry-soft: #f0e5e1; }
-.globalProductGrid > [data-product="daily_reflection"] { --entry-accent: #315945; --entry-soft: #e4ece4; }
-.globalProductGrid > [data-product="office_review"] { --entry-accent: #0f6cbd; --entry-soft: #ebf3fc; }
-.globalProductGrid > [data-product="learning_organizer"] { --entry-accent: #90651c; --entry-soft: #f4ebd6; --db-text-muted: #716756; }
-.globalProductGrid > [data-product="learning_organizer"]:is(:hover, :focus-visible) { --entry-accent: #765216; }
-.globalProductGrid > [data-product] { padding-inline: clamp(20px, 2vw, 28px); }
-@media (min-width: 701px) and (max-width: 1050px) {
-  .globalProductGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.globalEntryIntro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  padding-block: clamp(60px, 22svh - 38px, 180px) clamp(42px, 7svh, 68px);
 }
-.globalProductCard,
-.globalProductUnavailable {
-  position: relative;
+.globalEntryIntro h1 {
+  margin: 0;
+  font: 400 clamp(3.25rem, 4.3vw, 3.5rem)/1.2 var(--entry-display);
+  letter-spacing: .01em;
+  text-wrap: balance;
+}
+.continueLast {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-height: var(--db-touch-target);
+  column-gap: .5em;
+  font-size: 1.18rem;
+  text-underline-offset: 5px;
+}
+.continueLast span { display: inline-flex; align-items: center; gap: .4em; }
+.continueLast .entryArrow { width: .93em; flex: none; }
+.globalProductGrid {
+  --entry-height: 334px;
   display: grid;
-  min-width: 0;
-  min-height: 320px;
-  grid-template-rows: auto auto 1fr auto;
-  align-content: start;
-  padding: clamp(24px, 3vw, 36px);
-  gap: 17px;
-  border: 1px solid color-mix(in srgb, var(--entry-accent) 24%, #fffefa);
-  border-radius: var(--db-radius-surface);
-  background: color-mix(in srgb, var(--entry-soft) 45%, #fffefa);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 18px;
 }
-.globalProductCard > div,
-.globalProductUnavailable > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.globalProductCard > div > span,
-.globalProductUnavailable > div > span { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 12px; background: var(--entry-soft); color: var(--entry-accent); font-weight: 760; }
-.globalProductCard > div > small,
-.globalProductUnavailable small { color: var(--db-text-muted); font-size: 11px; font-weight: 700; }
-.globalProductCard h2,
-.globalProductUnavailable h2 { margin: 10px 0 0; color: var(--entry-accent); font-family: var(--db-font-display); font-size: clamp(28px, 3vw, 38px); font-weight: 580; letter-spacing: -.035em; }
-.globalProductCard p,
-.globalProductUnavailable p { max-width: 500px; margin: 0; color: var(--db-text-secondary); font-size: 14px; line-height: 1.7; }
-.globalProductCard > b { display: inline-flex; min-height: var(--db-touch-target); align-items: center; align-self: end; justify-self: start; margin-top: 12px; gap: 10px; color: var(--entry-accent); font-size: 13px; }
-.globalProductCard:hover,
-.globalProductCard:focus-visible { border-color: var(--entry-accent); background: var(--entry-soft); }
+/* Keep native tap feedback everywhere except these four material links. */
+a.globalProductCard { -webkit-tap-highlight-color: transparent; }
+
+.entryRoute:not([hidden]) { display: contents; }
+.entryProgress {
+  display: none;
+  position: fixed;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--db-focus);
+  pointer-events: none;
+  animation: revealEntryProgress 0s 240ms both;
+}
+/* An accepted link removes the account immediately, even when the next
+   route bundle is still in flight. Keep this same animation across commits. */
+:global([data-entry-pending]) ~ .entryProgress,
+:where(.entryRoute:has([data-account-contour], [data-entry-pending])) + .entryProgress { display: block; }
+@keyframes revealEntryProgress {
+  from { visibility: hidden; }
+  to { visibility: visible; }
+}
+
+.globalProductCard {
+  --inset: 12%;
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  min-width: 0;
+  min-height: var(--entry-height);
+  border-radius: 16px;
+}
+.globalProductCard[data-product="date_companion"] { --entry-ink: #90483d; --entry-body: #473934; }
+.globalProductCard[data-product="daily_reflection"] { --entry-ink: #126235; --entry-body: #273e30; border-radius: 26px; }
+.globalProductCard[data-product="office_review"] { --entry-ink: #154d78; --entry-body: #2d3944; }
+.globalProductCard[data-product="learning_organizer"] { --entry-ink: #fff7ea; --entry-body: #fff2e2; --inset: 16%; }
+.entryCopy {
+  padding: calc(var(--entry-height) * .314) 8% max(4.75rem, 27cqi) var(--inset);
+}
+.entryCopy h2 {
+  margin: 0;
+  color: var(--entry-ink);
+  font: 400 clamp(1.35rem, 14.25cqi, 2.45rem)/1.26 var(--entry-display);
+  letter-spacing: .04em;
+  text-wrap: balance;
+}
+.entryCopy p {
+  margin: clamp(.625rem, 6.6cqi, 1.125rem) 0 0;
+  color: var(--entry-body);
+  font-size: clamp(.875rem, 8.3cqi, 1.2rem);
+  letter-spacing: .02em;
+  line-height: 1.52;
+  text-wrap: balance;
+}
+.globalProductCard[data-product="learning_organizer"] .entryCopy {
+  text-shadow: 0 1px 1px #26121ede, 0 -1px #491e3280;
+}
+.globalProductCard :is(.entryArrow, small) {
+  position: absolute;
+  right: 11%;
+  bottom: 11.5%;
+  color: var(--entry-ink);
+}
+.globalProductCard .entryArrow { width: clamp(1.28rem, 10.4cqi, 1.8rem); }
+.entryArrow { display: block; pointer-events: none; }
+.globalProductCard[aria-disabled="true"] > [aria-hidden] { filter: saturate(.5); }
+.globalProductCard small { font: 500 .875rem/1.45 var(--db-font-ui); }
+.globalEntry .continueLast:active .entryArrow,
+.globalProductCard[data-pressed] .entryArrow { opacity: .58; }
+@media (hover: hover) {
+  .globalEntry .continueLast:hover,
+  .globalEntry .continueLast:hover span { text-decoration: underline; }
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  .continueLast .entryArrow { transition: transform 160ms ease-out; }
+  .continueLast:hover .entryArrow { transform: translateX(3px); }
+  .continueLast:active .entryArrow { transform: translateX(1px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .globalProductCard[data-motion] .entryArrow { transition: transform 175ms cubic-bezier(.22,.75,.25,1); }
+  .globalProductCard[data-engaged] .entryArrow { transform: translateX(3px); }
+  .globalProductCard[data-pressed] .entryArrow { transform: translateX(1px); transition-duration: 70ms; }
+}
+@media (max-width: 65.625em) {
+  .globalEntry { --entry-width: 670px; }
+  .globalEntryIntro { padding-block: clamp(24px, 14svh - 78px, 64px) clamp(32px, 5svh, 50px); }
+  .globalEntryIntro h1 { font-size: clamp(2.125rem, 5.85vw, 3rem); }
+  .continueLast { font-size: 1.0625rem; }
+  .globalProductGrid {
+    --entry-height: clamp(210px, 52vw, min(340px, max(265px, 35svh)));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 22px;
+  }
+}
+@media (max-width: 43.75em) {
+  .globalEntryIntro { padding-block: clamp(28px, 6svh, 56px) clamp(28px, 4svh, 42px); }
+  .globalProductGrid { gap: 18px 14px; }
+  .globalEntry { padding-bottom: max(32px, env(safe-area-inset-bottom)); }
+  .continueLast { font-size: 1rem; }
+  .entryCopy { padding-bottom: 4rem; }
+}
+@media (max-width: 32em) {
+  .globalEntryIntro { flex-direction: column; align-items: flex-start; padding-block: clamp(24px, 10svh - 30px, 55px) 28px; }
+  .globalEntry { padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+  .globalProductGrid { --entry-height: clamp(190px, 59vw, 282px); gap: 16px 12px; }
+  .globalProductCard { --inset: 10%; }
+  .entryCopy { padding-top: calc(var(--entry-height) * .29); padding-right: 8%; }
+  .entryCopy p { letter-spacing: normal; }
+  .globalProductCard[data-product="learning_organizer"] .entryCopy { padding-right: 9%; }
+  .globalProductCard :is(.entryArrow, small) { bottom: 10%; }
+}
+@media (max-width: 18.99em) {
+  .globalEntryIntro h1 { font-size: clamp(1.45rem, 10vw, 2rem); }
+  .globalEntryHeader { gap: 8px; flex-wrap: wrap; }
+  .globalProductGrid { grid-template-columns: minmax(0, 1fr); --entry-height: 15rem; gap: 24px; }
+  .entryCopy { padding-bottom: 4.75rem; }
+}
+.globalEntry .globalProductCard:focus-visible { outline: none; }
+.globalProductCard:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  outline: 3px solid var(--db-focus);
+  outline-offset: 3px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+}
+.globalProductCard[data-product="date_companion"]:focus-visible::after { top: calc(-4.5% - 1px); }
+.globalProductCard[data-product="office_review"]:focus-visible::after { top: -7px; }
 .globalEntry a:focus-visible,
 .globalEntry button:focus-visible,
 .productSwitcherTrigger:focus-visible,
 .productSwitcher a:focus-visible,
 .accountTrigger:focus-visible,
 .accountMenu button:focus-visible { outline: 3px solid var(--db-focus); outline-offset: 3px; }
-.globalEntry .globalProductCard:focus-visible { outline-color: var(--entry-accent); }
-.globalProductUnavailable { opacity: .76; }
 
 .productSwitcher,
 .productSwitcher * { box-sizing: border-box; }
@@ -159,6 +273,7 @@
 .accountPopover,
 .accountPopover * { box-sizing: border-box; }
 .accountPopover { position: relative; z-index: var(--db-z-popover); flex: none; color: var(--db-text); font-family: var(--db-font-ui); }
+.accountContour,
 .accountTrigger {
   display: inline-flex;
   min-width: var(--db-touch-target);
@@ -174,6 +289,42 @@
   color: var(--db-text-secondary);
   cursor: pointer;
   font: inherit;
+}
+.accountContour {
+  justify-content: flex-start;
+  width: 98px;
+  max-width: min(250px, 45vw);
+  pointer-events: none;
+  cursor: default;
+}
+.accountContour::after {
+  content: "";
+  margin-inline: auto;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: -5px 0, 5px 0;
+  opacity: .58;
+}
+.continueLast[data-recent-contour] {
+  width: 12em;
+  max-width: 100%;
+  flex-wrap: nowrap;
+  pointer-events: none;
+  color: var(--db-text-secondary);
+}
+.continueLast[data-recent-contour]::before {
+  content: "";
+  flex: 1;
+  height: .26em;
+  background:
+    radial-gradient(circle at 62% 50%, currentColor 1.4px, transparent 1.6px),
+    linear-gradient(to right, currentColor 56%, transparent 56% 68%, currentColor 68%) center / 100% 1px no-repeat;
+  opacity: .55;
+}
+@media (max-width: 700px) {
+  .accountContour { max-width: 64px; }
 }
 .accountTrigger:hover { border-color: var(--db-border-strong); background: var(--db-surface); color: var(--db-text); }
 .accountInitial { display: grid; width: 34px; height: 34px; flex: none; place-items: center; border-radius: 11px; background: var(--db-surface-muted); color: var(--db-accent); font-size: 12px; font-weight: 800; }
@@ -258,15 +409,7 @@
   .globalEntry { padding-inline: max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-left)); }
   .globalEntryHeader { min-height: calc(64px + env(safe-area-inset-top)); }
   .accountTriggerLabel { display: none; }
-  .globalEntryIntro { padding: 52px 2px 24px; }
   .globalEntryStatus { padding-top: 72px; }
-  .globalEntryIntro h1 { font-size: 38px; }
-  .globalEntryIntro p { max-width: 300px; font-size: 13px; }
-  .globalProductGrid { grid-template-columns: 1fr; grid-auto-rows: 1fr; gap: 12px; }
-  .globalProductCard,
-  .globalProductUnavailable { min-height: 240px; padding: 23px 21px; gap: 12px; }
-  .globalProductCard h2,
-  .globalProductUnavailable h2 { font-size: 29px; }
   .productSwitcherMenu { position: fixed; top: calc(66px + env(safe-area-inset-top)); right: 12px; left: 12px; width: auto; }
   .productSwitcherTrigger b { max-width: 82px; }
   .accountMenu { position: fixed; top: calc(66px + env(safe-area-inset-top)); right: 12px; left: 12px; width: auto; }
@@ -275,4 +418,140 @@
   .reviewCompletion { align-items: stretch; flex-direction: column; padding: 14px; gap: 10px; border-radius: var(--db-radius-card); }
   .dialogBackdrop { align-items: end; padding: 12px; }
   .dialog { max-height: 86dvh; border-radius: 20px; }
+}
+
+/* The existing non-personal entry surface stays in place across the route
+   commit. Only the detached lens paints the shared circle during this time. */
+:global(html[data-dew-flight]) .globalEntry [data-dew="large"] { opacity: 0; }
+:global(html[data-dew-flight="wait"]) .globalEntry { pointer-events: none; }
+:global(html[data-dew-flight="wait"]) .globalProductCard[data-product="daily_reflection"] > div:first-child {
+  box-shadow: inset 0 0 0 1px #7eaa7938, inset 0 -1px 1px #fff,
+    0 1px 0 #379f54, 0 3px 3px -1px #38683350, 0 7px 10px -8px #66553550;
+}
+:global(html[data-dew-flight]) .globalEntry[data-lifting] {
+  position: fixed;
+  inset: var(--home-top, 0px) 0 0;
+  z-index: 30;
+  overflow: clip;
+  pointer-events: none;
+  background: #faf9f5;
+}
+:global(html[data-dew-flight="wait"]) .entryProgress { z-index: 31; }
+:global(html[data-dew-flight="in"]) .entryProgress { display: none; }
+:global(html[data-dew-flight="home"]) .globalEntry { background: transparent; }
+
+/* Keep the same measured canvas when the journal reserves a scrollbar.
+   Public materials are inert and never intercept the restored page. */
+.globalEntry[data-letter-surface] {
+  position: relative;
+  background: rgb(250 249 245 / var(--entry-paper, 1));
+}
+.globalEntry[data-letter-surface="public"] {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  z-index: 30;
+  overflow: clip;
+  pointer-events: none;
+}
+.globalEntry[data-letter-surface] :is(header, .globalEntryIntro, [data-product]:not([data-turning])) {
+  opacity: var(--entry-peers, 1);
+}
+.globalProductCard[data-turning] :is(.entryCopy, .entryArrow) {
+  opacity: var(--letter-ink, 1);
+}
+:global(html[data-letter-flight="wait"]) .entryProgress { z-index: 31; }
+:global(html[data-letter-flight="in"]) .entryProgress { display: none; }
+:global(html[data-letter-flight]:not([data-letter-flight="cancel"])) body:has(.globalEntry[data-letter-surface]) {
+  background-color: #f7f2ee;
+}
+:global(html[data-letter-flight]) .entryRoute [data-edition="book-home"] > :first-child,
+:global(html[data-letter-flight]) .entryRoute [data-book-home] > :first-child,
+:global(html[data-letter-flight]) .entryRoute [data-home-relations],
+:global(html[data-letter-flight]) .entryRoute [data-home-history] > * {
+  opacity: var(--journal-ink, 1);
+}
+:global(html[data-letter-flight]) .entryRoute [data-book-home] :has(> [data-home-history]) { opacity: var(--journal-leaf, 1); }
+:global(html[data-letter-flight]) .entryRoute [data-journal-opening] { pointer-events: none; }
+
+/* An archive turn keeps only the public folder above the live route. */
+.globalEntry[data-file-surface] {
+  position: relative;
+  background: rgb(250 249 245 / var(--file-ground));
+}
+.globalEntry[data-file-surface="public"] {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  overflow: clip;
+  pointer-events: none;
+  z-index: 30;
+}
+.globalEntry[data-file-surface] > header { opacity: var(--file-brand); }
+.globalEntry[data-file-surface] .globalEntryIntro { opacity: var(--file-header); }
+.globalEntry[data-file-surface] [data-product]:not([data-turning]) { opacity: var(--file-peers); }
+.globalEntry[data-file-surface] :is(.entryCopy, .entryArrow) { opacity: var(--file-ink); }
+.globalEntry[data-file-surface] [data-turning] { z-index: 1; }
+:global(html[data-archive-flight]) body:has(.globalEntry[data-file-surface]) { background-color: #f3f6fa; }
+:global(html[data-archive-flight="wait"]) .entryProgress { z-index: 31; }
+:global(html[data-archive-flight="in"]) .entryProgress { display: none; }
+.globalEntry[data-file-surface]::before {
+  content: "";
+  position: fixed;
+  left: var(--file-x);
+  top: var(--file-y);
+  width: var(--file-w, 0);
+  height: var(--file-h, 0);
+  box-sizing: border-box;
+  pointer-events: none;
+  background: linear-gradient(130deg, #dce5ee, #d1dde8);
+  border: 1px solid #afc0d0;
+  border-radius: 5px 9px 8px 8px;
+  box-shadow: 0 3px 6px -4px #687c92;
+  opacity: var(--file-backing, 0);
+}
+
+/* A public endpaper bridges the binding to the measured shelf or blank leaf. */
+.globalEntry[data-book-surface] {
+  position: relative;
+  background: rgb(250 249 245 / var(--binding-ground));
+}
+.globalEntry[data-book-surface="public"] {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  z-index: 30;
+  overflow: clip;
+  pointer-events: none;
+}
+.globalEntry[data-book-surface]::before {
+  content: "";
+  position: fixed;
+  pointer-events: none;
+  left: var(--binding-x, 0);
+  top: var(--binding-y, 0);
+  width: var(--binding-w, 0);
+  height: var(--binding-h, 0);
+  background: radial-gradient(ellipse closest-side, #fffbf3 25%, #f6eee49e 69%, transparent);
+  opacity: var(--binding-wash);
+  transform-origin: left top;
+  transform: var(--binding-spread, none);
+}
+.globalEntry[data-book-surface] > :is(header, .globalEntryIntro) { opacity: var(--binding-header); }
+.globalEntry[data-book-surface] [data-product]:not([data-turning]) { opacity: var(--binding-peers); }
+.globalEntry[data-book-surface] [data-turning] { z-index: 1; opacity: var(--binding-volume); }
+.globalEntry[data-book-surface] [data-turning] :is(.entryCopy, .entryArrow) { opacity: var(--binding-ink); }
+:global(html[data-book-flight]) body:has(.globalEntry[data-book-surface]) { background-color: #f8f7f3; }
+:global(html[data-book-flight="wait"]) .entryProgress { z-index: 31; }
+:global(html[data-book-flight="in"]) .entryProgress { display: none; }
+:global(html[data-book-flight="in"]) .entryRoute [data-learning-root] :is(header, nav) {
+  opacity: var(--binding-title, 0);
+}
+:global(html[data-book-flight="in"]) .entryRoute :is(form[data-book-shelf], [data-book-shelf] > li:first-child) {
+  opacity: var(--binding-shelf, 0);
+  pointer-events: var(--binding-hit, none);
+}
+:global(html[data-book-flight="in"]) .entryRoute [data-book-shelf] > li:not(:first-child) {
+  opacity: var(--binding-rest, 0);
+  pointer-events: var(--binding-secondary, none);
 }

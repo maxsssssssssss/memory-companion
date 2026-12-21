@@ -1,5 +1,6 @@
 "use client";
 
+import { LogoutFailure } from "./session-logout";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
 
@@ -2724,16 +2725,21 @@ export class DateCompanionSessionController {
 
   readonly logout = async (): Promise<void> => {
     this.authController?.abort();
-    this.cancelUploadWork();
-    this.cancelRelationshipWork();
-    this.cancelQa();
-    this.uploadRequestVersion += 1;
-    this.currentPayload = null;
-    this.relationshipView = null;
-    this.selectedRelationshipInteractionId = null;
-    this.activeUploadId = null;
+    const controller = new AbortController();
+    this.authController = controller;
     try {
-      await this.api.logout();
+      await this.api.logout(controller.signal);
+      if (this.disposed || this.authController !== controller || controller.signal.aborted) {
+        throw new LogoutFailure("superseded");
+      }
+      this.cancelUploadWork();
+      this.cancelRelationshipWork();
+      this.cancelQa();
+      this.uploadRequestVersion += 1;
+      this.currentPayload = null;
+      this.relationshipView = null;
+      this.selectedRelationshipInteractionId = null;
+      this.activeUploadId = null;
       this.setActiveUser(null);
       this.update({
         auth: { status: "anonymous" },
@@ -2750,28 +2756,8 @@ export class DateCompanionSessionController {
         memoryBridgeState: { status: "idle" },
         memoryMutationState: { status: "idle" }
       });
-    } catch (error) {
-      this.setActiveUser(null);
-      this.update({
-        auth: {
-          status: "error",
-          message: error instanceof DateCompanionApiError
-            ? error.message
-            : "暂时无法完成退出，请刷新后重试。"
-        },
-        viewModel: emptyDateCompanionViewModel(),
-        uploadState: { status: "idle" },
-        activeQaMode: "person",
-        currentQaState: { status: "idle" },
-        currentQaHistory: [],
-        qaState: { status: "idle" },
-        qaHistory: [],
-        relationshipState: { status: "idle" },
-        mutationState: { status: "idle" },
-        searchState: { status: "idle" },
-        memoryBridgeState: { status: "idle" },
-        memoryMutationState: { status: "idle" }
-      });
+    } finally {
+      if (this.authController === controller) this.authController = null;
     }
   };
 

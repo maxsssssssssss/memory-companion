@@ -86,3 +86,16 @@ it("uses server order once, and routes empty courses straight to their first mat
     expect(within(links[index]).getByRole("heading")).toHaveTextContent(course.title);
   }
 });
+
+it("keeps a secondary empty course label separate from the arrow used for icon-only positioning", async () => {
+  vi.mocked(learningApi.list).mockResolvedValueOnce({ pages: [
+    { ...page, id: "first", materialCount: 1 },
+    { ...page, id: "second", title: "自然观察手记", materialCount: 0 },
+  ] });
+  render(<LearningPages />);
+  const link = await screen.findByRole("link", { name: /自然观察手记/ });
+  expect(link).toHaveAttribute("href", "/learning/second?view=materials");
+  expect(link).toHaveAccessibleName(/添加第一份材料/);
+  expect(link.querySelector("svg:only-child")).toBeNull();
+  expect(link.querySelector("svg")).toBeInTheDocument();
+});

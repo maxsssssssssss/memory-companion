@@ -1,5 +1,6 @@
 "use client";
 
+import { LogoutFailure } from "./session-logout";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   createReflectionRecordingStorage,
@@ -2306,26 +2307,19 @@ export class DailyReflectionSessionController {
   };
 
   readonly logout = async (): Promise<void> => {
-    this.uploadController?.abort();
-    this.uploadController = null;
-    this.update({ recordingRecovery: null });
-    const { controller, generation } = this.beginAuthentication();
+    this.abortAuthentication();
+    const controller = new AbortController();
+    const generation = this.authGeneration;
+    this.authController = controller;
     try {
       await this.api.logout(controller.signal);
-      if (!this.isCurrentAuth(controller, generation)) return;
+      if (!this.isCurrentAuth(controller, generation)) throw new LogoutFailure("superseded");
+      this.abortWork();
+      this.abortHistory();
+      this.uploadController?.abort();
+      this.uploadController = null;
       this.resetWorkflow(true);
-      this.update({ auth: { status: "anonymous" } });
-    } catch (error) {
-      if (isAbortError(error) || !this.isCurrentAuth(controller, generation)) return;
-      this.resetWorkflow(true);
-      this.update({
-        auth: isUnauthorized(error)
-          ? { status: "anonymous" }
-          : {
-              status: "error",
-              message: friendlyError(error, "暂时无法退出，请刷新后重试。")
-            }
-      });
+      this.update({ auth: { status: "anonymous" }, recordingRecovery: null });
     } finally {
       if (this.authController === controller) this.authController = null;
     }

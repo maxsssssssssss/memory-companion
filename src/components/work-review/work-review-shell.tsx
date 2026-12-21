@@ -1,5 +1,6 @@
 "use client";
 
+import { useArchiveIdentity, useInitialEntryRead } from "@/components/product-system/entry-navigation";
 import { useRouter } from "next/navigation";
 import {
   createContext,
@@ -98,6 +99,9 @@ export function WorkReviewShell({
     DISABLED_WORK_REVIEW_CAPABILITIES
   );
   const [capabilitiesStatus, setCapabilitiesStatus] = useState<"loading" | "ready" | "error">("loading");
+  useArchiveIdentity(auth.status === "checking" ? undefined :
+    auth.status !== "authenticated" || !todoEnabled || capabilitiesStatus === "error" ? null : auth.user.id);
+  useInitialEntryRead(auth.status === "checking" || (auth.status === "authenticated" && capabilitiesStatus === "loading"));
   const [capabilitiesAttempt, setCapabilitiesAttempt] = useState(0);
   const refreshCapabilities = useCallback(() => {
     setCapabilitiesAttempt((value) => value + 1);
@@ -197,6 +201,7 @@ export function WorkReviewShell({
           <WorkReviewNav projectsEnabled={capabilities.projects} todoEnabled={todoEnabled} weeklyEnabled={capabilities.weekly} />
           <div className={styles.topBarTools}>
             <ProductAccountMenu
+              accountId={auth.user.id}
               onLogout={async () => {
                 await client.logout();
                 router.replace("/date-companion");

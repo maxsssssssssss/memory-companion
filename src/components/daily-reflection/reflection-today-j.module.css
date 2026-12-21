@@ -114,10 +114,6 @@
   animation: glass-specular-arc 4.1s var(--ease-light) infinite alternate;
   transform-origin: center;
 }
-.glassSpecularMotion svg { width: 100%; height: 100%; overflow: visible; }
-.glassSpecularFace { transform-origin: 22% 18%; transform: scale(.89); }
-.glassSpecularSoft { fill: #faffef; opacity: .74; filter: blur(2.1px); }
-.glassSpecularCore { fill: #fbfff8; opacity: .95; filter: blur(.36px); }
 
 @keyframes glass-specular-arc {
   from { transform: rotate(-9deg); opacity: .84; }
@@ -492,4 +488,10 @@
   .workspace .support { grid-area: auto; grid-column: 1/-1; min-block-size: 0; margin-block-start: .06rem; }
   .workspace .secondary, .workspace .recordingActions { justify-content: center; }
   .workspace .primaryLabel { font-size: 1.26rem; min-block-size: 2.1rem; }
+}
+
+:global(html[data-dew-flight]) .glassStage[data-record-glass] { opacity: 0; }
+:global(html[data-dew-flight]) .today .glassStage[data-record-glass] .glassDisc {
+  transform: none;
+  transition: none;
 }

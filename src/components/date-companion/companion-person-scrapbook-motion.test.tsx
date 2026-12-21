@@ -5,15 +5,11 @@ import { emptyDateCompanionViewModel, type DateCompanionMemoryBridgeState } from
 import type { DateCompanionSessionValue } from "@/lib/client/date-companion-session";
 import { CompanionPersonScrapbook } from "./companion-person-scrapbook";
 
-const environment = vi.hoisted(() => ({ search: "view=book", reduced: false, mobile: false }));
+const environment = vi.hoisted(() => ({ search: "view=book", mobile: false }));
 const claim = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
   usePathname: () => "/date-companion/a/people/person",
   useSearchParams: () => new URLSearchParams(environment.search)
-}));
-vi.mock("motion/react", async importOriginal => ({
-  ...await importOriginal<typeof import("motion/react")>(),
-  useReducedMotion: () => environment.reduced
 }));
 // Ticket creation/consumption is covered by person-book-entrance.test.tsx.
 // These tests exercise the mounted paper group after that one navigation claim.
@@ -77,7 +73,6 @@ function flushFrame() {
   });
 }
 function changeReduced(matches: boolean) {
-  environment.reduced = matches;
   reducedQuery.matches = matches;
   act(() => reducedQuery.dispatchEvent(new Event("change")));
 }
@@ -85,7 +80,6 @@ function changeReduced(matches: boolean) {
 describe("person paper group navigation lifetime", () => {
   beforeEach(() => {
     environment.search = "view=book";
-    environment.reduced = false;
     environment.mobile = false;
     animations = [];
     frames = new Map();
@@ -204,7 +198,6 @@ describe("person paper group navigation lifetime", () => {
   });
 
   it("keeps a reduced-motion arrival static for that visit only", () => {
-    environment.reduced = true;
     reducedQuery.matches = true;
     const first = render(<CompanionPersonScrapbook {...props(true)} />);
     flushFrame();

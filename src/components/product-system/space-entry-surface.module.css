@@ -1,0 +1,478 @@
+.letter, .glass, .archive, .book {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+.letter span, .glass span, .archive span, .book span,
+.letter svg, .glass svg, .archive svg { position: absolute; }
+
+/* The cut and the turned edge meet 12 units into the 80-unit curl. */
+.letter {
+  --turn: 26%;
+  --cut: 22.75cqi;
+  --edge: url("/home/letter-edge.svg") center / 100% 100% no-repeat;
+  filter: drop-shadow(0 2px 1px #7d433134) drop-shadow(0 7px 6px #7145321e);
+}
+.underleaf, .sheet {
+  inset: 0;
+  mask: var(--edge);
+}
+.underleaf {
+  background: radial-gradient(ellipse 37% 29% at 100% 0, #fffaf5, #fff2ec 63%, #efc9c4 95%);
+}
+.sheet {
+  bottom: 1.5px;
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%);
+  background: linear-gradient(124deg, #feebe4, #fff2ec 38%, #fee7df 86%);
+}
+.fibres {
+  inset: 0;
+  background: url("/companion-home/fiber.webp") 25% center / 311px;
+  mix-blend-mode: multiply;
+  filter: grayscale(1) brightness(.578) contrast(9);
+  opacity: .21;
+}
+.impression {
+  inset: 4.2% 5%;
+  border: 1px solid #c5795f40;
+  border-radius: 5cqi;
+  box-shadow: 0 1px 0 #fffcf0d9, inset 0 1px #fffaf1cc;
+}
+.tape {
+  left: 16%;
+  top: -4.5%;
+  width: 29%;
+  height: 12.4%;
+  transform: rotate(-1.7deg);
+  background: linear-gradient(101deg, #f4a58a30, #ffc5ad40 12%, #f997784a 78%, #ffb39842),
+    linear-gradient(#fff3ec95 34%, transparent 43%, #d7795c12);
+  box-shadow: inset 0 -1px #cc7c683f, inset 0 1px #fffaf0a1;
+  clip-path: polygon(0 0,100% 0,99% 12%,100% 22%,99.4% 66%,100% 75%,99.5% 100%,0 100%,.9% 85%,0 58%,.6% 50%,0 24%,.8% 19%);
+}
+.curl, .curlShadow { top: 0; right: 0; width: var(--turn); overflow: visible; }
+.curlShadow { filter: blur(2.7cqi); opacity: .51; transform: translate(-1cqi, 2cqi); }
+.curl { filter: drop-shadow(-1px 3px 2px #7e3e2c39); }
+
+/* The bright near rim is interrupted at the right. Light gathers at the foot. */
+.glass {
+  bottom: 2px;
+  border-radius: 10cqi;
+  background: linear-gradient(154deg, #e3f1df, #dbebd6 60%, #c7dfc2);
+  box-shadow: inset 0 0 0 1px #7eaa7938, inset 0 -1px 1px #fff,
+    0 2px 0 -.25px #379f54, 0 4px 3px -1px #38683358, 0 12px 15px -9px #66553550;
+}
+.pane {
+  inset: 2px;
+  border-radius: calc(10cqi - 2px);
+  background: radial-gradient(ellipse 95% 70% at 49% 33%, #f4fcf19e, transparent 80%),
+    linear-gradient(151deg, #e5f1e2, #d9ead5 94%);
+  box-shadow: inset 2px -2px 7px #fcfff5da, inset 0 9px 19px #638f602e;
+}
+.glint {
+  inset: 1.3% 1.8%;
+  border-radius: 8.7cqi;
+  box-shadow: inset 5px 5px 1px #fffff9e0;
+  mask-image: linear-gradient(133deg, black, #000d 37%, transparent 48%);
+}
+.refraction {
+  inset: 1px;
+  border-radius: inherit;
+  background: radial-gradient(ellipse 43% 9% at 20% 105%, #fff, transparent),
+    radial-gradient(ellipse 25% 25% at 104% 85%, #fbfff198, transparent);
+  box-shadow: inset 0 -2px 1px #fff, inset 0 -7px 9px -5px #fafff7, inset -2px 0 2px #ebf7e77a;
+}
+.reflection {
+  inset: 2% 1.8% 0;
+  border-radius: 8cqi;
+  background: radial-gradient(ellipse 8% 38% at 102% 37%, #fefff786, transparent),
+    radial-gradient(ellipse 15% 12% at 90% 7%, #c4e2bd80, transparent);
+}
+.drop { aspect-ratio: 1; filter: drop-shadow(0 .105em .074em #43864a80); }
+.drop[data-dew="large"] { width: min(13.6%, 42px); top: 4.9%; right: 6.7%; font-size: 14cqi; }
+.drop[data-dew="medium"] { width: min(7%, 22px); top: calc(4.9% + 18cqi); right: 8.1%; font-size: 7.4cqi; }
+.drop[data-dew="small"] { width: min(5.9%, 17px); top: calc(4.9% + 9.6cqi); right: 23%; font-size: 6.4cqi; }
+
+/* Only the face is clipped. Both separate sheets can travel above the back. */
+.archive {
+  --lip: 6.6%;
+  filter: drop-shadow(0 2px 1px #3a4a5f42) drop-shadow(0 6px 5px #5c4a3721);
+}
+.backboard {
+  inset: 4.2% 0 0;
+  border-radius: 3cqi 3cqi 7cqi 7cqi;
+  background: #d5dfea;
+}
+.firstPage, .secondPage {
+  border-radius: 3cqi 4cqi 0 0;
+  box-shadow: 0 -1px 1px #8697b11a, 0 2px 2px #52657a33;
+}
+.firstPage {
+  inset: .3% 2.7% 31% 13%;
+  background: linear-gradient(140deg, #f6f8fc, #dbe5ef);
+}
+.secondPage {
+  inset: 3.5% 1% 28% 8%;
+  background: linear-gradient(91deg, #ceddec, #b8cbe0 86%, #d7e3ef);
+  border-top: 1px solid #f8faffc4;
+  clip-path: polygon(0 0, 96% 0, 100% 5%, 100% 100%, 0 100%);
+}
+.indexTab {
+  top: -.2%;
+  left: 0;
+  width: 39%;
+  height: 12%;
+  color: #29587f;
+  filter: drop-shadow(3px 2px 2px #223f6345);
+}
+.paperShadow {
+  inset: 24% 0 .5px;
+  border-radius: 4cqi 1cqi 7cqi 7cqi;
+  background: #becad4;
+  box-shadow: 0 1px 1px #40536d4d, 0 -2px 4px -2px #485d7752;
+}
+.front {
+  inset: var(--lip) 0 2px;
+  border-radius: 0 .6cqi 7cqi 7cqi;
+  clip-path: polygon(0 5.4%, 4.4% 0, 100% 0, 100% 100%, 0 100%);
+  background: linear-gradient(141deg, #fafbfd, #f3f6fa 54%, #ebf0f6);
+  box-shadow: inset 0 1px 0 #fff, inset 0 0 2px #8095b254;
+}
+.front::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("/companion-home/fiber.webp") center / 170px;
+  mix-blend-mode: multiply;
+  opacity: .23;
+  filter: grayscale(1);
+}
+
+/* The left edge of the board meets the joint, not the outer edge of the spine. */
+[data-product] > .book, [data-product] > .cover, [data-product] > .joint {
+  --hinge: 9%;
+  --cloth: url("/learning/bookcloth.png") 0 0 / 83px;
+  --binding: 6.5cqi;
+}
+.book {
+  background: #452535;
+  border-radius: var(--binding);
+  box-shadow: 0 2px 1px #27151d52, 0 8px 10px -4px #47293938;
+}
+.pages {
+  inset: 1.5% .4% 1px 5%;
+  border-radius: var(--binding);
+  background: linear-gradient(#492f3b 97%, #a17b71, #50303e);
+}
+.spine {
+  top: 0;
+  bottom: 2px;
+  left: 0;
+  width: calc(var(--hinge) + 1px);
+  border-radius: var(--binding) 0 0 var(--binding);
+  background: linear-gradient(90deg, #190e1987, #f5bcc518 16%, #ffdadc2b 42%, #230f1b45 88%, #1f0e1999),
+    var(--cloth) #472a3b;
+  box-shadow: inset 0 2px 1px #ffe7dc45, inset 0 -2px 2px #240f1c6e;
+}
+.cover {
+  position: relative;
+  height: 100%;
+  isolation: isolate;
+  transform-origin: var(--hinge) center;
+}
+.weave {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 2px var(--hinge);
+  border-radius: 0 var(--binding) var(--binding) 0;
+  pointer-events: none;
+  background: linear-gradient(132deg, #ffcdc22b, #ad676916 48%, #4c2b3021), var(--cloth) #583348;
+  box-shadow: inset 0 1px 1px #f6c3bc8f, inset 0 3px 3px -1px #e7aeae57,
+    inset -2px -2px 3px #220c1a63, inset -1px -1px #23121b85;
+}
+.deboss {
+  position: absolute;
+  inset: 4.6% 5.6% 4.3% calc(6% - clamp(4px, 1.85cqi, 6px));
+  border: 1px solid #2a0f1d99;
+  border-radius: 1cqi 3.6cqi 3.6cqi 1cqi;
+  box-shadow: 0 1px 1px #ffd5c76b, inset 1px 1px 1px #fbd4c840, inset 0 2px 2px #280e2040;
+}
+.joint {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  left: calc(var(--hinge) - 1.9%);
+  top: 0;
+  bottom: 1px;
+  width: 4.2%;
+  background: linear-gradient(90deg, transparent, #f0ccbd21 12%, #230b19aa 36%, #210916ba 51%, #eec2bf47 74%, transparent);
+}
+
+.grain {
+  opacity: .27;
+  mix-blend-mode: multiply;
+  filter: grayscale(1) brightness(.574) contrast(9);
+}
+.reflection::before, .secondPage::after, .weave::after, .pages::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0;
+}
+.reflection::before {
+  background: linear-gradient(122deg, #fff9, #fbfff51a 40%, transparent 54%, #8eca9424 96%);
+}
+.secondPage::after { box-shadow: inset 0 2px 3px #5b759629, inset 0 0 1px #fff; }
+.pages::before {
+  inset: 0 0 1.25% 22%;
+  background: repeating-linear-gradient(90deg, #e5cbb7, #fff3dd 1px, #fff5e4 2px, #e6cbb5 3px);
+  box-shadow: inset -1px 0 #875e4d63, inset 0 -3px 4px #80644b32;
+}
+.weave::after {
+  background: linear-gradient(110deg, transparent 15%, #ffa67508 58%, #ffd8b320);
+  box-shadow: inset -1px 0 1px #f1c69f72, 1px 1px 0 #412133, 2px 3px 3px #34162836, 7px 8px 11px -4px #45193145;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion] .curlShadow { transition: opacity 260ms ease-out, transform 260ms ease-out; }
+  [data-engaged] .curlShadow { opacity: .61; transform: translate(-1.6cqi, 2.9cqi); }
+
+  /* Each lens has its own buoyancy. Light moves across the lens, never the frame. */
+  [data-motion] .drop {
+    transition: transform 305ms cubic-bezier(.25,.65,.3,1), filter 260ms ease-out;
+  }
+  [data-engaged] .drop {
+    filter: drop-shadow(-.02em .165em .105em #39804a72);
+    transition-timing-function: cubic-bezier(.25,.76,.29,1);
+  }
+  [data-engaged] .drop[data-dew="large"] {
+    transform: translate(1px, max(-5px, -1.8cqi));
+    transition-duration: 365ms;
+  }
+  [data-engaged] .drop[data-dew="medium"] {
+    transform: translate(-2px, max(-8px, -2.9cqi));
+    transition-duration: 415ms;
+    transition-delay: 30ms;
+  }
+  [data-engaged] .drop[data-dew="small"] {
+    transform: translate(min(2.7px, 1cqi), max(-6px, -2.2cqi));
+    transition-duration: 335ms;
+    transition-delay: 55ms;
+  }
+  [data-motion] .glint, [data-motion] .sheen, [data-motion] .caustic,
+  [data-motion] .reflection::before, [data-motion] .refraction {
+    transition: transform 145ms ease-out, opacity 245ms ease-out;
+  }
+  [data-engaged] .sheen { transform: translate(calc(2px + var(--light-x)), calc(-1px + var(--light-y))); }
+  [data-engaged] .caustic { transform: translate(calc(-1px - var(--light-x)), calc(0px - var(--light-y))); }
+  [data-engaged] .glint { transform: translate(calc(.5px + var(--light-x) * .65), calc(.5px + var(--light-y) * .55)); }
+  [data-engaged] .reflection::before { opacity: .58; transform: translate(var(--light-x), var(--light-y)); }
+  [data-engaged] .refraction { opacity: .8; }
+
+  [data-motion] .firstPage { transition: transform 188ms 26ms cubic-bezier(.25,.6,.35,1); }
+  [data-motion] .secondPage { transition: transform 173ms cubic-bezier(.25,.6,.35,1); }
+  [data-motion] .secondPage::after { transition: opacity 190ms ease-out; }
+  [data-engaged] .firstPage {
+    transform: translateY(max(-8.5px, -3.4cqi));
+    transition: transform 225ms cubic-bezier(.2,.8,.2,1);
+  }
+  [data-engaged] .secondPage {
+    transform: translateY(max(-5px, -2cqi));
+    transition: transform 195ms 40ms cubic-bezier(.2,.8,.2,1);
+  }
+  [data-engaged] .secondPage::after { opacity: 1; }
+
+  [data-motion] .cover { transition: transform 295ms cubic-bezier(.36,.42,.24,1); }
+  [data-motion] .weave::after, [data-motion] .pages::before {
+    transition: opacity 280ms cubic-bezier(.25,.64,.35,1);
+  }
+  [data-motion] .deboss { transition: border-color 280ms ease-out; }
+  [data-engaged] .cover {
+    /* Offset the near edge's perspective expansion to expose the page block. */
+    transform: perspective(1400px) rotateY(-5.25deg) scaleX(.966);
+    transition: transform 360ms cubic-bezier(.22,.75,.25,1);
+  }
+  [data-engaged] .weave::after, [data-engaged] .pages::before { opacity: 1; }
+  [data-engaged] .deboss { border-color: #250c1dcc; }
+}
+
+[data-pressed] .curlShadow { opacity: .38; }
+[data-pressed] .refraction { opacity: .62; }
+[data-pressed] .front { box-shadow: inset 0 2px 4px #274d7021; }
+[data-pressed] .book { box-shadow: 0 2px 1px #27151d52, 0 5px 8px -4px #47293938; }
+
+/* Contact moves with the curl, while the underleaf catches light from the
+   exposed back. All fibres stay registered to the letter, including the lip. */
+[data-turning] .letter {
+  filter: drop-shadow(0 2px 1px #7d433134) drop-shadow(0 var(--contact-y) var(--contact-blur) #7145321e);
+}
+[data-turning] .underleaf::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--leaf-tone, #fbf7f2);
+  opacity: var(--paper-flat);
+}
+[data-turning] .curlShadow {
+  opacity: var(--fold-shade);
+  transform: translate(var(--fold-x), var(--fold-y));
+}
+[data-turning] .curl {
+  filter: drop-shadow(-1px 3px 2px rgb(126 62 44 / var(--rim-shade)));
+}
+
+[data-turning] .sheet::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(224deg, var(--leaf-tone, #fbf7f2) 0 28%, transparent 77%);
+  opacity: var(--paper-flat);
+}
+[data-turning] .tape { opacity: calc(1 - var(--paper-flat) * .92); }
+
+/* Keep the real moving sheet between the rear page and the tab. Nothing
+   below the opening needs to grow or change its stacking order. */
+[data-turning][data-file-shade="folder"] .archive {
+  filter: drop-shadow(0 2px 1px rgb(58 74 95 / .26)) drop-shadow(0 6px 5px rgb(92 74 55 / .13));
+}
+[data-turning][data-file-shade="sheet"] .archive {
+  filter: drop-shadow(0 2px 1px rgb(107 127 144 / .40));
+}
+[data-turning][data-file-shade="blend"] .archive {
+  filter: drop-shadow(0 2px 1px rgb(58 74 95 / calc(.26 * var(--file-shadow))))
+          drop-shadow(0 6px 5px rgb(92 74 55 / calc(.13 * var(--file-shadow))))
+          drop-shadow(0 2px 1px rgb(107 127 144 / calc(.40 * var(--file-tone))));
+}
+[data-turning] .archive > :not(.secondPage) { opacity: var(--file-folder); }
+[data-turning] .firstPage, [data-turning] .secondPage, [data-turning] .secondPage::after {
+  transition: none;
+}
+[data-turning] .secondPage {
+  --cut: calc(4cqi * var(--file-shadow));
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%);
+  border-top: 0;
+  border-radius: calc(3cqi * var(--file-shadow) + 3px * var(--file-tone))
+    calc(4cqi * var(--file-shadow) + 7px * var(--file-tone)) 5px 4px;
+  box-shadow: inset 0 1px 0 #f8faffc4;
+}
+[data-turning] .secondPage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(45deg, transparent 45%, #cbd4dc 49%, #e6ecef 54%, #d6e1eb 75%) top right / 11px 11px no-repeat,
+    var(--file-paper, #fefdf9);
+  box-shadow: inset 0 0 0 1px #c6d0d8;
+  opacity: var(--file-tone);
+}
+[data-turning] .secondPage::after { opacity: var(--file-contact); }
+/* Take the hidden supports out before the front becomes translucent.
+   The notch is 4.4% across a 39% tab. Its lip is 6.6% below the card top,
+   with the same .2% bleed and 12% tab height as the static archive. */
+[data-turning] .archive > :is(.paperShadow, .firstPage) { opacity: var(--file-under); }
+[data-turning] .archive > .backboard { opacity: max(var(--file-under), var(--file-rim)); }
+[data-turning] .archive > .indexTab {
+  opacity: var(--file-tab);
+  clip-path: polygon(0 0, 100% 0, 100% calc((var(--lip) + .2%) / .12),
+    calc(4.4% / .39) calc((var(--lip) + .2%) / .12), 0 100%);
+}
+
+/* Cloth binding. Leave the idle and hover projection unchanged. Only the
+   moving board owns a 3D context. The page block stays on the table. */
+.printFace { display: contents; }
+.foreEdge, .pastedown, .flyleaf { display: none; }
+
+[data-turning] .cover {
+  --board-depth: clamp(2.5px, 1.5cqi, 4.4px);
+  isolation: auto;
+  transform-style: preserve-3d;
+  z-index: 2;
+  pointer-events: none;
+  transition: none;
+  will-change: transform;
+}
+[data-turning] .printFace {
+  position: relative;
+  display: block;
+  height: 100%;
+  isolation: isolate;
+  backface-visibility: hidden;
+}
+[data-turning] .pages::before, [data-turning] .weave::after {
+  opacity: var(--binding-shine);
+  transition: none;
+}
+[data-turning] .weave::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(98deg, #2b132837, #ffdbbf12 39%, #ffdbbf27);
+  opacity: var(--binding-sheen);
+}
+[data-turning] .foreEdge, [data-turning] .pastedown {
+  position: absolute;
+  display: block;
+  backface-visibility: hidden;
+}
+/* The board's cut edge bridges the two faces even at exactly 90 degrees. */
+[data-turning] .foreEdge {
+  top: 2.2%;
+  bottom: 2.8%;
+  left: 100%;
+  width: var(--board-depth);
+  border-radius: 1px;
+  transform-origin: left;
+  transform: rotateY(90deg);
+  opacity: var(--binding-edge);
+  background: linear-gradient(90deg, #9a7782, #684456 30%, #4b2b40 80%, #301b29);
+}
+[data-turning] .pastedown {
+  inset: 0 0 2px var(--hinge);
+  transform: rotateY(180deg) translateZ(var(--board-depth));
+  border-radius: var(--binding) 0 0 var(--binding);
+  background: linear-gradient(105deg, #ffecd12b, #341f321c), var(--cloth) #583348;
+  box-shadow: inset 1px 1px 1px #ffead05c, 1px 4px 9px #432e3b1f;
+}
+[data-turning] .pastedown::before {
+  content: "";
+  position: absolute;
+  inset: 1.65% 0 1.8% 2.2%;
+  border-radius: 4.5cqi 0 0 4.5cqi;
+  background: linear-gradient(90deg, #e7d6c6, transparent 3%, #b39a8314 72%, #67445426 95%, #45253a42),
+    linear-gradient(153deg, #f8f2e9, #ede2d6);
+  box-shadow: 0 0 0 .65px #eadfceaa;
+}
+[data-turning] .flyleaf {
+  display: block;
+  inset: 1.15% 2.25% 2.2% var(--hinge);
+  overflow: hidden;
+  border-radius: 0 5cqi 5cqi 0;
+  background: linear-gradient(90deg, #a68d89 0, #e0d3c6 2.8%, #f9f2e7 8%, transparent 19%),
+    linear-gradient(125deg, #fffdf7, #faf6ee 61%, #f2e9dc);
+  box-shadow: 1px 1px 0 #bca38e, 2px 2px 0 #fff7ea, 3px 3px 0 #b09b89, 3px 4px 0 #f8ead3;
+  opacity: var(--binding-paper);
+}
+[data-turning] .flyleaf::before, [data-turning] .pastedown::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: url("/companion-home/fiber.webp") center / 312px;
+  mix-blend-mode: multiply;
+  opacity: .17;
+}
+[data-turning] .flyleaf::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(var(--binding-span));
+  background: linear-gradient(100deg, #331d28, #815b4b94 46%, transparent 95%);
+  opacity: var(--binding-cast);
+}
+[data-turning] .joint {
+  z-index: 3;
+  opacity: calc(1 - var(--binding-crease) * .59);
+}

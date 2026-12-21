@@ -3,7 +3,7 @@ import chrome from "./book-home-chrome.module.css";
 import styles from "./date-companion.module.css";
 
 export type MastLinkProps = ComponentPropsWithoutRef<"a"> & { href: string };
-export type MastTab = { label: string; href?: string; active: boolean };
+export type MastTab = { label: string; href?: string; active: boolean; onClick?: MastLinkProps["onClick"] };
 type Props = {
   relationshipName: string;
   productMenu: ReactNode;
@@ -32,7 +32,7 @@ export function CompanionMasthead({
       <div className={styles.navLinks}>{tabs.map(tab => {
         const className=`${styles.navLink} ${tab.active ? styles.navLinkActive : ""}`;
         return tab.href
-          ? <LinkComponent key={tab.label} className={className} href={tab.href} aria-current={tab.active ? "page" : undefined}>{tab.label}</LinkComponent>
+          ? <LinkComponent key={tab.label} className={className} href={tab.href} onClick={tab.onClick} aria-current={tab.active ? "page" : undefined}>{tab.label}</LinkComponent>
           : <a key={tab.label} className={className} aria-disabled="true">{tab.label}</a>;
       })}</div>
       <div className={styles.navActions}>{actions}</div>

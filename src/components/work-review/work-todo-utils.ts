@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { isDefinitiveWorkReviewApiError, WorkReviewApiError, type WorkReviewApi, type WorkTodo, type WorkTodoDraft, type UpdateWorkTodoInput } from "@/lib/client/work-review-api";
 import type { SetWorkResourceProjectsRequest } from "@/lib/domain/work-project";
@@ -138,15 +138,16 @@ export function formatWorkTodoSourceDateTime(value: string) {
 
 export function useWorkTodoOperationKeys() {
   const keys = useRef(new Map<string, string>());
-  const keyFor = (logicalKey: string, prefix: string) => {
-    const existing = keys.current.get(logicalKey);
-    if (existing) return existing;
-    const created = workTodoOperationKey(prefix);
-    keys.current.set(logicalKey, created);
-    return created;
-  };
-  const settle = (logicalKey: string, error?: unknown) => {
-    if (error === undefined || isDefinitiveWorkReviewApiError(error)) keys.current.delete(logicalKey);
-  };
-  return { keyFor, settle } as const;
+  return useMemo(() => ({
+    keyFor(logicalKey: string, prefix: string) {
+      const existing = keys.current.get(logicalKey);
+      if (existing) return existing;
+      const created = workTodoOperationKey(prefix);
+      keys.current.set(logicalKey, created);
+      return created;
+    },
+    settle(logicalKey: string, error?: unknown) {
+      if (error === undefined || isDefinitiveWorkReviewApiError(error)) keys.current.delete(logicalKey);
+    }
+  }), []);
 }

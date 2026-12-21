@@ -1,0 +1,30 @@
+/* A single optical surface. Both SVG materials use this same circular frame.
+   The browser rasterizes the paths at the larger size before the first lift. */
+.lens {
+  position: fixed;
+  z-index: 160;
+  top: 0;
+  left: 0;
+  width: 256px;
+  height: 256px;
+  border-radius: 50%;
+  transform-origin: 0 0;
+  pointer-events: none;
+  user-select: none;
+  isolation: isolate;
+  will-change: transform;
+}
+.lens * { pointer-events: none; }
+.lens > svg, .lens > span {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  will-change: opacity;
+}
+.lens svg { display: block; }
+
+.lens [data-glass-pointer-light] > span:first-child {
+  animation: none;
+}

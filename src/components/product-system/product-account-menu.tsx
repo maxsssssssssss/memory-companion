@@ -1,19 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
+import { clearFormalNotebookDraftsForAccount } from "@/lib/client/date-companion-notebook-storage";
+import { LogoutFailure } from "@/lib/client/session-logout";
+import { announceSessionChange, sessionGeneration, recheckThisDocument } from "@/lib/client/session-change";
 import { ProductAccountPopover } from "./product-account-popover";
 import styles from "./product-system.module.css";
 
-
-
 export function ProductAccountMenu({
+  accountId,
   onLogout,
   showLabel = false,
   paperMotion,
   userLabel
 }: Readonly<{
-  onLogout: () => Promise<void> | void;
+  accountId: string;
+  onLogout: () => Promise<void>;
   showLabel?: boolean;
   paperMotion?: boolean;
   userLabel: string;
@@ -21,14 +24,27 @@ export function ProductAccountMenu({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const pending = useRef(false);
   const logout = async () => {
-    if (busy) return;
+    if (pending.current) return;
+    pending.current = true;
+    const generation = sessionGeneration();
     setBusy(true);
     setError(null);
     try {
       await onLogout();
-    } catch {
-      setError("暂时无法退出，请再试一次。");
+      if (generation !== sessionGeneration()) return;
+      clearFormalNotebookDraftsForAccount(accountId);
+      announceSessionChange();
+    } catch (error) {
+      if (generation !== sessionGeneration()) return;
+      pending.current = false;
+      if (error instanceof LogoutFailure) {
+        if (error.state === "replaced") recheckThisDocument();
+        if (error.state === "unknown" || error.state === "expired") announceSessionChange("recheck");
+      }
+      setError(error instanceof LogoutFailure && error.state === "unknown"
+        ? "暂时无法确认登录状态，请重试。" : "暂时无法退出，请再试一次。");
       setBusy(false);
     }
   };

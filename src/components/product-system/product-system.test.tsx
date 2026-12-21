@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEffect, useState } from "react";
 
+import { FORMAL_NOTEBOOK_DRAFT_NAMESPACE } from "@/lib/client/date-companion-notebook-storage";
 import { GlobalProductEntry } from "./global-product-entry";
 import { GlobalProductEntryBoundary } from "./global-product-entry-boundary";
 import { ProductAccountMenu } from "./product-account-menu";
@@ -26,11 +27,24 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("product system", () => {
-  it("shows the learning entrance without a trial label while retaining the existing three destinations", () => {
+  it("keeps the four material links on the catalog routes with concise accessible names", () => {
     render(<GlobalProductEntry accountId="account_a" dailyReflectionEnabled workReviewEnabled onLogout={vi.fn()} userLabel="synthetic@example.com" />);
-    for (const [name, href] of [["约会陪伴", "/date-companion/a"], ["日常复盘", "/reflection"], ["工作复盘", "/work-review"], ["学习整理", "/learning"]]) {
-      expect(screen.getByRole("link", { name: new RegExp(name) })).toHaveAttribute("href", href);
+    const grid = screen.getByRole("region", { name: "产品空间" });
+    for (const [name, href] of [
+      ["约会陪伴 珍藏相处的片刻", "/date-companion/a"],
+      ["日常复盘 理清今天的思绪", "/reflection"],
+      ["办公复盘 梳理会议与待办", "/work-review"],
+      ["学习整理 整理材料，巩固所学", "/learning"]
+    ]) {
+      const link = screen.getByRole("link", { name });
+      expect(link).toHaveAttribute("href", href);
+      expect(link.querySelector(":scope > div[aria-hidden='true']")).toBeInTheDocument();
+      expect(link.querySelector("svg[aria-hidden='true']")).toBeInTheDocument();
     }
+    expect(grid).not.toHaveTextContent(/进入|上次使用|试用中/u);
+    expect(grid.querySelectorAll("[data-dew]")).toHaveLength(3);
+    expect(grid.querySelectorAll("[data-dew='large']")).toHaveLength(1);
+    expect(screen.queryByText(/每个空间保留|继续上次使用/u)).not.toBeInTheDocument();
     const learning = screen.getByRole("link", { name: /学习整理/ });
     expect(learning).not.toHaveTextContent("试用");
     learning.addEventListener("click", (event) => event.preventDefault());
@@ -58,9 +72,9 @@ describe("product system", () => {
     );
 
     if (override === false) {
-      expect(screen.queryByRole("link", { name: /工作复盘/u })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /办公复盘/u })).not.toBeInTheDocument();
     } else {
-      expect(screen.getByRole("link", { name: /工作复盘/u })).toHaveAttribute("href", "/work-review");
+      expect(screen.getByRole("link", { name: /办公复盘/u })).toHaveAttribute("href", "/work-review");
     }
     expect(screen.queryByRole("link", { name: /日常复盘/u })).not.toBeInTheDocument();
   });
@@ -79,9 +93,7 @@ describe("product system", () => {
     expect(await screen.findByRole("heading", { name: "选择一个空间" })).toBeVisible();
     expect(api.getCurrentUser).toHaveBeenCalledTimes(1);
     expect(screen.getByText("小明")).toBeVisible();
-    expect(
-      screen.getByRole("link", { name: /约会陪伴/u }).querySelector("span[aria-hidden='true']")
-    ).toHaveTextContent("约");
+    expect(screen.getByRole("link", { name: /约会陪伴/u })).toHaveAttribute("href", "/date-companion/a");
     expect(replaceMock).not.toHaveBeenCalled();
   });
 
@@ -134,10 +146,36 @@ describe("product system", () => {
       />
     );
 
-    expect(await screen.findByText("上次使用")).toBeVisible();
-    expect(screen.getByRole("link", { name: /日常复盘.*继续进入/u })).toHaveTextContent("继续进入");
-    expect(screen.getByRole("link", { name: "继续上次使用 · 日常复盘 →" })).toHaveAttribute("href", "/reflection");
+    expect(await screen.findByRole("link", { name: "继续上次使用 · 日常复盘" })).toHaveAttribute("href", "/reflection");
+    expect(screen.getAllByText(/上次使用/u)).toHaveLength(1);
+    expect(screen.getByRole("region", { name: "产品空间" })).not.toHaveTextContent("上次使用");
     expect(window.localStorage.getItem(productPreferenceKey("account_b"))).toBe("date_companion");
+  });
+
+  it("rechecks the account and server gates for both the shortcut and the cards", () => {
+    window.localStorage.setItem(productPreferenceKey("a"), "office_review");
+    window.localStorage.setItem(productPreferenceKey("b"), "daily_reflection");
+    window.localStorage.setItem(productPreferenceKey("c"), "unknown");
+    const entry = (accountId: string, enabled = true) => (
+      <GlobalProductEntry accountId={accountId} userLabel={accountId} onLogout={vi.fn()}
+        dailyReflectionEnabled={enabled} workReviewEnabled={enabled} />
+    );
+    const { rerender } = render(entry("a"));
+    expect(screen.getByRole("link", { name: "继续上次使用 · 办公复盘" })).toHaveAttribute("href", "/work-review");
+    rerender(entry("b"));
+    expect(screen.queryByRole("link", { name: "继续上次使用 · 办公复盘" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "继续上次使用 · 日常复盘" })).toHaveAttribute("href", "/reflection");
+    for (const id of ["a", "b"]) {
+      rerender(entry(id, false));
+      expect(screen.queryByText(/上次使用/u)).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /日常复盘|办公复盘/u })).not.toBeInTheDocument();
+      expect(screen.getAllByText("暂未开放")).toHaveLength(2);
+    }
+    rerender(entry("c"));
+    expect(screen.queryByText(/上次使用/u)).not.toBeInTheDocument();
+    rerender(entry("d"));
+    expect(screen.queryByText(/上次使用/u)).not.toBeInTheDocument();
+    expect(window.localStorage.getItem(productPreferenceKey("a"))).toBe("office_review");
   });
 
   it("marks the current shell and exposes one lightweight switcher", async () => {
@@ -211,7 +249,11 @@ describe("product system", () => {
     const onLogout = vi.fn()
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce(undefined);
-    render(<ProductAccountMenu onLogout={onLogout} showLabel userLabel="a@example.com" />);
+    const draft = FORMAL_NOTEBOOK_DRAFT_NAMESPACE + ":account_a:one";
+    const other = FORMAL_NOTEBOOK_DRAFT_NAMESPACE + ":account_ab:two";
+    window.localStorage.setItem(draft, "working");
+    window.localStorage.setItem(other, "untouched");
+    render(<ProductAccountMenu accountId="account_a" onLogout={onLogout} showLabel userLabel="a@example.com" />);
 
     const trigger = screen.getByRole("button", { name: /账号菜单/u });
     fireEvent.click(trigger);
@@ -220,9 +262,12 @@ describe("product system", () => {
     fireEvent.click(logout);
     expect(onLogout).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole("alert")).toHaveTextContent("暂时无法退出");
+    expect(window.localStorage.getItem(draft)).toBe("working");
 
     fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
     await waitFor(() => expect(onLogout).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(window.localStorage.getItem(draft)).toBeNull());
+    expect(window.localStorage.getItem(other)).toBe("untouched");
   });
 
   it("provides keyboard tabs without changing business values", () => {

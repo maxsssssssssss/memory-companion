@@ -1,3 +1,5 @@
+import { createSessionLogout } from "./session-logout";
+import { announceSessionChange } from "./session-change";
 import { z } from "zod";
 
 import { parseQaBrowserNdjsonStream } from "@/lib/client/qa-ndjson-stream";
@@ -607,9 +609,10 @@ export function createDateCompanionApi(fetcher: typeof fetch = fetch): DateCompa
   const sameOrigin = (input: RequestInfo | URL, init?: RequestInit) =>
     fetcher(input, { ...init, credentials: "same-origin" });
 
+  const session = createSessionLogout(sameOrigin);
   return {
     async getCurrentUser(signal) {
-      const response = await sameOrigin("/api/auth/me", { method: "GET", signal });
+      const response = await session.identify(signal);
       if (response.status === 401) {
         await response.body?.cancel().catch(() => undefined);
         return null;
@@ -624,7 +627,9 @@ export function createDateCompanionApi(fetcher: typeof fetch = fetch): DateCompa
         body: JSON.stringify(input),
         signal
       });
-      return (await parseJsonResponse(response, AuthResponseSchema)).user;
+      const { user } = await parseJsonResponse(response, AuthResponseSchema);
+      announceSessionChange();
+      return user;
     },
 
     async register(input, signal) {
@@ -635,12 +640,13 @@ export function createDateCompanionApi(fetcher: typeof fetch = fetch): DateCompa
         body: JSON.stringify(body),
         signal
       });
-      return (await parseJsonResponse(response, AuthResponseSchema)).user;
+      const { user } = await parseJsonResponse(response, AuthResponseSchema);
+      announceSessionChange();
+      return user;
     },
 
     async logout(signal) {
-      const response = await sameOrigin("/api/auth/logout", { method: "POST", signal });
-      await parseJsonResponse(response, LogoutResponseSchema);
+      await session.logout(signal, response => parseJsonResponse(response, LogoutResponseSchema));
     },
 
     async upload(file, recordingDate, signal, toyRequest) {

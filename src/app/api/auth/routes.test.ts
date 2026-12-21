@@ -147,6 +147,20 @@ describe("auth API routes", () => {
     await expect(response.json()).resolves.toEqual({ error: "unauthenticated" });
   });
 
+  it.each([["revoked", 200], ["expired", 401], ["replaced", 409]] as const)(
+    "does not overwrite a newer cookie after conditional logout (%s)", async (result, status) => {
+      authMock.deleteSessionForRequest.mockResolvedValueOnce(result);
+      const request = new Request("http://localhost/api/auth/logout", {
+        method: "POST", headers: { "X-Session-Revision": "expected" }
+      });
+      const response = await postLogout(request);
+      expect(authMock.deleteSessionForRequest).toHaveBeenCalledWith(request, undefined, "expected");
+      expect(response.status).toBe(status);
+      expect(response.headers.has("set-cookie")).toBe(false);
+      if (status === 200) expect(await response.json()).toEqual({ ok: true });
+    }
+  );
+
   it("clears the current session on logout", async () => {
     const response = await postLogout(new Request("http://localhost/api/auth/logout", { method: "POST" }));
 

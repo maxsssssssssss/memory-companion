@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { onPreparationClick } from "./prepare-notebook/load-editor";
 import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ToySyncSelection } from "@/components/daily-reflection/daily-reflection-toy-sync";
 import type { SourceRefVM } from "@/lib/domain/date-companion";
@@ -376,7 +377,7 @@ export function BookHome(props: BookHomeProps) {
           </form>
           </div>
           </div>
-          <Link className={styles.prepare} href={book.href("/date-companion/a/prepare")}>{resumeScope && resumeScope === book.scopeKey ? "继续这次讨论" : "打开准备手帐"} <Icon name="go" /></Link>
+          <Link className={styles.prepare} onClick={onPreparationClick} href={book.href("/date-companion/a/prepare")}>{resumeScope && resumeScope === book.scopeKey ? "继续这次讨论" : "打开准备手帐"} <Icon name="go" /></Link>
         </div>
       </div>
       <div className={styles.art} aria-hidden="true" />

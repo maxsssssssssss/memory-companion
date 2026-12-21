@@ -1,5 +1,6 @@
 "use client";
 
+import { useBookIdentity, useInitialEntryRead } from "@/components/product-system/entry-navigation";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -16,6 +17,8 @@ export function LearningShell({ children, dailyReflectionEnabled }: { children: 
   const api = useMemo(() => createDateCompanionApi(), []);
   const [user, setUser] = useState<Awaited<ReturnType<typeof api.getCurrentUser>>>(null);
   const [error, setError] = useState(false);
+  useInitialEntryRead(!user && !error);
+  useBookIdentity(error ? null : user?.id);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -40,7 +43,7 @@ export function LearningShell({ children, dailyReflectionEnabled }: { children: 
     return () => { controller.abort(); window.removeEventListener("focus", check); };
   }, [api, attempt, router]);
   return (
-    <div className={styles.app}>
+    <div data-learning-root="" className={styles.app}>
       {user ? <Fragment key={user.id}>
         <header className={styles.shellHeader}>
           <div className={styles.brandGroup}><Link href="/" className={styles.wordmark}>Daily Brief</Link>
@@ -48,7 +51,7 @@ export function LearningShell({ children, dailyReflectionEnabled }: { children: 
           </div>
           <div id="learning-task-bar" className={styles.taskSlot} />
           <Link href="/learning" className={styles.headerList}>我的学习页</Link>
-          <ProductAccountMenu userLabel={user.name || user.email} onLogout={async () => {
+          <ProductAccountMenu accountId={user.id} userLabel={user.name || user.email} onLogout={async () => {
             await api.logout(); setUser(null); router.replace("/date-companion");
           }} />
         </header>
