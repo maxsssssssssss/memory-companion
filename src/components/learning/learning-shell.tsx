@@ -4,6 +4,7 @@ import { useBookIdentity, useInitialEntryRead } from "@/components/product-syste
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { hasSessionRecovery } from "@/lib/client/session-change";
 import { createDateCompanionApi } from "@/lib/client/date-companion-api";
 import { ProductAccountMenu } from "@/components/product-system/product-account-menu";
 import { ProductSwitcher } from "@/components/product-system/product-switcher";
@@ -39,7 +40,7 @@ export function LearningShell({ children, dailyReflectionEnabled }: { children: 
       }
     };
     void check();
-    window.addEventListener("focus", check);
+    if (!hasSessionRecovery()) window.addEventListener("focus", check);
     return () => { controller.abort(); window.removeEventListener("focus", check); };
   }, [api, attempt, router]);
   return (

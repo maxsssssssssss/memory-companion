@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 
 import { clearFormalNotebookDraftsForAccount } from "@/lib/client/date-companion-notebook-storage";
 import { LogoutFailure } from "@/lib/client/session-logout";
-import { announceSessionChange, sessionGeneration, recheckThisDocument } from "@/lib/client/session-change";
+import { acknowledgeLocalLogout, announceSessionChange, sessionGeneration, recheckThisDocument } from "@/lib/client/session-change";
 import { ProductAccountPopover } from "./product-account-popover";
 import styles from "./product-system.module.css";
 
@@ -29,13 +29,16 @@ export function ProductAccountMenu({
     if (pending.current) return;
     pending.current = true;
     const generation = sessionGeneration();
+    const origin = window.location.pathname;
     setBusy(true);
     setError(null);
     try {
       await onLogout();
       if (generation !== sessionGeneration()) return;
       clearFormalNotebookDraftsForAccount(accountId);
-      announceSessionChange();
+      acknowledgeLocalLogout();
+      // The original shell may have unmounted before its redirect ran.
+      if (window.location.pathname !== origin) recheckThisDocument();
     } catch (error) {
       if (generation !== sessionGeneration()) return;
       pending.current = false;

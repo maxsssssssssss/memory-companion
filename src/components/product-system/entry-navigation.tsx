@@ -52,21 +52,27 @@ export function EntryNavigationProvider({ children }: { children: ReactNode }) {
   const path = usePathname();
   const [session, setSession] = useState(0);
   const [leaving, setLeaving] = useState<string | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const current = useRef(path);
+  const guarded = isEntryOrProductPath(path) && leaving !== path;
   if (leaving && path !== leaving) setLeaving(null);
+  useLayoutEffect(() => { current.current = path; }, [path]);
   useLayoutEffect(() => {
-    if (isEntryOrProductPath(path)) {
-      return onSessionChange(() => {
-        // Do not mount the former detail under a new identity, even for a
-        // single read. Leave a newer navigation alone if it already started.
-        if (path !== "/" && window.location.pathname === path) setLeaving(path);
-        setSession(value => value + 1);
-      });
-    }
-  }, [path]);
-  // Drop any in-flight read and the old return point together. Only an
-  // explicit change from another tab remounts the entry boundary.
+    if (!guarded || !dialog.current) return;
+    return onSessionChange(() => {
+      const route = current.current;
+      if (route !== "/" && window.location.pathname === route) setLeaving(route);
+      setSession(value => value + 1);
+    }, dialog.current);
+  }, [guarded, session]);
   if (leaving === path) return <LeavePrivateRoute />;
-  return <EntryRoutes key={session} path={path}>{children}</EntryRoutes>;
+  return <>
+    <EntryRoutes key={session} path={path}>{children}</EntryRoutes>
+    {guarded && <dialog ref={dialog} data-session-retry="" aria-label="核对登录状态">
+      <p>暂时无法确认登录状态，请检查网络。</p>
+      <button type="button">重试</button>
+    </dialog>}
+  </>;
 }
 
 function EntryRoutes({ children, path }: { children: ReactNode; path: string }) {

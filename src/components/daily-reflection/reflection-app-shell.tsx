@@ -16,6 +16,7 @@ import {
   useLayoutEffect
 } from "react";
 
+import { hasSessionRecovery, isRevoking } from "@/lib/client/session-change";
 import { DailyReflectionApiError } from "@/lib/client/daily-reflection-api";
 import { ProductAccountMenu } from "@/components/product-system/product-account-menu";
 import { ProductSwitcher } from "@/components/product-system/product-switcher";
@@ -221,6 +222,7 @@ function useForegroundIdentity(session: DailyReflectionSessionValue) {
   const recheck = session.recheckAccount;
   useEffect(() => {
     if (auth !== "authenticated") { setChecking(false); return; }
+    if (hasSessionRecovery()) return;
     let away = false;
     let request: AbortController | undefined;
     const leave = () => {
@@ -320,7 +322,7 @@ export function ReflectionAppShell({
   const handleApiError = useCallback((error: unknown) => {
     if (!(error instanceof DailyReflectionApiError) || error.status !== 401) return false;
     const current = sessionRef.current.auth;
-    if (current.status === "authenticated" && current.user.id === accountId) void sessionRef.current.initialize();
+    if (!isRevoking() && current.status === "authenticated" && current.user.id === accountId) void sessionRef.current.initialize();
     return true;
   }, [accountId]);
 

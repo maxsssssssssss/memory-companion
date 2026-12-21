@@ -612,12 +612,13 @@ export function createDateCompanionApi(fetcher: typeof fetch = fetch): DateCompa
   const session = createSessionLogout(sameOrigin);
   return {
     async getCurrentUser(signal) {
-      const response = await session.identify(signal);
-      if (response.status === 401) {
-        await response.body?.cancel().catch(() => undefined);
-        return null;
-      }
-      return (await parseJsonResponse(response, AuthResponseSchema)).user;
+      return session.identify(signal, async response => {
+        if (response.status === 401) {
+          await response.body?.cancel().catch(() => undefined);
+          return null;
+        }
+        return (await parseJsonResponse(response, AuthResponseSchema)).user;
+      });
     },
 
     async login(input, signal) {

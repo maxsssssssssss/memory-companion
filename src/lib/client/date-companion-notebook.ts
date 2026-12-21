@@ -2,7 +2,7 @@ import type { PreparationSource, PreparationView } from "@/lib/domain/date-compa
 import type { PreviewAdapter, PreviewClue, PreviewDraft, PreviewMutation, PreviewOperation, PreviewRecord, PreviewSendInput, PreviewSnapshot, PreviewStorage } from "@/components/date-companion/prepare-notebook/model";
 import { PreviewError } from "@/components/date-companion/prepare-notebook/model";
 import { preparationRequest, PreparationRequestError, type PreparationCatalog } from "./date-companion-preparation-api";
-import { recheckThisDocument, sessionGeneration } from "./session-change";
+import { pendingLogoutReceipt, recheckThisDocument, sessionGeneration } from "./session-change";
 import { FORMAL_NOTEBOOK_DRAFT_NAMESPACE, notebookWriterKey } from "./date-companion-notebook-storage";
 
 export { clearFormalNotebookDraftsForAccount, FORMAL_NOTEBOOK_DRAFT_NAMESPACE } from "./date-companion-notebook-storage";
@@ -207,11 +207,11 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
   const assertActive = () => {
     if (disposed || state.loggedOut) throw new PreviewError("unavailable", "登录状态已变化，请重新进入准备页。");
   };
-  const clearAccount = () => {
+  const clearAccount = (erase = true) => {
     epoch++; readEpoch++; selectedEpoch++; clearTimeout(poll);
     controllers.forEach(controller => controller.abort()); controllers.clear();
     local = emptyLocal();
-    if (!disposed && canWrite()) {
+    if (erase && !disposed && canWrite()) {
       try { storage?.removeItem(storageKey); } catch { /* best effort */ }
     }
     publish({ loggedOut: true, loading: false, discussions: [], availableSources: [], clues: [], operations: {}, currentDiscussionId: null });
@@ -221,6 +221,11 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
     if (disposed || state.loggedOut || generation !== sessionGeneration()) return;
     // The shell callback clears every draft for this account. A stale
     // discussion read may only discard its own in-memory copy.
+    if (pendingLogoutReceipt()) {
+      clearAccount(false);
+      recheckThisDocument();
+      return;
+    }
     let replaced = false;
     try { replaced = !!storage && storage.getItem(writerKey) !== writer; }
     catch {

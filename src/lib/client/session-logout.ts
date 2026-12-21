@@ -1,4 +1,4 @@
-import { duringRevocation, sessionGeneration } from "./session-change";
+import { bindSessionRevision, duringRevocation, sessionGeneration } from "./session-change";
 
 type LogoutState = "failed" | "cancelled" | "timeout" | "network" | "expired" | "replaced" | "unknown" | "superseded";
 
@@ -31,6 +31,12 @@ async function bounded<T>(milliseconds: number, parent: AbortSignal | undefined,
   }
 }
 
+// Keep the request cancellable even for legacy servers. A route change must
+// not cancel the receipt. The server-side precondition still fences relogins.
+export function confirmLogout(run: (signal: AbortSignal) => Promise<void>) {
+  return bounded(13_000, undefined, run);
+}
+
 // The revision is an opaque precondition, never an authentication credential.
 // Keep it with this API instance, not in local storage or the broadcast.
 export function createSessionLogout(request: (input: string, init: RequestInit) => Promise<Response>) {
@@ -38,11 +44,17 @@ export function createSessionLogout(request: (input: string, init: RequestInit) 
   let read = 0;
   const header = "x-session-revision";
 
-  async function identify(signal?: AbortSignal) {
+  async function identify<T>(signal: AbortSignal | undefined, parse: (response: Response) => Promise<T>) {
+    const epoch = sessionGeneration();
     const ticket = ++read;
     const response = await request("/api/auth/me", { method: "GET", signal });
-    if (ticket === read && !signal?.aborted && response.ok) revision = response.headers.get(header);
-    return response;
+    const user = await parse(response);
+    if (ticket === read && !signal?.aborted && response.ok) {
+      const next = response.headers.get(header);
+      if (epoch !== sessionGeneration() || !bindSessionRevision(next)) throw new LogoutFailure("superseded");
+      revision = next;
+    }
+    return user;
   }
 
   async function logout(signal: AbortSignal | undefined, validate: (response: Response) => Promise<unknown>) {

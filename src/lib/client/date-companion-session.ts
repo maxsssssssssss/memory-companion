@@ -1,6 +1,7 @@
 "use client";
 
-import { LogoutFailure } from "./session-logout";
+import { confirmLogout } from "./session-logout";
+
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
 
@@ -2724,41 +2725,36 @@ export class DateCompanionSessionController {
   };
 
   readonly logout = async (): Promise<void> => {
+    // The bounded, revision-bound receipt belongs to this login, not the view.
+    // Leave initialization and recording recovery intact on a failed attempt.
+    await confirmLogout(signal => this.api.logout(signal));
+    if (this.disposed) return;
     this.authController?.abort();
-    const controller = new AbortController();
-    this.authController = controller;
-    try {
-      await this.api.logout(controller.signal);
-      if (this.disposed || this.authController !== controller || controller.signal.aborted) {
-        throw new LogoutFailure("superseded");
-      }
-      this.cancelUploadWork();
-      this.cancelRelationshipWork();
-      this.cancelQa();
-      this.uploadRequestVersion += 1;
-      this.currentPayload = null;
-      this.relationshipView = null;
-      this.selectedRelationshipInteractionId = null;
-      this.activeUploadId = null;
-      this.setActiveUser(null);
-      this.update({
-        auth: { status: "anonymous" },
-        viewModel: emptyDateCompanionViewModel(),
-        uploadState: { status: "idle" },
-        activeQaMode: "person",
-        currentQaState: { status: "idle" },
-        currentQaHistory: [],
-        qaState: { status: "idle" },
-        qaHistory: [],
-        relationshipState: { status: "idle" },
-        mutationState: { status: "idle" },
-        searchState: { status: "idle" },
-        memoryBridgeState: { status: "idle" },
-        memoryMutationState: { status: "idle" }
-      });
-    } finally {
-      if (this.authController === controller) this.authController = null;
-    }
+    this.authController = null;
+    this.cancelUploadWork();
+    this.cancelRelationshipWork();
+    this.cancelQa();
+    this.uploadRequestVersion += 1;
+    this.currentPayload = null;
+    this.relationshipView = null;
+    this.selectedRelationshipInteractionId = null;
+    this.activeUploadId = null;
+    this.setActiveUser(null);
+    this.update({
+      auth: { status: "anonymous" },
+      viewModel: emptyDateCompanionViewModel(),
+      uploadState: { status: "idle" },
+      activeQaMode: "person",
+      currentQaState: { status: "idle" },
+      currentQaHistory: [],
+      qaState: { status: "idle" },
+      qaHistory: [],
+      relationshipState: { status: "idle" },
+      mutationState: { status: "idle" },
+      searchState: { status: "idle" },
+      memoryBridgeState: { status: "idle" },
+      memoryMutationState: { status: "idle" }
+    });
   };
 
   readonly adoptToyIngestionReceipt = async (
