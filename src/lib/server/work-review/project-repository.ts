@@ -722,6 +722,46 @@ export class WorkProjectRepository {
     return this.listResourceProjectReferences(accountId, todoId, "todo");
   }
 
+  listProjectsForTodos(accountId: string, todos: readonly { id: string; version: number }[]) {
+    const owner = requireId(accountId, "project_invalid_account");
+    const versions = new Map(todos.map(({ id, version }) => [requireId(id, "project_invalid_todo_id"), version]));
+    const ids = [...versions.keys()];
+    const result = new Map<string, WorkProjectReference[]>();
+    const references = new Map<string, WorkProjectReference>();
+    // Leave room for the account even on SQLite builds with a 999-variable limit.
+    const batchSize = 500;
+    for (let start = 0; start < ids.length; start += batchSize) {
+      const batch = ids.slice(start, start + batchSize);
+      const rows = this.database.prepare(`
+        SELECT t.id AS todo_id, t.version AS todo_version, p.*
+        FROM wr_todos t
+        LEFT JOIN wr_todo_projects links ON links.account_id = t.account_id AND links.todo_id = t.id
+        LEFT JOIN wr_projects p ON p.account_id = links.account_id AND p.id = links.project_id
+          AND p.deleted_at IS NULL
+        WHERE t.account_id = ? AND t.deleted_at IS NULL AND t.id IN (${batch.map(() => "?").join(", ")})
+        ORDER BY t.id, p.name_key, p.id
+      `).all(owner, ...batch) as Array<{
+        todo_id: string; todo_version: number;
+      } & (ProjectRow | { id: null })>;
+      for (const row of rows) {
+        if (versions.get(row.todo_id) !== row.todo_version) {
+          throw new WorkProjectVersionConflictError(row.todo_version);
+        }
+        const projects = result.get(row.todo_id) ?? [];
+        result.set(row.todo_id, projects);
+        if (row.id === null) continue;
+        let reference = references.get(row.id);
+        if (!reference) {
+          reference = projectReference(projectFromRow(row));
+          references.set(row.id, reference);
+        }
+        projects.push(reference);
+      }
+    }
+    if (result.size !== ids.length) throw new WorkProjectNotFoundError("todo");
+    return result;
+  }
+
   private listResourceIdsByScope(input: {
     accountId: string;
     scope: WorkProjectScopeFilter;

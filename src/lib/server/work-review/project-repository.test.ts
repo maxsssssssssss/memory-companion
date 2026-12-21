@@ -65,6 +65,19 @@ afterEach(() => {
 });
 
 describe("WorkProjectRepository", () => {
+  it("validates every live todo and version across reference batches", () => {
+    const todos = Array.from({ length: 501 }, (_, i) => ({ id: "t_" + i, version: i }));
+    for (const todo of todos) seedTodo("account_a", todo.id, todo.version);
+    const refs = repository.listProjectsForTodos("account_a", todos);
+    expect(refs.size).toBe(501);
+    expect(refs.get("t_500")).toEqual([]);
+    expect(() => repository.listProjectsForTodos("account_b", todos)).toThrow(WorkProjectNotFoundError);
+    expect(() => repository.listProjectsForTodos("account_a", [{ id: "t_500", version: 1 }]))
+      .toThrow(WorkProjectVersionConflictError);
+    database.prepare("UPDATE wr_todos SET deleted_at = updated_at WHERE id = 't_500'").run();
+    expect(() => repository.listProjectsForTodos("account_a", todos)).toThrow(WorkProjectNotFoundError);
+  });
+
   it("creates, replays, archives, restores, and enforces active normalized names", () => {
     const created = createProject(" Project Alpha ", "create-alpha");
     expect(created.project).toMatchObject({

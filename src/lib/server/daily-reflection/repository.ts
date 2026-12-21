@@ -746,6 +746,11 @@ export type DailyReflectionRepositoryOptions = {
   idFactory?: () => string;
 };
 
+function visibleCandidate(v2: boolean, role?: "hidden_extraction" | "card_projection" | null) {
+  // V1 and pre-V9 V2 candidates have no required role.
+  return !v2 || !role || role === "card_projection";
+}
+
 function reflectionFromRow(row: ReflectionRow): DailyReflection {
   return DailyReflectionSchema.parse({
     id: row.id,
@@ -2302,68 +2307,201 @@ export class DailyReflectionRepository {
       const rawUpload = this.readPublishedAsset<unknown>({
         accountId, reflectionId: reflection.id, assetKind: "upload"
       });
-      const upload = AudioUploadSchema.safeParse(rawUpload);
-      const failure = dailyReflectionUploadFailure(reflection.errorCode);
-      const staging = reflection.status === "created" || reflection.status === "uploading"
-        || (reflection.status === "failed"
-          && reflection.errorCode === "daily_reflection_upload_persist_failed");
-      let uploadState: DailyReflectionOperationUploadState = "unresolved";
-      if (isDailyReflectionTombstone(reflection.status)
-        || reflection.errorCode === "daily_reflection_delete_requested"
-        || this.getAdmissionOperation(accountId, reflection.id)?.status === "delete_requested") {
-        uploadState = "terminated";
-      } else if (staging && lease && Date.parse(lease.leaseUntil) > Date.parse(this.now())) {
-        // Publication precedes projection/cleanup and the final persistence
-        // fence check. A live writer can still compensate that publication.
-        uploadState = "still_persisting";
-      } else if (upload.success && isDailyReflectionUploadRecord(rawUpload)
-        && rawUpload.reflectionId === reflection.id
-        && upload.data.id === receipt.uploadId
-        && rawUpload.uploadFingerprint === receipt.contentHash
-        && reflection.uploadId === receipt.uploadId
-        && plan?.uploadId === receipt.uploadId
-        && plan.reflectionId === reflection.id
-        && !(staging && lease)
-        && !failure
-        && reflection.errorCode !== "daily_reflection_audio_missing") {
-        // Completed-audio cleanup deliberately retains this canonical record.
-        // A missing transport job is recoverable from this plan + publication.
-        uploadState = "accepted";
-      } else if (rawUpload === null && staging && failure?.retryable !== false) {
-        // Absent canonical publication plus an available/expired fence permits
-        // a same-key attempt; it does not claim the old writer never wrote bytes.
-        // claimStaging increments attemptVersion before any new publication.
-        uploadState = "reupload_allowed";
-      }
-      return {
-        found: true,
-        reflectionId: reflection.id,
-        uploadId: receipt.uploadId,
-        jobId: receipt.jobId,
-        contentHash: receipt.contentHash,
-        status: reflection.status,
-        uploadState,
-        uploadFailure: ["accepted", "terminated", "still_persisting"].includes(uploadState)
-          ? null : failure ?? (staging && lease && Date.parse(lease.leaseUntil) <= Date.parse(this.now())
-            ? dailyReflectionUploadFailure("daily_reflection_upload_lease_lost") : null)
-      };
+      return this.operationLookup({
+        receipt, reflection, plan, lease, rawUpload,
+        admissionStatus: this.getAdmissionOperation(accountId, reflection.id)?.status
+      });
     })();
   }
 
+  private operationLookup({ receipt, reflection, plan, lease, rawUpload, admissionStatus }: {
+    receipt: DailyReflectionInputReceiptV2;
+    reflection: DailyReflection;
+    plan: ProcessingPlan | null;
+    lease: { leaseUntil: string } | null;
+    rawUpload: unknown;
+    admissionStatus?: DailyReflectionAdmissionOperation["status"];
+  }): Extract<DailyReflectionOperationLookupResponse, { found: true }> {
+    const upload = AudioUploadSchema.safeParse(rawUpload);
+    const failure = dailyReflectionUploadFailure(reflection.errorCode);
+    const staging = reflection.status === "created" || reflection.status === "uploading"
+      || (reflection.status === "failed"
+        && reflection.errorCode === "daily_reflection_upload_persist_failed");
+    let uploadState: DailyReflectionOperationUploadState = "unresolved";
+    if (isDailyReflectionTombstone(reflection.status)
+      || reflection.errorCode === "daily_reflection_delete_requested"
+      || admissionStatus === "delete_requested") {
+      uploadState = "terminated";
+    } else if (staging && lease && Date.parse(lease.leaseUntil) > Date.parse(this.now())) {
+      // Publication precedes projection/cleanup and the final persistence
+      // fence check. A live writer can still compensate that publication.
+      uploadState = "still_persisting";
+    } else if (upload.success && isDailyReflectionUploadRecord(rawUpload)
+      && rawUpload.reflectionId === reflection.id
+      && upload.data.id === receipt.uploadId
+      && rawUpload.uploadFingerprint === receipt.contentHash
+      && reflection.uploadId === receipt.uploadId
+      && plan?.uploadId === receipt.uploadId
+      && plan.reflectionId === reflection.id
+      && !(staging && lease)
+      && !failure
+      && reflection.errorCode !== "daily_reflection_audio_missing") {
+      // Completed-audio cleanup deliberately retains this canonical record.
+      // A missing transport job is recoverable from this plan + publication.
+      uploadState = "accepted";
+    } else if (rawUpload === null && staging && failure?.retryable !== false) {
+      // Absent canonical publication plus an available/expired fence permits
+      // a same-key attempt; it does not claim the old writer never wrote bytes.
+      // claimStaging increments attemptVersion before any new publication.
+      uploadState = "reupload_allowed";
+    }
+    return {
+      found: true,
+      reflectionId: reflection.id,
+      uploadId: receipt.uploadId,
+      jobId: receipt.jobId,
+      contentHash: receipt.contentHash,
+      status: reflection.status,
+      uploadState,
+      uploadFailure: ["accepted", "terminated", "still_persisting"].includes(uploadState)
+        ? null : failure ?? (staging && lease && Date.parse(lease.leaseUntil) <= Date.parse(this.now())
+          ? dailyReflectionUploadFailure("daily_reflection_upload_lease_lost") : null)
+    };
+  }
+
   listAccountReflections(accountId: string, limit = 24) {
+    return this.recentRows(accountId, limit).map(reflectionFromRow);
+  }
+
+  private recentRows(accountId: string, limit = 24) {
     const parsedAccountId = DailyReflectionIdSchema.parse(accountId);
     const parsedLimit = z.number().int().min(1).max(24).parse(limit);
-    const rows = this.database.prepare(`
+    return this.database.prepare(`
       SELECT id, account_id, upload_id, input_method, source_origin,
              processing_profile, ingestion_context, status, review_status, version,
              idempotency_key, create_fingerprint, error_code, error_message,
-             created_at, updated_at
+             created_at, updated_at, lease_owner, lease_until
       FROM dr_reflections
       WHERE account_id = ? AND status <> 'deleted'
       ORDER BY updated_at DESC, id DESC
       LIMIT ?
-    `).all(parsedAccountId, parsedLimit) as ReflectionRow[];
-    return rows.map(reflectionFromRow);
+    `).all(parsedAccountId, parsedLimit) as Array<ReflectionRow & { lease_owner: string | null; lease_until: string | null }>;
+  }
+
+  // Detect both writes on this connection and commits by another connection
+  // while the (optional) compatibility files are being read outside SQLite.
+  historyRevision() {
+    return this.database.prepare(`
+      SELECT total_changes() || ':' || data_version FROM pragma_data_version
+    `).pluck().get() as string;
+  }
+
+  listHistorySnapshot(accountId: string) {
+    const owner = DailyReflectionIdSchema.parse(accountId);
+    return this.database.transaction(() => {
+      const rows = this.recentRows(owner);
+      const revision = this.historyRevision();
+      if (!rows.length) return { revision, items: [] };
+      const ids = rows.map((row) => row.id);
+      const slots = ids.map(() => "?").join(",");
+      const select = <T,>(sql: string) => this.database.prepare(sql).all(owner, ...ids) as T[];
+      const scope = `account_id = ? AND reflection_id IN (${slots})`;
+      const plans = new Map(select<ProcessingPlanRow>(`
+        SELECT * FROM dr_processing_plans WHERE ${scope}
+      `).map((row) => [row.reflection_id, row]));
+      const extensions = new Map(select<ProcessingPlanV2Row>(`
+        SELECT * FROM dr_processing_plans_v2 WHERE ${scope}
+      `).map((row) => [row.reflection_id, row]));
+      const receipts = new Map(select<InputReceiptV2Row>(`
+        SELECT * FROM dr_v2_input_receipts WHERE ${scope}
+      `).map((row) => [row.reflection_id, inputReceiptV2FromRow(row)]));
+      const operations = new Map(select<AdmissionOperationRow>(`
+        SELECT * FROM dr_admission_operations WHERE ${scope}
+      `).map((row) => [row.reflection_id, admissionOperationFromRow(row)]));
+      const counts = this.rememberedCounts(owner, [...operations.values()].map((op) => op.id));
+
+      // Only the review status and confirmed legacy subjects enter history.
+      // No source text, evidence, confirmation snapshots or working-card bodies.
+      const reviews = new Map(ids.map((id) => [id, {
+        cards: [] as ReflectionCardRow["review_status"][],
+        candidates: [] as CandidateRow["status"][],
+        subjects: new Set<string>()
+      }]));
+      for (const card of select<Pick<ReflectionCardRow, "reflection_id" | "review_status">>(`
+        SELECT reflection_id, review_status FROM dr_reflection_cards WHERE ${scope}
+      `)) {
+        reviews.get(card.reflection_id)!.cards.push(card.review_status);
+      }
+      type CandidateSummary = Pick<CandidateRow, "reflection_id" | "status" | "subject_person_id" | "subject_confirmed"> & {
+        v2: number; candidate_role: "hidden_extraction" | "card_projection" | null;
+      };
+      for (const row of select<CandidateSummary>(`
+        SELECT c.reflection_id, c.status, c.subject_person_id, c.subject_confirmed,
+               m.candidate_id IS NOT NULL AS v2, r.candidate_role
+        FROM dr_candidates c
+        LEFT JOIN dr_candidate_v2_metadata m ON m.account_id = c.account_id
+          AND m.reflection_id = c.reflection_id AND m.candidate_id = c.id
+        LEFT JOIN dr_candidate_v2_roles r ON r.account_id = c.account_id AND r.candidate_id = c.id
+        WHERE c.account_id = ? AND c.reflection_id IN (${slots})
+        ORDER BY c.reflection_id, c.ordinal, c.id
+      `)) {
+        if (!visibleCandidate(Boolean(row.v2), row.candidate_role)) continue;
+        const review = reviews.get(row.reflection_id)!;
+        review.candidates.push(row.status);
+        if (!row.v2 && row.status === "kept" && row.subject_confirmed === 1 && row.subject_person_id) {
+          review.subjects.add(DailyReflectionIdSchema.parse(row.subject_person_id));
+        }
+      }
+
+      // Validate one transcript at a time. Only a missing publication can
+      // fall back to a file. A present but invalid transcript stays unavailable.
+      const uploads = new Map<string, unknown>();
+      const transcripts = new Map<string, boolean>();
+      const assets = this.database.prepare(`
+        SELECT reflection_id, asset_kind, payload_json FROM dr_asset_publications WHERE ${scope}
+      `).iterate(owner, ...ids) as IterableIterator<{
+        reflection_id: string; asset_kind: DailyReflectionPublishedAssetKind; payload_json: string;
+      }>;
+      for (const asset of assets) {
+        const id = asset.reflection_id;
+        const plan = plans.get(id);
+        if (asset.asset_kind === "upload") {
+          if (plan || receipts.has(id)) uploads.set(id, JSON.parse(asset.payload_json));
+        } else if (plan) {
+          const raw: unknown = JSON.parse(asset.payload_json);
+          if (raw !== null) transcripts.set(id, Boolean(parseDailyReflectionCanonicalTranscript(raw, plan.upload_id)));
+        }
+      }
+
+      const items = rows.map((row) => {
+        const reflection = reflectionFromRow(row);
+        const id = reflection.id;
+        const base = plans.get(id);
+        const extension = extensions.get(id);
+        const plan = base ? (extension ? planV2FromRows(base, extension) : planFromRow(base)) : null;
+        const receipt = receipts.get(id);
+        const operation = operations.get(id);
+        const rawUpload = uploads.get(id) ?? null;
+        const lookup = receipt ? this.operationLookup({
+          receipt, reflection, plan, rawUpload, admissionStatus: operation?.status,
+          lease: row.lease_owner && row.lease_until ? { leaseUntil: row.lease_until } : null
+        }) : null;
+        const review = reviews.get(id)!;
+        return {
+          reflection,
+          uploadId: plan?.uploadId,
+          rawUpload,
+          transcriptAvailable: transcripts.get(id),
+          uploadState: lookup?.uploadState ?? null,
+          uploadFailure: lookup?.uploadFailure ?? null,
+          reviewStatuses: review.cards.length ? review.cards : review.candidates,
+          subjectPersonIds: [...review.subjects],
+          admissionOperation: operation,
+          rememberedCount: counts.get(id) ?? 0
+        };
+      });
+      return { revision, items };
+    })();
   }
 
   getProcessingPlan(accountId: string, reflectionId: string) {
@@ -3879,37 +4017,40 @@ export class DailyReflectionRepository {
   }
 
   getRememberedCandidateCount(accountId: string, reflectionId: string) {
-    const operation = this.getAdmissionOperation(accountId, reflectionId);
+    const owner = DailyReflectionIdSchema.parse(accountId);
+    const id = DailyReflectionIdSchema.parse(reflectionId);
+    const operation = this.findAdmissionOperationRow(owner, id);
     if (!operation) return 0;
-    if (this.getAdmissionExecutionMethod(accountId, reflectionId) === "memory_proposal_v1") {
-      return (this.database.prepare(`
-        SELECT COUNT(*) AS count
-        FROM dr_candidate_admission_receipts receipt
-        JOIN dr_working_cards card
-          ON card.account_id = receipt.account_id
-         AND card.id = receipt.candidate_id
-        WHERE receipt.account_id = ? AND receipt.operation_id = ?
-          AND receipt.status IN ('admitted', 'already_admitted')
-          AND card.memory_lifecycle_status = 'active'
-      `).get(accountId, operation.id) as { count: number }).count;
-    }
-    return (this.database.prepare(`
-      SELECT COUNT(DISTINCT receipt.candidate_id) AS count
+    return this.rememberedCounts(owner, [admissionOperationFromRow(operation).id]).get(id) ?? 0;
+  }
+
+  private rememberedCounts(accountId: string, operationIds: string[]) {
+    if (!operationIds.length) return new Map<string, number>();
+    // A proposal needs a live working card. Legacy receipts can predate cards
+    // and have a separate, durable candidate revocation record.
+    const rows = this.database.prepare(`
+      SELECT receipt.reflection_id, COUNT(DISTINCT receipt.candidate_id) AS count
       FROM dr_candidate_admission_receipts receipt
+      JOIN dr_admission_operations op
+        ON op.account_id = receipt.account_id AND op.id = receipt.operation_id
       LEFT JOIN dr_working_cards card
-        ON card.account_id = receipt.account_id
-       AND card.id = receipt.candidate_id
-      WHERE receipt.account_id = ? AND receipt.operation_id = ?
+        ON card.account_id = receipt.account_id AND card.id = receipt.candidate_id
+      WHERE receipt.account_id = ? AND receipt.operation_id IN (${operationIds.map(() => "?").join(",")})
         AND receipt.status IN ('admitted', 'already_admitted')
-        AND (card.id IS NULL OR card.memory_lifecycle_status = 'active')
-        AND NOT EXISTS (
-          SELECT 1 FROM dr_candidate_revocation_receipts revocation
-          WHERE revocation.account_id = receipt.account_id
-            AND revocation.reflection_id = receipt.reflection_id
-            AND revocation.candidate_id = receipt.candidate_id
-            AND revocation.outcome = 'revoked'
-        )
-    `).get(accountId, operation.id) as { count: number }).count;
+        AND CASE WHEN op.execution_method = 'memory_proposal_v1'
+          THEN card.memory_lifecycle_status = 'active'
+          ELSE (card.id IS NULL OR card.memory_lifecycle_status = 'active')
+            AND NOT EXISTS (
+              SELECT 1 FROM dr_candidate_revocation_receipts revocation
+              WHERE revocation.account_id = receipt.account_id
+                AND revocation.reflection_id = receipt.reflection_id
+                AND revocation.candidate_id = receipt.candidate_id
+                AND revocation.outcome = 'revoked'
+            )
+        END
+      GROUP BY receipt.reflection_id
+    `).all(accountId, ...operationIds) as Array<{ reflection_id: string; count: number }>;
+    return new Map(rows.map((row) => [row.reflection_id, row.count]));
   }
 
   prepareCandidateRevocation(rawInput: {
@@ -5958,7 +6099,7 @@ export class DailyReflectionRepository {
       // Pre-V9 V2 records have no role and remain readable through the legacy
       // adapter. New extraction candidates are internal and never leave the
       // repository detail boundary.
-      return !role || role.candidate_role === "card_projection";
+      return visibleCandidate(true, role?.candidate_role);
     });
     return {
       reflection: this.getReflection(accountId, reflectionId),

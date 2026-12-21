@@ -1,3 +1,5 @@
+import { mapWithConcurrency } from "@/lib/server/chunks/bounded-scheduler";
+import { parseDailyReflectionCanonicalTranscript } from "./canonical-transcript";
 import type { JsonStore } from "@/lib/server/storage/json-store";
 
 import {
@@ -11,6 +13,60 @@ export const DAILY_REFLECTION_ASSET_ATTEMPTS_COLLECTION =
 
 function collectionFor(kind: DailyReflectionPublishedAssetKind) {
   return kind === "upload" ? "uploads" : "segments";
+}
+
+type HistoryItem = ReturnType<DailyReflectionRepository["listHistorySnapshot"]>["items"][number];
+
+async function legacyReader(store: JsonStore, kind: DailyReflectionPublishedAssetKind, missing: number) {
+  const collection = collectionFor(kind);
+  // Many historical entries have no file at all. List names once in this
+  // account only. If directory enumeration is denied, try the original reads.
+  const names = missing >= 4 ? await store.listIds(collection).catch(() => null) : null;
+  const keys = names && new Set(names.map((name) => name.toLowerCase()));
+  return (id: string) => keys && /^[A-Za-z0-9_-]+$/.test(id) && !keys.has(id.toLowerCase())
+    ? null
+    : store.read<unknown>(collection, id);
+}
+
+async function withLegacyMetadata(store: JsonStore, items: HistoryItem[]) {
+  const [upload, segments] = await Promise.all([
+    legacyReader(store, "upload", items.filter((item) => item.uploadId && item.rawUpload === null).length),
+    legacyReader(store, "segments", items.filter((item) => item.uploadId && item.transcriptAvailable === undefined).length)
+  ]);
+  return mapWithConcurrency({
+    items, options: { concurrency: 4 },
+    worker: async (item) => {
+      const { uploadId } = item;
+      if (!uploadId) return { ...item, transcriptAvailable: false };
+      const [rawUpload, rawSegments] = await Promise.all([
+        item.rawUpload ?? upload(uploadId),
+        item.transcriptAvailable === undefined ? segments(uploadId) : null
+      ]);
+      return {
+        ...item,
+        rawUpload,
+        transcriptAvailable: item.transcriptAvailable
+          ?? Boolean(parseDailyReflectionCanonicalTranscript(rawSegments, uploadId))
+      };
+    }
+  });
+}
+
+export async function readDailyReflectionHistory(
+  repository: DailyReflectionRepository, store: JsonStore, accountId: string
+) {
+  const snapshot = repository.listHistorySnapshot(accountId);
+  if (!snapshot.items.some((item) => item.uploadId
+    && (item.rawUpload === null || item.transcriptAvailable === undefined))) {
+    return snapshot.items.map((item) => ({ ...item, transcriptAvailable: item.transcriptAvailable ?? false }));
+  }
+
+  // Files supply display metadata only, never proof of upload success.
+  // Refresh the complete snapshot once on a concurrent write, without
+  // holding a transaction over I/O or spinning under sustained writes.
+  const items = await withLegacyMetadata(store, snapshot.items);
+  if (repository.historyRevision() === snapshot.revision) return items;
+  return withLegacyMetadata(store, repository.listHistorySnapshot(accountId).items);
 }
 
 export function dailyReflectionAssetAttemptId(input: {
