@@ -285,3 +285,20 @@ it("rejects a lagging renderer's exact old snapshot without deleting a newer or 
     } finally { fresh.dispose(); }
   } finally { off(); clearFormalNotebookDraftsForAccount("owner"); }
 });
+
+it("checks the shared login again when the controller resolves after a new editor has written", async () => {
+  const login = "daily-brief:session-change:login";
+  const onLogout = vi.fn(async () => {
+    localStorage.setItem(login, "replacement");
+    localStorage.setItem(key, "new text");
+  });
+  try {
+    render(<ProductAccountMenu accountId="owner" onLogout={onLogout} userLabel="demo" />);
+    fireEvent.click(screen.getByRole("button", { name: /账号菜单/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "退出登录" })); });
+    expect(onLogout).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(key)).toBe("new text");
+  } finally {
+    localStorage.removeItem(login);
+  }
+});

@@ -1,5 +1,5 @@
 import { createSessionLogout } from "./session-logout";
-import { announceSessionChange } from "./session-change";
+import { announceLogin } from "./session-change";
 import { z } from "zod";
 
 import { parseQaBrowserNdjsonStream } from "@/lib/client/qa-ndjson-stream";
@@ -629,7 +629,7 @@ export function createDateCompanionApi(fetcher: typeof fetch = fetch): DateCompa
         signal
       });
       const { user } = await parseJsonResponse(response, AuthResponseSchema);
-      announceSessionChange();
+      announceLogin();
       return user;
     },
 
@@ -642,7 +642,7 @@ export function createDateCompanionApi(fetcher: typeof fetch = fetch): DateCompa
         signal
       });
       const { user } = await parseJsonResponse(response, AuthResponseSchema);
-      announceSessionChange();
+      announceLogin();
       return user;
     },
 

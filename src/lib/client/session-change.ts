@@ -9,6 +9,23 @@ type Listener = (notice: Notice) => void;
 const listeners = new Set<Listener>();
 let endpoint: BroadcastChannel | null = null;
 let generation = 0;
+// A login can race an already sampled 401, including while a browser has
+// queued but not dispatched its storage event. This anonymous write fence
+// can veto destructive cleanup. It never establishes identity.
+const loginKey = channel + ":login";
+let peerInvalidations = 0;
+export const invalidationCount = () => peerInvalidations;
+export function loginFence() {
+  try { return window.localStorage.getItem(loginKey); }
+  catch { return null; }
+}
+
+export function announceLogin() {
+  try { window.localStorage.setItem(loginKey, Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-")); }
+  catch { /* Notifications and server verification remain available. */ }
+  announceSessionChange();
+}
+
 let recovery: ReturnType<typeof watchSession> | undefined;
 export const hasSessionRecovery = () => !!recovery;
 export const bindSessionRevision = (value: string | null) => recovery?.bind(value) ?? true;
@@ -65,6 +82,7 @@ export async function duringRevocation<T>(run: () => Promise<T>) {
 function receive(value: unknown, peer = false) {
   if (peer && value === "recheck" && verifying.has(generation)) return;
   if (value !== "invalidate" && value !== "recheck") return;
+  if (peer && value === "invalidate") peerInvalidations++;
   if (recovery) { recovery.notice(); return; }
   deliver(value);
 }

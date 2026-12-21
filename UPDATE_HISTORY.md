@@ -16682,3 +16682,9 @@ thinking-agent 与 thinking-card-version 将显式关联的工作卡版本与其
 - 初版 PR 四个提交、90 个文件均与 GitHub 对象一致。独立审查与隔离 Chrome 复现混合通知通道双向共 8/8 旧页保留、旧回执与前台 401 争用、手帐读取 401 在丢回执时误删本地稿。服务端拒绝了旧身份读取。调整 src/lib/client 的 session-change、session-logout，新增 session-recovery 及 session-change.test。各 API 解析身份成功后才采纳修订。入口 entry-navigation 统一以双通道最小通知触发正式身份读取，按当前登录修订淘汰一次，不把通知作为身份。globals.css 保护弹层与正文，失败保留原节点供重试。前台、冻结恢复、历史恢复主动重验，隐藏停止周期检查。可见时正常 60 秒和无广播时 10 秒保底，因为始终并排的接收窗口无法知道发送方是否完全失联。未向事件写入用户信息或修订。
 - 修订 product-account-menu、reflection-app-shell、learning-shell、日常与约会 session 和 date-companion-notebook。将退出回执与视图卸载分离，身份不确定时不把重验当作清稿授权。短期本地标记只在其他页讨论先返回 401 时延后清稿，不参与鉴权。中间曾遗漏日常退出 AbortSignal，原测试捕获后改用独立有界信号。中间生产构建双通知与迟到退出七场景复验通过，初次独立窗口测试有两项未触发真实焦点事件，改用同窗口真实标签交叉验证。修订后 87 项聚焦、393 项定向、364 项会话检查通过，测试集有重叠。
 - 本记录写入时尚未完成最终 PR HEAD 全仓和双平台复验，结果另见本机 output/global-home-materials-a-phase5b/。保留历史 PDF、OCR 原件缺失限制。冻结快照、通信全失效到首次重验间的可见窗口以及旧客户端不能保证即时撤回。上线前需透传双向 X-Session-Revision、禁止身份缓存、保留旧静态资源并核实真实队列、备份和回退。本阶段不连接生产，不调用付费模型，不部署。
+
+### 5B 末轮复审补记 · 重登后新稿的保护
+
+- 复审 591cb83 时，在隔离 Chrome 两个真实标签中暂缓已采样的退出确认 401。同账号重登并输入新稿后再放行，该旧回执错误轮换新编辑器的写标记，导致草稿丢失。暂缓 POST 后再采样则正常。正式服务记录未变。
+- session-change 与 date-companion-api 在成功登录或注册时写入不含身份的随机本地标记。session-logout 检查确认期间的新失效通知与标记，product-account-menu 在清稿前复核。date-companion-notebook 拒绝旧编辑器的迟到写入和清理。标记只可阻止破坏性操作，不提供权限。存储拒绝且通知全失时仍受浏览器能力限制。
+- session-change.test.ts 与 account-logout.test.tsx 新增五项，临时副本先确认五项修前失败，修后 npm test 相关聚焦 92、定向 394、身份 368 通过，组间重叠。新提交的正式构建、隔离 Chrome、全仓及 GitHub 门禁结果另记在本机 5B 报告，未部署。

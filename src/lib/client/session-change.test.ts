@@ -227,3 +227,44 @@ it("immediately protects the sender while its logout redirect is pending", async
   await vi.advanceTimersByTimeAsync(4000);
   expect(retire).toHaveBeenCalledOnce();
 });
+
+it.each(["storage", "broadcast", "queued"])("rejects a logout 401 sampled before a new login (%s)", async mode => {
+  const transport = vi.fn().mockResolvedValueOnce(result("one")).mockResolvedValueOnce(result("one"))
+    .mockImplementationOnce(async () => {
+      const stale = result("", 401);
+      if (mode === "broadcast") broadcast.onmessage?.({ data: "invalidate" });
+      else if (mode === "storage") peer();
+      else localStorage.setItem(key + ":login", "new");
+      return stale;
+    });
+  const api = createSessionLogout((path, init) => transport(path, init));
+  try {
+    await api.identify(undefined, r => r.json());
+    await expect(api.logout(undefined, async () => {})).rejects.toMatchObject({ state: "replaced" });
+    expect(transport).toHaveBeenCalledTimes(3);
+  } finally {
+    localStorage.removeItem(key + ":login");
+  }
+});
+
+it("does not let a stale discussion overwrite or erase a draft before the login event is delivered", async () => {
+  const onUnauthorized = vi.fn();
+  const options = { accountId: "owner", relationshipId: "one", relationshipName: "sample",
+    relationshipStatus: "established" as const, storage: localStorage };
+  const old = createFormalNotebookAdapter({ ...options, onUnauthorized,
+    request: async () => { throw new PreparationRequestError("expired", 401, "unauthorized"); } });
+  localStorage.setItem(key + ":login", "new");
+  const fresh = createFormalNotebookAdapter(options);
+  try {
+    fresh.writeDraft(null, { input: "new draft" });
+    old.writeDraft(null, { input: "obsolete" });
+    await expect(old.openDiscussion("one")).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+    expect(localStorage.getItem(old.storageKey)).toContain("new draft");
+  } finally {
+    old.dispose();
+    fresh.dispose();
+    localStorage.removeItem(old.storageKey);
+    localStorage.removeItem(key + ":login");
+  }
+});

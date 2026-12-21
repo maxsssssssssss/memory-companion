@@ -2,7 +2,7 @@ import type { PreparationSource, PreparationView } from "@/lib/domain/date-compa
 import type { PreviewAdapter, PreviewClue, PreviewDraft, PreviewMutation, PreviewOperation, PreviewRecord, PreviewSendInput, PreviewSnapshot, PreviewStorage } from "@/components/date-companion/prepare-notebook/model";
 import { PreviewError } from "@/components/date-companion/prepare-notebook/model";
 import { preparationRequest, PreparationRequestError, type PreparationCatalog } from "./date-companion-preparation-api";
-import { pendingLogoutReceipt, recheckThisDocument, sessionGeneration } from "./session-change";
+import { loginFence, pendingLogoutReceipt, recheckThisDocument, sessionGeneration } from "./session-change";
 import { FORMAL_NOTEBOOK_DRAFT_NAMESPACE, notebookWriterKey } from "./date-companion-notebook-storage";
 
 export { clearFormalNotebookDraftsForAccount, FORMAL_NOTEBOOK_DRAFT_NAMESPACE } from "./date-companion-notebook-storage";
@@ -65,6 +65,7 @@ function operation(pending: Pending): PreviewOperation {
 
 export function createFormalNotebookAdapter(options: FormalNotebookOptions): FormalNotebookAdapter {
   const generation = sessionGeneration();
+  const login = loginFence();
   let storageKey = `${FORMAL_NOTEBOOK_DRAFT_NAMESPACE}:${encodeURIComponent(options.accountId)}:${encodeURIComponent(options.relationshipId || "new-relationship")}`;
   let activeRelationshipId = options.relationshipId;
   const storage = options.storage === undefined ? storageDefault() : options.storage;
@@ -74,7 +75,7 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
   try { writer = storage?.getItem(writerKey) ?? null; }
   catch { /* Server history is independent of local storage. */ }
   const canWrite = () => {
-    if (!storage || generation !== sessionGeneration()) return false;
+    if (!storage || generation !== sessionGeneration() || login !== loginFence()) return false;
     try { return storage.getItem(writerKey) === writer; }
     catch { return false; }
   };
@@ -221,7 +222,7 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
     if (disposed || state.loggedOut || generation !== sessionGeneration()) return;
     // The shell callback clears every draft for this account. A stale
     // discussion read may only discard its own in-memory copy.
-    if (pendingLogoutReceipt()) {
+    if (pendingLogoutReceipt() || login !== loginFence()) {
       clearAccount(false);
       recheckThisDocument();
       return;

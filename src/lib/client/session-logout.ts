@@ -1,4 +1,4 @@
-import { bindSessionRevision, duringRevocation, sessionGeneration } from "./session-change";
+import { bindSessionRevision, duringRevocation, invalidationCount, loginFence, sessionGeneration } from "./session-change";
 
 type LogoutState = "failed" | "cancelled" | "timeout" | "network" | "expired" | "replaced" | "unknown" | "superseded";
 
@@ -59,6 +59,7 @@ export function createSessionLogout(request: (input: string, init: RequestInit) 
 
   async function logout(signal: AbortSignal | undefined, validate: (response: Response) => Promise<unknown>) {
     const expected = revision;
+    const login = loginFence();
     const generation = sessionGeneration();
     const current = () => generation === sessionGeneration() && revision === expected && !signal?.aborted;
     if (!current()) throw new LogoutFailure("cancelled");
@@ -69,7 +70,7 @@ export function createSessionLogout(request: (input: string, init: RequestInit) 
       return;
     }
 
-    const revoke = () => duringRevocation(() => revokeSession(expected, signal, validate, current));
+    const revoke = () => duringRevocation(() => revokeSession(expected, signal, validate, current, login));
     // A second tab must not race a pending receipt with a second POST.
     // The lock is local to this login and released on every completion path.
     let locks: LockManager | undefined;
@@ -91,7 +92,7 @@ export function createSessionLogout(request: (input: string, init: RequestInit) 
   }
 
   async function revokeSession(expected: string, signal: AbortSignal | undefined,
-    validate: (response: Response) => Promise<unknown>, current: () => boolean) {
+    validate: (response: Response) => Promise<unknown>, current: () => boolean, login: string | null) {
     let failure: LogoutFailure | undefined;
     try {
       await bounded(8000, signal, async deadline => {
@@ -110,6 +111,7 @@ export function createSessionLogout(request: (input: string, init: RequestInit) 
 
     // The server may already have revoked the session even after a network error.
     // A subsequent login (including the same user) must win over a late receipt.
+    const notices = invalidationCount();
     let check: Response;
     try {
       check = await bounded(4000, signal, deadline => request("/api/auth/me", { method: "GET", cache: "no-store", signal: deadline }));
@@ -119,6 +121,9 @@ export function createSessionLogout(request: (input: string, init: RequestInit) 
     }
     if (!current()) throw new LogoutFailure("superseded");
     if (check.status === 401) {
+      // Do not rotate the new editor's writer on the strength of an old
+      // identity sample. Recovery rechecks after the revocation lock exits.
+      if (login !== loginFence() || notices !== invalidationCount()) throw new LogoutFailure("replaced");
       if (failure) throw new LogoutFailure("expired", failure);
       return;
     }
