@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "fs/promises";
+import { mkdtemp, readdir, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -85,6 +85,17 @@ describe("auth session", () => {
       deleteSessionForRequest(race.request, store, race.revision)));
     expect(results.sort()).toEqual(["expired", "expired", "expired", "revoked"]);
     expect(await getAuthenticatedUser(second.request, store)).toEqual(user);
+  });
+
+  it("grants one revocation across independent stores and leaves no session artifacts", async () => {
+    const stores = Array.from({ length: 12 }, () => new JsonStore(tempDir));
+    for (let round = 0; round < 16; round++) {
+      const session = await createAuthenticatedSession("owner", store);
+      const results = await Promise.all(stores.map(peer => peer.deleteIfPresent("sessions", session.id)));
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect(await store.read("sessions", session.id)).toBeNull();
+    }
+    expect(await readdir(join(tempDir, "sessions"))).toEqual([]);
   });
 
   it("uses a separate data root and store for each user", async () => {

@@ -132,9 +132,19 @@ export class JsonStore {
   /** Only the caller that actually removed the file owns the revocation. */
   async deleteIfPresent(collection: string, id: string): Promise<boolean> {
     const file = this.pathFor(collection, id);
+    // Windows can acknowledge several pending unlinks of the same file.
+    // Claim its name first. Only a caller that removes its own unique claim
+    // may report success, even with separate web processes sharing the store.
+    const claim = process.platform === "win32" ? file + "." + randomUUID() + ".tmp" : file;
+    try {
+      if (claim !== file) await renameWithTransientRetry(file, claim);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return false;
+      throw error;
+    }
     for (let attempt = 0; ; attempt++) {
       try {
-        await unlink(file);
+        await unlink(claim);
         return true;
       } catch (error) {
         const code = error && typeof error === "object" && "code" in error ? error.code : null;
