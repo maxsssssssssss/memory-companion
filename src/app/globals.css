@@ -4595,3 +4595,20 @@ button:disabled {
     font-size: 21px;
   }
 }
+
+/* Cover portals and the native top layer too. Keep layout and editor nodes. */
+html[data-session-shield] body *:not([data-session-retry], [data-session-retry] *) {
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transition: none !important;
+}
+html[data-session-shield] body { background: var(--paper); }
+dialog[data-session-retry] {
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--line);
+  padding: 24px;
+  max-width: min(90vw, 26rem);
+  border-radius: 12px;
+}
+dialog[data-session-retry] button { min-height: 44px; padding-inline: 18px; }

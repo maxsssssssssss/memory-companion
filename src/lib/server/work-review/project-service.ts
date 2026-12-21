@@ -79,6 +79,10 @@ export class WorkProjectService {
     return this.repository.listTodoProjects(accountId, todoId);
   }
 
+  listProjectsForTodos(accountId: string, todos: readonly { id: string; version: number }[]) {
+    return this.repository.listProjectsForTodos(accountId, todos);
+  }
+
   listMeetingIdsByScope(accountId: string, scope: WorkProjectScopeFilter) {
     return this.repository.listMeetingIdsByScope(accountId, scope);
   }

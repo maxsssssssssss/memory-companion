@@ -445,6 +445,8 @@ export function ReflectionTodayJ({
               : browserRecordingEnabled ? "开始讲述" : "上传录音";
   const elapsed = formatRecordingDuration(snapshot.clientReportedDurationMs);
   const allowCapture = !waiting && !recording && !stopping && !following;
+  const idleGlass = browserRecordingEnabled && allowCapture && !recovery && !panel && !hidden
+    && recordingRecoveryReady && session.historyState === "ready" && session.operation === "idle";
   const showUploadGlyph = !browserRecordingEnabled && allowCapture;
   const panelTitles: Record<Panel, string> = {
     source: recorderError ? "无法开始录音" : "选择录音来源",
@@ -497,7 +499,7 @@ export function ReflectionTodayJ({
           ref={primary}
           type="button"
         >
-          <span className={styles.glassStage} data-upload={showUploadGlyph || undefined}>
+          <span className={styles.glassStage} data-record-glass={idleGlass ? "idle" : undefined} data-upload={showUploadGlyph || undefined}>
             <ReflectionJGlass activeStream={recording && !hidden && !capturePaused ? stream : null}
               processing={sendingVisible || Boolean(acceptedId)} taskState={submitting} />
             {showUploadGlyph && <span className={styles.glassUpload}><Icon name="upload" /></span>}

@@ -1125,6 +1125,72 @@ describe("Daily Reflection workflow API", () => {
     expect(disabled.status).toBe(404);
   });
 
+  it("keeps history queries bounded and reads only missing compatibility assets outside the snapshot", async () => {
+    for (let i = 0; i < 28; i++) {
+      const id = "legacy_" + String(i).padStart(2, "0");
+      repository.createReflection({
+        id, accountId, uploadId: "u_" + id, inputMethod: "file_upload", sourceOrigin: "user_reflection",
+        processingProfile: "full_recording", ingestionContext: "daily_reflection", idempotencyKey: id
+      });
+    }
+    for (const id of ["legacy_00", "legacy_27"]) {
+      const uploadId = "u_" + id;
+      await store.write("uploads", uploadId, uploadRecord({ reflectionId: id, uploadId }));
+      await store.write("segments", uploadId, [segment(uploadId)]);
+    }
+    const read = vi.spyOn(store, "read");
+    const statement: Database.Statement = Object.getPrototypeOf(database.prepare("SELECT 1"));
+    const reads = [vi.spyOn(statement, "get"), vi.spyOn(statement, "all"), vi.spyOn(statement, "iterate")];
+    const prepare = vi.spyOn(database, "prepare");
+    try {
+      const response = await listDailyReflections(new Request("http://localhost/api/daily-reflections"));
+      const { reflections } = DailyReflectionHistoryResponseSchema.parse(await response.json());
+      expect(reflections).toHaveLength(24);
+      expect(reflections[0]).toMatchObject({ id: "legacy_27", recordingName: "reflection.wav", transcriptAvailable: true });
+      expect(reflections.at(-1)?.id).toBe("legacy_04");
+      expect(read.mock.calls).toEqual([["uploads", "u_legacy_27"], ["segments", "u_legacy_27"]]);
+      expect(prepare.mock.calls.filter(([sql]) => /SELECT/i.test(sql)).length).toBeLessThanOrEqual(12);
+      expect(reads.reduce((sum, spy) => sum + spy.mock.calls.length, 0)).toBeLessThanOrEqual(12);
+    } finally {
+      prepare.mockRestore();
+      for (const spy of reads) spy.mockRestore();
+      read.mockRestore();
+    }
+  });
+
+  it("uses file metadata for display only and prefers an invalid publication over a valid old file", async () => {
+    const reflectionId = "legacy_receipt";
+    const { reflection } = createV2CardReviewPending({ reflectionId, operationKey: "history_receipt" });
+    const uploadId = reflection.uploadId!;
+    const payload = { ...uploadRecord({ reflectionId, uploadId }), uploadFingerprint: "d".repeat(64) };
+    await store.write("uploads", uploadId, { ...payload, originalName: "older.wav" });
+    await store.write("segments", uploadId, [segment(uploadId)]);
+    const get = async () => (await (await listDailyReflections(new Request("http://localhost/api/daily-reflections"))).json()).reflections[0];
+    expect(await get()).toMatchObject({ recordingName: "reflection.wav", candidateCount: 1, pendingCount: 1 });
+    database.prepare("DELETE FROM dr_asset_publications WHERE account_id = ? AND asset_kind = 'upload'").run(accountId);
+    database.prepare("UPDATE dr_asset_publications SET payload_json = ? WHERE account_id = ? AND asset_kind = 'segments'")
+      .run(JSON.stringify([segment("wrong_upload")]), accountId);
+    expect(await get()).toMatchObject({
+      recordingName: "older.wav", transcriptAvailable: false, uploadState: "unresolved"
+    });
+  });
+
+  it("rechecks deletion during legacy I/O without holding a database transaction", async () => {
+    const id = "removed_during_read";
+    const { reflection } = repository.createReflection({
+      id, accountId, uploadId: "old_upload", inputMethod: "file_upload", sourceOrigin: "user_reflection",
+      processingProfile: "full_recording", ingestionContext: "daily_reflection", idempotencyKey: id
+    });
+    const read = vi.spyOn(store, "read").mockImplementationOnce(async () => {
+      expect(database.inTransaction).toBe(false);
+      repository.transitionStatus({ accountId, reflectionId: id, expectedVersion: reflection.version, status: "deleted" });
+      return null;
+    });
+    const response = await listDailyReflections(new Request("http://localhost/api/daily-reflections"));
+    expect(read).toHaveBeenCalled();
+    expect(await response.json()).toEqual({ reflections: [] });
+  });
+
   it("lists only the current account's non-deleted recent records with bounded source-aware summaries", async () => {
     const service = new DailyReflectionService(repository);
     service.createReflection({

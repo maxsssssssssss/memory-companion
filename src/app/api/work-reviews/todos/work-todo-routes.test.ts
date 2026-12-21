@@ -310,6 +310,39 @@ afterEach(() => {
 });
 
 describe("Work Todo routes", () => {
+  it("batches both Today lists and preserves the single-resource reference order", async () => {
+    const database = state.database!;
+    const accountId = "account_a";
+    const repo = new WorkProjectRepository(database);
+    const ids = ["Z", "A"].map((name) => repo.createProject({
+      accountId, name, operationKey: "new_" + name, description: null
+    }).project.id);
+    const day = "2026-09-04";
+    for (let i = 0; i < 80; i++) {
+      todoRepository.createManualTodo({
+        accountId, ...manualBody("batch_" + i, { myDayDate: day, projectIds: i % 2 ? ids : [] })
+      });
+    }
+    repo.updateProject({ accountId, projectId: ids[1], operationKey: "archive_a", expectedVersion: 0, status: "archived" });
+    for (const view of ["today", "planned"] as const) {
+      const expected = todoRepository.listTodos({ accountId, view, day })
+        .map((todo) => ({ ...todo, projects: repo.listTodoProjects(accountId, todo.id) }));
+      const statement: Database.Statement = Object.getPrototypeOf(database.prepare("SELECT 1"));
+      const reads = [vi.spyOn(statement, "get"), vi.spyOn(statement, "all"), vi.spyOn(statement, "iterate")];
+      const prepare = vi.spyOn(database, "prepare");
+      try {
+        const response = await listTodos(new Request(`http://localhost/api/work-reviews/todos?view=${view}&day=${day}`));
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ todos: expected });
+        expect(prepare.mock.calls.filter(([sql]) => /SELECT/i.test(sql))).toHaveLength(2);
+        expect(reads.reduce((sum, spy) => sum + spy.mock.calls.length, 0)).toBe(2);
+      } finally {
+        prepare.mockRestore();
+        for (const spy of reads) spy.mockRestore();
+      }
+    }
+  });
+
   it("rejects projectIds on ordinary edits without consuming the operation or changing the Todo", async () => {
     const todo = todoRepository.createManualTodo({ accountId: "account_a", ...manualBody("strict_edit") }).todo;
     const context = routeContext({ todoId: todo.id });

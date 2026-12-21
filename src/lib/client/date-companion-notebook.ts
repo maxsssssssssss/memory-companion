@@ -2,19 +2,10 @@ import type { PreparationSource, PreparationView } from "@/lib/domain/date-compa
 import type { PreviewAdapter, PreviewClue, PreviewDraft, PreviewMutation, PreviewOperation, PreviewRecord, PreviewSendInput, PreviewSnapshot, PreviewStorage } from "@/components/date-companion/prepare-notebook/model";
 import { PreviewError } from "@/components/date-companion/prepare-notebook/model";
 import { preparationRequest, PreparationRequestError, type PreparationCatalog } from "./date-companion-preparation-api";
+import { loginFence, pendingLogoutReceipt, recheckThisDocument, sessionGeneration } from "./session-change";
+import { FORMAL_NOTEBOOK_DRAFT_NAMESPACE, notebookWriterKey } from "./date-companion-notebook-storage";
 
-/** Only disposable UI state and requests whose outcome is unknown use this store.
- * Discussion, message, item and source data always come from authenticated APIs. */
-export const FORMAL_NOTEBOOK_DRAFT_NAMESPACE = "daily-brief.prepare-notebook.formal-ui.v1";
-export function clearFormalNotebookDraftsForAccount(accountId: string, storage?: Pick<Storage, "length" | "key" | "removeItem">) {
-  try {
-    const target = storage ?? (typeof window === "undefined" ? null : window.localStorage);
-    if (!target) return;
-    const prefix = `${FORMAL_NOTEBOOK_DRAFT_NAMESPACE}:${encodeURIComponent(accountId)}:`;
-    const keys = Array.from({ length: target.length }, (_, index) => target.key(index)).filter((key): key is string => !!key && key.startsWith(prefix));
-    keys.forEach(key => target.removeItem(key));
-  } catch { /* Logging out must remain possible when browser storage is unavailable. */ }
-}
+export { clearFormalNotebookDraftsForAccount, FORMAL_NOTEBOOK_DRAFT_NAMESPACE } from "./date-companion-notebook-storage";
 export type FormalNotebookRecord = PreviewRecord & { reviewAvailable?: boolean };
 export type FormalNotebookMaterials = { records?: FormalNotebookRecord[]; clues?: PreviewClue[];
   status?: PreviewSnapshot["materialsStatus"]; error?: string | null };
@@ -26,7 +17,7 @@ type Pending = {
   kind: PreviewOperation["kind"]; input: string; attempts: number;
   status: "running" | "unknown" | "cancelled"; reconciled?: boolean;
 };
-type LocalState = { schema: 1; drafts: Record<string, PreviewDraft>; editVersions: Record<string, number>; pending: Record<string, Pending> };
+type LocalState = { schema: 1; writer?: string | null; drafts: Record<string, PreviewDraft>; editVersions: Record<string, number>; pending: Record<string, Pending> };
 export interface FormalNotebookOptions {
   accountId: string;
   relationshipId: string;
@@ -73,14 +64,25 @@ function operation(pending: Pending): PreviewOperation {
 }
 
 export function createFormalNotebookAdapter(options: FormalNotebookOptions): FormalNotebookAdapter {
+  const generation = sessionGeneration();
+  const login = loginFence();
   let storageKey = `${FORMAL_NOTEBOOK_DRAFT_NAMESPACE}:${encodeURIComponent(options.accountId)}:${encodeURIComponent(options.relationshipId || "new-relationship")}`;
   let activeRelationshipId = options.relationshipId;
   const storage = options.storage === undefined ? storageDefault() : options.storage;
   const request = options.request ?? preparationRequest;
+  const writerKey = notebookWriterKey(options.accountId);
+  let writer: string | null = null;
+  try { writer = storage?.getItem(writerKey) ?? null; }
+  catch { /* Server history is independent of local storage. */ }
+  const canWrite = () => {
+    if (!storage || generation !== sessionGeneration() || login !== loginFence()) return false;
+    try { return storage.getItem(writerKey) === writer; }
+    catch { return false; }
+  };
   let local = emptyLocal();
   try {
     const saved = JSON.parse(storage?.getItem(storageKey) ?? "null") as LocalState | null;
-    if (saved?.schema === 1 && saved.drafts && saved.pending && saved.editVersions) {
+    if (saved?.schema === 1 && (saved.writer === undefined || saved.writer === writer) && saved.drafts && saved.pending && saved.editVersions) {
       local = { schema: 1, drafts: saved.drafts, editVersions: saved.editVersions, pending: {} };
       for (const [key, value] of Object.entries(saved.pending)) {
         if (value?.key === key && ["POST", "PATCH", "DELETE"].includes(value.method) && typeof value.path === "string"
@@ -107,7 +109,17 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
   const flights = new Map<string, Promise<PreparationView | null>>();
   let disposed = false, loadedOnce = false, epoch = 0, readEpoch = 0, selectedEpoch = 0;
   let poll: ReturnType<typeof setTimeout> | undefined;
-  const persist = () => { try { storage?.setItem(storageKey, JSON.stringify(local)); } catch { /* Server saves remain authoritative. */ } };
+  const persist = () => {
+    if (disposed || state.loggedOut || !storage || !canWrite()) return;
+    try {
+      const snapshot = JSON.stringify({ ...local, writer });
+      storage.setItem(storageKey, snapshot);
+      // Recheck if another renderer revoked the writer during this write.
+      if (storage.getItem(writerKey) !== writer && storage.getItem(storageKey) === snapshot) {
+        storage.removeItem(storageKey);
+      }
+    } catch { /* Server saves remain authoritative. */ }
+  };
   const publish = (patch: Partial<PreviewSnapshot> = {}) => {
     if (disposed) return;
     state = { ...state, ...patch, drafts: local.drafts };
@@ -118,18 +130,19 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
     if (prior) publish({ operations: { ...state.operations, [key]: { ...prior, ...patch } } });
   };
   const adoptCreatedRelationship = (view: PreparationView) => {
-    if (activeRelationshipId || !view.relationshipId) return;
+    if (disposed || generation !== sessionGeneration() || activeRelationshipId || !view.relationshipId) return;
     activeRelationshipId = view.relationshipId;
     const priorKey = storageKey;
     storageKey = `${FORMAL_NOTEBOOK_DRAFT_NAMESPACE}:${encodeURIComponent(options.accountId)}:${encodeURIComponent(activeRelationshipId)}`;
+    if (!canWrite()) return;
     // A first send may establish the relationship. Move only temporary UI state;
     // the discussion itself is still read again from the formal API on remount.
     try {
       const saved = JSON.parse(storage?.getItem(storageKey) ?? "null") as LocalState | null;
-      if (saved?.schema === 1 && saved.drafts && saved.pending && saved.editVersions) {
+      if (saved?.schema === 1 && (saved.writer === undefined || saved.writer === writer) && saved.drafts && saved.pending && saved.editVersions) {
         local = { schema: 1, drafts: { ...saved.drafts, ...local.drafts }, pending: { ...saved.pending, ...local.pending }, editVersions: { ...saved.editVersions, ...local.editVersions } };
       }
-      persist(); storage?.removeItem(priorKey);
+      persist(); if (canWrite()) storage?.removeItem(priorKey);
     } catch { persist(); }
   };
   const sourcesFor = () => {
@@ -195,14 +208,34 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
   const assertActive = () => {
     if (disposed || state.loggedOut) throw new PreviewError("unavailable", "登录状态已变化，请重新进入准备页。");
   };
-  const clearAccount = () => {
+  const clearAccount = (erase = true) => {
     epoch++; readEpoch++; selectedEpoch++; clearTimeout(poll);
     controllers.forEach(controller => controller.abort()); controllers.clear();
-    local = emptyLocal(); try { storage?.removeItem(storageKey); } catch { /* best effort */ }
+    local = emptyLocal();
+    if (erase && !disposed && canWrite()) {
+      try { storage?.removeItem(storageKey); } catch { /* best effort */ }
+    }
     publish({ loggedOut: true, loading: false, discussions: [], availableSources: [], clues: [], operations: {}, currentDiscussionId: null });
   };
   const handleAuth = (error: unknown) => {
-    if (error instanceof PreparationRequestError && error.status === 401) { clearAccount(); options.onUnauthorized?.(); }
+    if (!(error instanceof PreparationRequestError) || error.status !== 401) return;
+    if (disposed || state.loggedOut || generation !== sessionGeneration()) return;
+    // The shell callback clears every draft for this account. A stale
+    // discussion read may only discard its own in-memory copy.
+    if (pendingLogoutReceipt() || login !== loginFence()) {
+      clearAccount(false);
+      recheckThisDocument();
+      return;
+    }
+    let replaced = false;
+    try { replaced = !!storage && storage.getItem(writerKey) !== writer; }
+    catch {
+      clearAccount();
+      recheckThisDocument();
+      return;
+    }
+    clearAccount();
+    if (!replaced) options.onUnauthorized?.();
   };
   const handleInaccessible = (error: unknown, id?: string | null) => {
     handleAuth(error);

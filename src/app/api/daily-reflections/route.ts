@@ -29,10 +29,9 @@ import {
   isDailyReflectionBrowserRecordingEnabled,
   isDailyReflectionToySyncEnabled,
   isDailyReflectionUploadEnabled,
-  parseDailyReflectionCanonicalTranscript,
   publishDailyReflectionAsset,
   processDailyReflectionUpload,
-  readDailyReflectionPublishedAsset,
+  readDailyReflectionHistory,
   readDailyReflectionJob,
   resolveDailyReflectionAuthoritativeDuration,
   resolveDailyReflectionInputContract,
@@ -105,99 +104,67 @@ export async function GET(request: Request) {
   }
 
   const repository = getDailyReflectionRepository();
-  const reflections = await Promise.all(
-    repository.listAccountReflections(authContext.user.id).map(async (reflection) => {
-      const detail = repository.getReflectionDetail(authContext.user.id, reflection.id);
-      const plan = detail.processingPlan;
-      let recordingDate: string | null = null;
-      let recordingName: string | undefined;
-      let durationSeconds: number | undefined;
-      let transcriptAvailable = false;
-      if (plan) {
-        const [rawUpload, rawSegments] = await Promise.all([
-          readDailyReflectionPublishedAsset<unknown>({
-            repository,
-            store: authContext.store,
-            accountId: authContext.user.id,
-            reflectionId: reflection.id,
-            uploadId: plan.uploadId,
-            assetKind: "upload"
-          }),
-          readDailyReflectionPublishedAsset<unknown>({
-            repository,
-            store: authContext.store,
-            accountId: authContext.user.id,
-            reflectionId: reflection.id,
-            uploadId: plan.uploadId,
-            assetKind: "segments"
-          })
-        ]);
-        const upload = AudioUploadSchema.safeParse(rawUpload);
-        if (
-          upload.success
-          && isDailyReflectionUploadRecord(rawUpload)
-          && rawUpload.reflectionId === reflection.id
-          && upload.data.id === plan.uploadId
-        ) {
-          recordingDate = upload.data.recordingDate;
-          recordingName = upload.data.originalName.trim() || undefined;
-          durationSeconds = upload.data.durationSeconds;
-        }
-        const segments = parseDailyReflectionCanonicalTranscript(rawSegments, plan.uploadId);
-        transcriptAvailable = Boolean(segments?.length);
+  const history = await readDailyReflectionHistory(repository, authContext.store, authContext.user.id);
+  const reflections = history.map((detail) => {
+    const { reflection, reviewStatuses, rememberedCount, subjectPersonIds, rawUpload, uploadId } = detail;
+    let recordingDate: string | null = null;
+    let recordingName: string | undefined;
+    let durationSeconds: number | undefined;
+    if (uploadId) {
+      const upload = AudioUploadSchema.safeParse(rawUpload);
+      if (
+        upload.success
+        && isDailyReflectionUploadRecord(rawUpload)
+        && rawUpload.reflectionId === reflection.id
+        && upload.data.id === uploadId
+      ) {
+        recordingDate = upload.data.recordingDate;
+        recordingName = upload.data.originalName.trim() || undefined;
+        durationSeconds = upload.data.durationSeconds;
       }
-      const reviewStatuses = detail.cards.length > 0
-        ? detail.cards.map((card) => card.reviewStatus)
-        : detail.candidates.map((candidate) => candidate.status);
-      const pendingCount = reviewStatuses.filter((status) => status === "pending").length;
-      const keptCount = reviewStatuses.filter((status) => status === "kept").length;
-      const excludedCount = reviewStatuses.filter(
-        (status) => status === "excluded" || status === "not_proposed"
-      ).length;
-      const rememberedCount = detail.admissionOperation
-        ? repository.getRememberedCandidateCount(authContext.user.id, reflection.id)
-        : 0;
-      const revokedCount = Math.max(
-        0,
-        (detail.admissionOperation?.admittedCount ?? 0) - rememberedCount
-      );
-      const subjectPersonIds = [...new Set(detail.candidates
-        .filter((candidate) => candidate.status === "kept" && candidate.subjectConfirmed)
-        .map((candidate) => candidate.subjectPersonId)
-        .filter((personId): personId is string => Boolean(personId)))];
-      const displayOrigin = reflection.sourceOrigin === "user_reflection"
-        ? "user_reflection"
-        : reflection.sourceOrigin === "direct_conversation"
-          ? "direct_conversation"
-          : "unknown";
-      const date = recordingDate ?? reflection.createdAt.slice(0, 10);
-      return {
-        id: reflection.id,
-        ...repository.getUploadRecovery(authContext.user.id, reflection.id),
-        status: reflection.status,
-        inputMethod: reflection.inputMethod,
-        sourceOrigin: displayOrigin,
-        recordingDate,
-        ...(recordingName !== undefined ? { recordingName } : {}),
-        ...(durationSeconds !== undefined ? { durationSeconds } : {}),
-        sourceStatement: retrievalSourceStatement(displayOrigin, date),
-        candidateCount: reviewStatuses.length,
-        pendingCount,
-        keptCount,
-        excludedCount,
-        rememberedCount,
-        notSavedCount: detail.admissionOperation
-          ? detail.admissionOperation.rejectedCount
-            + detail.admissionOperation.excludedCount
-            + revokedCount
-          : excludedCount,
-        subjectPersonIds,
-        transcriptAvailable,
-        createdAt: reflection.createdAt,
-        updatedAt: reflection.updatedAt
-      };
-    })
-  );
+    }
+    const pendingCount = reviewStatuses.filter((status) => status === "pending").length;
+    const keptCount = reviewStatuses.filter((status) => status === "kept").length;
+    const excludedCount = reviewStatuses.filter(
+      (status) => status === "excluded" || status === "not_proposed"
+    ).length;
+    const revokedCount = Math.max(
+      0,
+      (detail.admissionOperation?.admittedCount ?? 0) - rememberedCount
+    );
+    const displayOrigin = reflection.sourceOrigin === "user_reflection"
+      ? "user_reflection"
+      : reflection.sourceOrigin === "direct_conversation"
+        ? "direct_conversation"
+        : "unknown";
+    const date = recordingDate ?? reflection.createdAt.slice(0, 10);
+    return {
+      id: reflection.id,
+      uploadState: detail.uploadState,
+      uploadFailure: detail.uploadFailure,
+      status: reflection.status,
+      inputMethod: reflection.inputMethod,
+      sourceOrigin: displayOrigin,
+      recordingDate,
+      ...(recordingName !== undefined ? { recordingName } : {}),
+      ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+      sourceStatement: retrievalSourceStatement(displayOrigin, date),
+      candidateCount: reviewStatuses.length,
+      pendingCount,
+      keptCount,
+      excludedCount,
+      rememberedCount,
+      notSavedCount: detail.admissionOperation
+        ? detail.admissionOperation.rejectedCount
+          + detail.admissionOperation.excludedCount
+          + revokedCount
+        : excludedCount,
+      subjectPersonIds,
+      transcriptAvailable: detail.transcriptAvailable,
+      createdAt: reflection.createdAt,
+      updatedAt: reflection.updatedAt
+    };
+  });
   return NextResponse.json(DailyReflectionHistoryResponseSchema.parse({ reflections }), {
     headers: { "Cache-Control": "private, no-store" }
   });

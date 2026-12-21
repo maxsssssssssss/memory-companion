@@ -3,6 +3,7 @@ import "./globals.css";
 import type { Metadata } from "next";
 import type { Viewport } from "next";
 import type { ReactNode } from "react";
+import { EntryNavigationProvider } from "@/components/product-system/entry-navigation";
 import { ProductCapabilitiesProvider } from "@/components/product-system/product-capabilities";
 import { isWorkReviewEnabled } from "@/lib/server/work-review/runtime-config";
 
@@ -27,7 +28,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="zh-CN">
       <body>
         <ProductCapabilitiesProvider workReviewEnabled={isWorkReviewEnabled()}>
-          {children}
+          <EntryNavigationProvider>{children}</EntryNavigationProvider>
         </ProductCapabilitiesProvider>
       </body>
     </html>

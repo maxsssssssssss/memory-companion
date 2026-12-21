@@ -539,6 +539,26 @@ describe("fenced upload failure recovery", () => {
 });
 
 describe("DailyReflectionRepository", () => {
+  it("matches legacy, pre-role V2 and card detail projections without loading their bodies", () => {
+    createCompletedCandidateSet();
+    createReviewPendingV2();
+    createReviewPendingCards();
+    const items = repository.listHistorySnapshot("account_1").items;
+    expect(items).toHaveLength(3);
+    for (const item of items) {
+      const id = item.reflection.id;
+      const detail = repository.getReflectionDetail("account_1", id);
+      const expected = detail.cards.length
+        ? detail.cards.map((card) => card.reviewStatus)
+        : detail.candidates.map((candidate) => candidate.status);
+      expect(item.reviewStatuses.slice().sort()).toEqual(expected.sort());
+      expect(item.rememberedCount).toBe(repository.getRememberedCandidateCount("account_1", id));
+      expect(item).toMatchObject(repository.getUploadRecovery("account_1", id));
+      expect(item.transcriptAvailable).toBe(true);
+    }
+    expect(repository.listHistorySnapshot("account_2").items).toEqual([]);
+  });
+
   it("persists idempotent V2 input without merging accounts or operation payloads", () => {
     const input = {
       id: "reflection_v2_create",

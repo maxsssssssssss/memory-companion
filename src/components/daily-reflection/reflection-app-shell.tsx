@@ -1,5 +1,6 @@
 "use client";
 
+import { useInitialEntryRead, useReflectionIdentity } from "@/components/product-system/entry-navigation";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -15,6 +16,7 @@ import {
   useLayoutEffect
 } from "react";
 
+import { hasSessionRecovery, isRevoking } from "@/lib/client/session-change";
 import { DailyReflectionApiError } from "@/lib/client/daily-reflection-api";
 import { ProductAccountMenu } from "@/components/product-system/product-account-menu";
 import { ProductSwitcher } from "@/components/product-system/product-switcher";
@@ -141,7 +143,7 @@ function ReadingHeader({ pathname, user, logout }: {
     <div className={readingStyles.account}>
       {pathname !== REFLECTION_ROUTES.think && (user ? <ReflectionThinkingShellActions className={readingStyles.brainstorm} />
         : <span aria-hidden="true" className={`${readingStyles.brainstorm} ${readingStyles.reservedControl}`}>头脑风暴</span>)}
-      {user && logout ? <ProductAccountMenu onLogout={logout} userLabel={user.name?.trim() || user.email} />
+      {user && logout ? <ProductAccountMenu accountId={user.id} onLogout={logout} userLabel={user.name?.trim() || user.email} />
         : <span aria-hidden="true" className={readingStyles.reservedAccount} />}
     </div>
   </header>;
@@ -220,6 +222,7 @@ function useForegroundIdentity(session: DailyReflectionSessionValue) {
   const recheck = session.recheckAccount;
   useEffect(() => {
     if (auth !== "authenticated") { setChecking(false); return; }
+    if (hasSessionRecovery()) return;
     let away = false;
     let request: AbortController | undefined;
     const leave = () => {
@@ -286,6 +289,11 @@ export function ReflectionAppShell({
   const pathname = usePathname();
   const router = useRouter();
   const session = useDailyReflectionSession({ retainAcrossNavigation: true });
+  useInitialEntryRead(pathname === REFLECTION_ROUTES.home && (session.auth.status === "checking"
+    || (session.auth.status === "authenticated" && (!session.recordingRecoveryReady
+      || session.historyState === "idle" || session.historyState === "loading"))));
+  useReflectionIdentity(pathname !== REFLECTION_ROUTES.home || session.auth.status === "checking" ? undefined
+    : session.auth.status === "authenticated" ? session.auth.user.id : null);
   const sessionRef = useRef(session);
   const resultArrival = useRef<string | null>(null);
   const content = useRef<HTMLDivElement | null>(null);
@@ -299,8 +307,13 @@ export function ReflectionAppShell({
     }
   }, [pathname]);
 
+  const signingOut = useRef(false);
   useEffect(() => {
     if (session.auth.status !== "anonymous") return;
+    if (signingOut.current) {
+      router.replace("/date-companion");
+      return;
+    }
     const returnTo = pathname + window.location.search + window.location.hash;
     router.replace("/date-companion?" + new URLSearchParams({ returnTo }));
   }, [pathname, router, session.auth.status]);
@@ -309,7 +322,7 @@ export function ReflectionAppShell({
   const handleApiError = useCallback((error: unknown) => {
     if (!(error instanceof DailyReflectionApiError) || error.status !== 401) return false;
     const current = sessionRef.current.auth;
-    if (current.status === "authenticated" && current.user.id === accountId) void sessionRef.current.initialize();
+    if (!isRevoking() && current.status === "authenticated" && current.user.id === accountId) void sessionRef.current.initialize();
     return true;
   }, [accountId]);
 
@@ -344,7 +357,11 @@ export function ReflectionAppShell({
     return <ReflectionIdentityBoundary pathname={pathname} auth={session.auth} surface={surface}
       retry={() => { retryFocus.current = true; void session.initialize(); }} />;
   }
-  const logout = session.logout;
+  const logout = async () => {
+    signingOut.current = true;
+    try { await session.logout(); }
+    catch (error) { signingOut.current = false; throw error; }
+  };
 
   return (
     <>

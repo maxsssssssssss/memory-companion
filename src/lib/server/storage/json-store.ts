@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "fs/promises";
+import { mkdir, readFile, readdir, rename, rm, unlink, writeFile } from "fs/promises";
 import { dirname, join, resolve } from "path";
 import { setTimeout as wait } from "node:timers/promises";
 import { getDataRootDir } from "@/lib/server/storage/paths";
@@ -126,6 +126,35 @@ export class JsonStore {
         return [];
       }
       throw error;
+    }
+  }
+
+  /** Only the caller that actually removed the file owns the revocation. */
+  async deleteIfPresent(collection: string, id: string): Promise<boolean> {
+    const file = this.pathFor(collection, id);
+    // Windows can acknowledge several pending unlinks of the same file.
+    // Claim its name first. Only a caller that removes its own unique claim
+    // may report success, even with separate web processes sharing the store.
+    const claim = process.platform === "win32" ? file + "." + randomUUID() + ".tmp" : file;
+    try {
+      if (claim !== file) await renameWithTransientRetry(file, claim);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return false;
+      throw error;
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await unlink(claim);
+        return true;
+      } catch (error) {
+        const code = error && typeof error === "object" && "code" in error ? error.code : null;
+        if (code === "ENOENT") return false;
+        // On Windows another reader may still hold a delete-pending handle.
+        // A permission error alone is never evidence of a successful logout.
+        const delay = TRANSIENT_RENAME_RETRY_DELAYS_MS[attempt];
+        if (process.platform !== "win32" || delay === undefined || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw error;
+        await wait(delay);
+      }
     }
   }
 

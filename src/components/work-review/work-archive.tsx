@@ -7,7 +7,7 @@ import a from "./work-archive.module.css";
 export function ArchiveFolder({ title, id, children }: Readonly<{ title: string; id: string; children: ReactNode }>) {
   return <section aria-labelledby={id} className={a.folder}>
     <h2 id={id} tabIndex={-1} className={a.folderLabel}>{title}</h2>
-    <div className={a.cover}><div className={a.paper}>{children}</div></div>
+    <div className={a.cover}><div className={a.paper} data-archive-leaf={id}>{children}</div></div>
   </section>;
 }
 

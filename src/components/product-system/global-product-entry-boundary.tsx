@@ -8,6 +8,7 @@ import {
   type DateCompanionApi
 } from "@/lib/client/date-companion-api";
 
+import { EntryWait, useReturnSurface } from "./entry-navigation";
 import { GlobalProductEntry } from "./global-product-entry";
 import { ProductState } from "./product-primitives";
 import styles from "./product-system.module.css";
@@ -52,6 +53,19 @@ export function GlobalProductEntryBoundary({
     return () => controller.abort();
   }, [attempt, authApi, router]);
 
+  const surface = useReturnSurface(auth.status === "error" || auth.status === "anonymous");
+  if (auth.status === "checking") {
+    return surface ?? (
+      <EntryWait>
+        <main className={styles.globalEntry}>
+          <header className={styles.globalEntryHeader}>
+            <span className={styles.globalWordmark}><span>DB</span><b>Daily Brief</b></span>
+          </header>
+        </main>
+      </EntryWait>
+    );
+  }
+
   if (auth.status !== "authenticated") {
     const error = auth.status === "error";
     return (
@@ -62,7 +76,7 @@ export function GlobalProductEntryBoundary({
               <button onClick={() => setAttempt((value) => value + 1)} type="button">重新尝试</button>
             ) : undefined}
             description={error ? "请检查网络后再试。" : undefined}
-            title={error ? "暂时无法进入" : auth.status === "anonymous" ? "正在返回登录页…" : "正在进入…"}
+            title={error ? "暂时无法进入" : "正在返回登录页…"}
             tone={error ? "error" : "loading"}
           />
         </div>

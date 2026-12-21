@@ -319,6 +319,36 @@ describe("Work Review Todo UI", () => {
     expect(client.listTodos).not.toHaveBeenCalled();
   });
 
+  it("mounts only the requested Today menu and preserves focus and the selected task", async () => {
+    const day = workReviewLocalDay();
+    const tasks = Array.from({ length: 24 }, (_, i) => todo({
+      id: "wrt_" + i, title: "交接文件 " + i, myDayDate: day, currentDueDate: day, isImportant: false
+    }));
+    const client = api({
+      listTodos: vi.fn().mockImplementation(async view => view === "today" ? tasks : [])
+    });
+    render(<WorkReviewToday api={client} />);
+    const button = await screen.findByRole("button", { name: "交接文件 19的更多操作" });
+    expect(screen.getAllByRole("checkbox")).toHaveLength(24);
+    expect(screen.queryByText("移出今天")).toBeNull();
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    const action = screen.getByRole("button", { name: "移出今天" });
+    action.focus();
+    fireEvent.keyDown(action, { key: "Escape" });
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(button);
+    fireEvent.blur(button, { relatedTarget: document.body });
+    expect(screen.queryByText("移出今天")).toBeNull();
+    fireEvent.click(button);
+    fireEvent.click(screen.getByText("标记重要"));
+    await waitFor(() => expect(client.updateTodo).toHaveBeenCalledWith(tasks[19].id,
+      expect.objectContaining({ isImportant: true, expectedVersion: tasks[19].version })));
+    expect(client.updateTodo).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("移出今天")).toBeNull();
+  });
+
   it("keeps Today explicit and offers due or overdue work without auto-adding it", async () => {
     const today = workReviewLocalDay();
     const explicit = todo({ id: "wrt_today", title: "今天明确安排", myDayDate: today });

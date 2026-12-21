@@ -1,5 +1,6 @@
 "use client";
 
+import { useInitialEntryRead } from "@/components/product-system/entry-navigation";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -19,6 +20,7 @@ export function LearningPages() {
   const [titleError, setTitleError] = useState(false);
   const [createError, setCreateError] = useState("");
   const [error, setError] = useState("");
+  useInitialEntryRead(pages === null && !error);
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [creating, setCreating] = useState(false);
@@ -50,7 +52,7 @@ export function LearningPages() {
         <button ref={newButton} className={`${styles.primary} ${book.addButton}`} onClick={() => setCreating(true)}>新建学习页</button>
       </div> : null}
     </header>
-    {titlePage ? <form className={book.titleLeaf} noValidate onSubmit={async (event) => {
+    {titlePage ? <form data-book-shelf={!pages?.length && !title && !error ? "" : undefined} className={book.titleLeaf} noValidate onSubmit={async (event) => {
       event.preventDefault();
       if (inFlight.current) return;
       if (!title.trim()) { setTitleError(true); nameInput.current?.focus(); return; }
@@ -84,12 +86,12 @@ export function LearningPages() {
     </form> : null}
     {error ? <ProductState tone="error" title={error} action={<button type="button" onClick={() => { setError(""); setAttempt((n) => n + 1); }}>重新载入</button>} /> : null}
     <section aria-label="已保存的学习页" hidden={creating}>
-      {pages === null ? <ProductState tone="loading" title="正在读取…" /> : pages.length === 0 ?
+      {pages === null ? !error && <ProductState tone="loading" title="正在读取…" /> : pages.length === 0 ?
         <p className={styles.srOnly}>还没有学习页</p> :
-        <ul className={book.shelf}>{pages.map((page, index) => <li key={page.id} className={index === 0 ? book.cover : book.volume}>
+        <ul data-book-shelf={creating || managing || error ? undefined : ""} className={book.shelf}>{pages.map((page, index) => <li key={page.id} className={index === 0 ? book.cover : book.volume}>
           <Link href={`/learning/${page.id}${page.materialCount ? "" : "?view=materials"}`} className={book.bookLink}>
             <h2>{page.title}</h2><span className={book.count}>{page.materialCount} 份材料</span>
-            <span className={index === 0 ? book.continue : book.enter}>{index === 0 ? (page.materialCount ? "继续学习" : "添加第一份材料") : !page.materialCount ? "添加第一份材料" : null}
+            <span className={index === 0 ? book.continue : book.enter}>{index === 0 ? (page.materialCount ? "继续学习" : "添加第一份材料") : !page.materialCount ? <span>添加第一份材料</span> : null}
               <svg aria-hidden="true" width="22" height="18" viewBox="0 0 24 20" fill="none" stroke="currentColor" strokeWidth="1.4"><path d={index === 0 ? "M2 10h18M14 4l6 6-6 6" : "m9 3 7 7-7 7"}/></svg>
             </span>
           </Link>

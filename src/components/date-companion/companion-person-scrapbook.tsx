@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type MouseEvent } from "react";
-import { useReducedMotion } from "motion/react";
 import type { DateCompanionPersonArchiveState } from "@/lib/client/date-companion-people";
 import type { DateCompanionSessionValue } from "@/lib/client/date-companion-session";
 import { PERSON_MATERIAL_READ_TIMEOUT_MS } from "@/lib/client/date-companion-read-deadline";
@@ -155,7 +154,6 @@ function Featured({ data, onSource, meetingHref, remember, archiveHref, manageHr
 }) {
   const narrow = useSyncExternalStore(listenWidth, isMobile, isDesktopServer);
   const entryPath = usePathname();
-  const reduce = useReducedMotion();
   const board = useRef<HTMLDivElement>(null);
   const entrance = useRef<{ permitted: boolean } | null>(null);
   const seenPapers = useRef(new Set<string>());
@@ -198,7 +196,7 @@ function Featured({ data, onSource, meetingHref, remember, archiveHref, manageHr
     // Directory and management views never render Featured or claim an entrance.
     if (!/^\/date-companion\/a\/people(?:\/[^/]+)?$/.test(entryPath ?? "")) return;
     if (!entrance.current) entrance.current = { permitted: claimPersonBookEntry(entryScope, data.person!.id) };
-    if (reduce || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       stopped.current = true;
       motions.current.forEach(animation => animation.cancel()); motions.current = [];
     }
@@ -249,7 +247,7 @@ function Featured({ data, onSource, meetingHref, remember, archiveHref, manageHr
       cancelAnimationFrame(frame);
       if (startFrame.current === frame) startFrame.current = null;
     };
-  }, [entryPath, entryScope, data.person, lead?.id, shared?.id, latest?.id, narrow, reduce, leadSlot]);
+  }, [entryPath, entryScope, data.person, lead?.id, shared?.id, latest?.id, narrow, leadSlot]);
   const name = nameOf(data.person!);
   const longName = Array.from(name).length > 9;
   const parts = longName ? /^(.+?)(（[^（）]+）|\([^()]+\))$/u.exec(name) : null;

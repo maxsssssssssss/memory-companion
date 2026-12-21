@@ -61,23 +61,24 @@ export async function GET(request: Request) {
     const projectScope = WorkProjectScopeFilterSchema.parse(query.projectScope === "project"
       ? { kind: query.projectScope, projectId: query.projectId }
       : { kind: query.projectScope });
-    if (projectScope.kind !== "all" && !isWorkReviewProjectsEnabled()) {
+    const projectsEnabled = isWorkReviewProjectsEnabled();
+    if (projectScope.kind !== "all" && !projectsEnabled) {
       return workReviewFeatureDisabled("projects_disabled");
     }
-    const todos = new WorkTodoRepository(getWorkReviewDatabase()).listTodos({
+    const database = getWorkReviewDatabase();
+    const list = () => new WorkTodoRepository(database).listTodos({
       accountId: auth.user.id,
       view: query.view,
       day: query.day,
       projectScope
     });
-    const projectService = isWorkReviewProjectsEnabled()
-      ? new WorkProjectService(getWorkReviewDatabase())
-      : null;
+    // Read resources and links from one snapshot, outside JSON serialization.
+    const { todos, projects } = projectsEnabled ? database.transaction(() => {
+      const todos = list();
+      return { todos, projects: new WorkProjectService(database).listProjectsForTodos(auth.user.id, todos) };
+    })() : { todos: list(), projects: null };
     return workReviewPrivateJson({
-      todos: todos.map((todo) => ({
-        ...todo,
-        projects: projectService?.listTodoProjects(auth.user.id, todo.id) ?? []
-      }))
+      todos: todos.map((todo) => ({ ...todo, projects: projects?.get(todo.id) ?? [] }))
     });
   } catch (error) {
     return workReviewRouteError(error);

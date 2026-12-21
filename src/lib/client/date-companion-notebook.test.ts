@@ -85,7 +85,10 @@ describe("formal notebook adapter", () => {
     a.writeDraft(server.id, { input: "还没发送", editingId: "item-a", editText: "还没保存" });
     const saved = JSON.parse(storage.values.get(a.storageKey)!);
     expect(a.storageKey.startsWith(FORMAL_NOTEBOOK_DRAFT_NAMESPACE)).toBe(true);
-    expect(Object.keys(saved).sort()).toEqual(["drafts", "editVersions", "pending", "schema"]);
+    // The first editor has no previous revocation. Its tag is explicitly
+    // null, distinct from an untagged legacy draft. No identity goes here.
+    expect(saved.writer).toBeNull();
+    expect(Object.keys(saved).sort()).toEqual(["drafts", "editVersions", "pending", "schema", "writer"]);
     expect(saved.discussions).toBeUndefined(); expect(saved.items).toBeUndefined();
   });
 

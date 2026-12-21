@@ -1,5 +1,8 @@
 "use client";
 
+import { confirmLogout } from "./session-logout";
+
+import { isRevoking, sessionGeneration } from "./session-change";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   createReflectionRecordingStorage,
@@ -526,6 +529,7 @@ export class DailyReflectionSessionController {
   }
 
   private expireAuthentication() {
+    if (isRevoking()) return;
     this.uploadController?.abort();
     this.uploadController = null;
     this.abortAuthentication();
@@ -929,7 +933,7 @@ export class DailyReflectionSessionController {
 
   readonly recheckAccount = async (signal: AbortSignal): Promise<void> => {
     const current = this.authenticatedAccountId();
-    if (!current || signal.aborted) return;
+    if (!current || signal.aborted || isRevoking()) return;
     const generation = this.authGeneration;
     const isCurrent = () => !signal.aborted && !this.disposed
       && generation === this.authGeneration && this.authenticatedAccountId() === current;
@@ -2306,29 +2310,17 @@ export class DailyReflectionSessionController {
   };
 
   readonly logout = async (): Promise<void> => {
+    // The bounded, revision-bound receipt belongs to this login, not the view.
+    // Leave initialization and recording recovery intact on a failed attempt.
+    await confirmLogout(signal => this.api.logout(signal));
+    if (this.disposed) return;
+    this.abortAuthentication();
+    this.abortWork();
+    this.abortHistory();
     this.uploadController?.abort();
     this.uploadController = null;
-    this.update({ recordingRecovery: null });
-    const { controller, generation } = this.beginAuthentication();
-    try {
-      await this.api.logout(controller.signal);
-      if (!this.isCurrentAuth(controller, generation)) return;
-      this.resetWorkflow(true);
-      this.update({ auth: { status: "anonymous" } });
-    } catch (error) {
-      if (isAbortError(error) || !this.isCurrentAuth(controller, generation)) return;
-      this.resetWorkflow(true);
-      this.update({
-        auth: isUnauthorized(error)
-          ? { status: "anonymous" }
-          : {
-              status: "error",
-              message: friendlyError(error, "暂时无法退出，请刷新后重试。")
-            }
-      });
-    } finally {
-      if (this.authController === controller) this.authController = null;
-    }
+    this.resetWorkflow(true);
+    this.update({ auth: { status: "anonymous" }, recordingRecovery: null });
   };
 
   dispose() {
@@ -2369,6 +2361,7 @@ export class DailyReflectionSessionController {
 // Client-only session continuity across product navigation. Authentication is
 // revalidated on every mount; this instance is never shared by server requests.
 let navigationSession: DailyReflectionSessionController | null = null;
+let navigationGeneration = 0;
 
 export function useDailyReflectionSession(
   options: UseDailyReflectionSessionOptions = {}
@@ -2376,6 +2369,11 @@ export function useDailyReflectionSession(
   const [controller] = useState(() => {
     if (!options.retainAcrossNavigation || typeof window === "undefined") {
       return new DailyReflectionSessionController(options);
+    }
+    if (navigationGeneration !== sessionGeneration()) {
+      navigationSession?.dispose();
+      navigationSession = null;
+      navigationGeneration = sessionGeneration();
     }
     navigationSession ??= new DailyReflectionSessionController(options);
     return navigationSession;

@@ -201,10 +201,17 @@ async function readSessionFromRequest(request: Request, store: JsonStore) {
   return { token, session };
 }
 
-export async function getAuthenticatedUser(request: Request, store: JsonStore = appStore): Promise<PublicUser | null> {
+// Non-secret session identity for conditional revocation. Still require the
+// full HttpOnly cookie and the normal expiry and ownership checks.
+function sessionRevision(session: StoredSession) {
+  return createHash("sha256").update("logout:" + session.id).digest("hex");
+}
+
+export async function getAuthenticatedUser(request: Request, store: JsonStore = appStore, onRevision?: (revision: string) => void): Promise<PublicUser | null> {
   const resolvedSession = await readSessionFromRequest(request, store);
   const user = resolvedSession ? await store.read<StoredUser>(USERS_COLLECTION, resolvedSession.session.userId) : null;
 
+  if (user && resolvedSession) onRevision?.(sessionRevision(resolvedSession.session));
   return user ? publicUser(user) : null;
 }
 
@@ -217,9 +224,13 @@ export async function requireAuthenticatedUser(request: Request, store: JsonStor
   return user;
 }
 
-export async function deleteSessionForRequest(request: Request, store: JsonStore = appStore) {
+export async function deleteSessionForRequest(request: Request, store: JsonStore = appStore, expected?: string) {
   const resolvedSession = await readSessionFromRequest(request, store);
-  if (resolvedSession) {
-    await store.delete(SESSIONS_COLLECTION, resolvedSession.session.id);
+  if (!resolvedSession) return "expired";
+  if (expected !== undefined && expected !== sessionRevision(resolvedSession.session)) return "replaced";
+  if (expected !== undefined) {
+    return await store.deleteIfPresent(SESSIONS_COLLECTION, resolvedSession.session.id) ? "revoked" : "expired";
   }
+  await store.delete(SESSIONS_COLLECTION, resolvedSession.session.id);
+  return "revoked";
 }

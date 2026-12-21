@@ -1,7 +1,8 @@
 "use client";
 
+import { useInitialEntryRead } from "@/components/product-system/entry-navigation";
 import Link from "next/link";
-import { useContext, useEffect, useMemo, useRef, useLayoutEffect, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useLayoutEffect, useState } from "react";
 
 import { ProductState } from "@/components/product-system/product-primitives";
 import { WorkReviewApiError, type WorkReviewApi, type WorkTodo } from "@/lib/client/work-review-api";
@@ -25,13 +26,15 @@ function fullDayLabel(value: string) {
   return new Intl.DateTimeFormat("zh-CN", { dateStyle: "full" }).format(new Date(year, month - 1, day));
 }
 
-function TodayRow({ todo, planned, busy, onOpen, onAction, recent }: Readonly<{
+const TodayRow = memo(function TodayRow({ todo, planned, busy, onOpen, onAction, recent, dateLabel }: Readonly<{
+  dateLabel: string | undefined;
   todo: WorkTodo; planned: boolean; busy: boolean; recent: boolean;
   onOpen: (id: string) => void; onAction: (todo: WorkTodo, action: WorkTodoRowAction) => Promise<void>;
 }>) {
-  const menu = useRef<HTMLDetailsElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const run = (action: WorkTodoRowAction) => {
-    if (menu.current) menu.current.open = false;
+    if (expanded) setExpanded(false);
     void onAction(todo, action);
   };
   return <li className={a.row + (recent ? " " + a.receipt : "")} data-task={todo.id} aria-busy={busy}>
@@ -42,20 +45,30 @@ function TodayRow({ todo, planned, busy, onOpen, onAction, recent }: Readonly<{
         {busy && planned && <span role="status">正在处理…</span>}
         {todo.isImportant && <strong>重要</strong>}
         {todo.kind !== "self" && <span>等待 · {todo.ownerLabel || "负责人待确认"}</span>}
-        {todo.currentDueDate && <time dateTime={todo.currentDueDate}>{formatWorkTodoDate(todo.currentDueDate)}</time>}
+        {todo.currentDueDate && <time dateTime={todo.currentDueDate}>{dateLabel}</time>}
         {todo.origin === "meeting_finding" && <span>来源会议</span>}
         {todo.origin === "detached_meeting_finding" && <span>原来源会议已删除</span>}
         <WorkProjectBadges projects={todo.projects ?? []} />
       </div>
     </div>
-    {planned ? <details ref={menu} className={a.more} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) event.currentTarget.open = false; }}
-      onKeyDown={event => { if(event.key === "Escape" && menu.current) { menu.current.open=false; menu.current.querySelector("summary")?.focus(); } }}>
-      <summary aria-label={todo.title + "的更多操作"}>···</summary><div className={a.menu}>
+    {planned ? <div className={a.more}
+      onBlur={e => { if (expanded && !e.currentTarget.contains(e.relatedTarget)) setExpanded(false); }}
+      onKeyDown={e => {
+        if (expanded && e.key === "Escape") {
+          e.preventDefault();
+          setExpanded(false);
+          trigger.current?.focus({ preventScroll: true });
+        }
+      }}>
+      <button ref={trigger} type="button" className={a.moreTrigger} aria-label={todo.title + "的更多操作"}
+        aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>···</button>
+      {expanded && <div className={a.menu}>
         <button type="button" disabled={busy} onClick={() => run("important")}>{todo.isImportant ? "取消重要" : "标记重要"}</button>
         <button type="button" disabled={busy} onClick={() => run("remove-my-day")}>移出今天</button>
-      </div></details> : <button className={a.secondary} disabled={busy} onClick={() => run("my-day")} type="button">{busy ? "正在加入…" : "加入今天"}</button>}
+      </div>}
+    </div> : <button className={a.secondary} disabled={busy} onClick={() => run("my-day")} type="button">{busy ? "正在加入…" : "加入今天"}</button>}
   </li>;
-}
+});
 
 function TodayHeader({ today, uploadEnabled, onCreate }: Readonly<{
   today: string;
@@ -106,6 +119,7 @@ function TodaySchedule({ api, projectsEnabled, today, uploadEnabled }: Readonly<
 }>) {
   const [records, setRecords] = useState<{ today: WorkTodo[]; dueToday: WorkTodo[]; overdue: WorkTodo[] } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  useInitialEntryRead(records === null && !loadError);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [busyTodoId, setBusyTodoId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ mode: "create" } | { mode: "edit"; todo: WorkTodo } | null>(null);
@@ -148,8 +162,8 @@ function TodaySchedule({ api, projectsEnabled, today, uploadEnabled }: Readonly<
     return () => controller.abort();
   }, [api, loadAttempt, today]);
 
-  const refresh = () => setLoadAttempt((value) => value + 1);
-  const mutate = async (todo: WorkTodo, action: WorkTodoRowAction) => {
+  const refresh = useCallback(() => setLoadAttempt((value) => value + 1), []);
+  const mutate = useCallback(async (todo: WorkTodo, action: WorkTodoRowAction) => {
     if (lock.current) return;
     lock.current = true;
     setBusyTodoId(todo.id);
@@ -195,19 +209,33 @@ function TodaySchedule({ api, projectsEnabled, today, uploadEnabled }: Readonly<
       lock.current = false;
       setBusyTodoId(null);
     }
-  };
+  }, [api, operationKeys, records, refresh, today]);
+
+  // Due dates repeat across both folders. Keep formatted labels local to this read.
+  const dateLabels = useMemo(() => {
+    const labels = new Map<string, string>();
+    if (records) {
+      for (const group of [records.today, records.dueToday, records.overdue]) {
+        for (const { currentDueDate: day } of group) {
+          if (day && !labels.has(day)) labels.set(day, formatWorkTodoDate(day));
+        }
+      }
+    }
+    return labels;
+  }, [records]);
 
   function rows(todos: WorkTodo[], planned: boolean) {
     return <ul className={a.rows}>{todos.map(todo => <TodayRow key={todo.id} todo={todo} planned={planned}
+      dateLabel={todo.currentDueDate ? dateLabels.get(todo.currentDueDate) : undefined}
       busy={busyTodoId === todo.id} recent={recent === todo.id} onOpen={setSelectedTodoId} onAction={mutate} />)}</ul>;
   }
   return (
     <>
       <TodayHeader today={today} uploadEnabled={uploadEnabled} onCreate={() => { setDialogError(null); setDialog({ mode:"create" }); }} />
       {loadError && <ProductState action={<button className={a.secondary} onClick={refresh} type="button">重新加载</button>} description={loadError} title="暂时无法更新今天安排" tone="error" />}
-      <div className={a.columns}>
+      <div className={a.columns} data-archive-ready={records && !loadError ? "" : undefined}>
         <ArchiveFolder id="today-list-title" title="今天安排">
-          {records ? records.today.length ? rows(records.today,true) : <p className={a.empty}>今天还没有安排待办</p> : <p role="status">正在读取今天安排…</p>}
+          {records ? records.today.length ? rows(records.today,true) : <p className={a.empty}>今天还没有安排待办</p> : !loadError && <p role="status">正在读取今天安排…</p>}
         </ArchiveFolder>
         <ArchiveFolder id="unplanned-title" title="尚未加入今天">
           {records && [{ title:"今天到期", todos:records.dueToday },{ title:"逾期", todos:records.overdue }].map((g,i) => <section className={a.group} data-late={i === 1} key={g.title}>

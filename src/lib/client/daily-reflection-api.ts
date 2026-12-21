@@ -1,3 +1,4 @@
+import { createSessionLogout } from "./session-logout";
 import { z } from "zod";
 
 import { AuthUserSchema } from "@/lib/client/date-companion-api";
@@ -671,22 +672,20 @@ export function createDailyReflectionApi(
     }
   };
 
+  const session = createSessionLogout(sameOrigin);
   return {
     async getCurrentUser(signal) {
-      const response = await sameOrigin("/api/auth/me", { method: "GET", signal });
-      if (response.status === 401) {
-        await response.body?.cancel().catch(() => undefined);
-        return null;
-      }
-      return (await parseJsonResponse(response, AuthResponseSchema)).user;
+      return session.identify(signal, async response => {
+        if (response.status === 401) {
+          await response.body?.cancel().catch(() => undefined);
+          return null;
+        }
+        return (await parseJsonResponse(response, AuthResponseSchema)).user;
+      });
     },
 
     async logout(signal) {
-      const response = await sameOrigin("/api/auth/logout", {
-        method: "POST",
-        signal
-      });
-      await parseJsonResponse(response, LogoutResponseSchema);
+      await session.logout(signal, response => parseJsonResponse(response, LogoutResponseSchema));
     },
 
     async list(signal) {

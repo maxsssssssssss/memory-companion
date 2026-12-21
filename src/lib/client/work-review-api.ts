@@ -1,3 +1,4 @@
+import { createSessionLogout } from "./session-logout";
 import { z } from "zod";
 
 import { AuthUserSchema } from "@/lib/client/date-companion-api";
@@ -947,18 +948,19 @@ export function createWorkReviewApi(fetchImpl: typeof fetch = fetch): WorkReview
     operationKey: requestId(input.operationKey, "invalid_operation_key")
   });
 
+  const session = createSessionLogout(sameOrigin);
   return {
     async getCurrentUser(signal) {
-      const response = await sameOrigin("/api/auth/me", { method: "GET", signal });
-      if (response.status === 401) {
-        await response.body?.cancel().catch(() => undefined);
-        return null;
-      }
-      return (await parseResponse(response, AuthResponseSchema)).user;
+      return session.identify(signal, async response => {
+        if (response.status === 401) {
+          await response.body?.cancel().catch(() => undefined);
+          return null;
+        }
+        return (await parseResponse(response, AuthResponseSchema)).user;
+      });
     },
     async logout(signal) {
-      const response = await sameOrigin("/api/auth/logout", { method: "POST", signal });
-      await parseResponse(response, LogoutResponseSchema);
+      await session.logout(signal, response => parseResponse(response, LogoutResponseSchema));
     },
     async getRuntimeConfig(signal) {
       const response = await sameOrigin("/api/work-reviews/config", { method: "GET", signal });

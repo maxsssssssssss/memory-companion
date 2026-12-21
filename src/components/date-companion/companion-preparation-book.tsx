@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { MotionConfig } from "motion/react";
 import type { PreparationSource } from "@/lib/domain/date-companion-preparation";
 import { DayPayloadSchema } from "@/lib/domain/day-payload";
 import { dateCompanionEvidenceSpeakerRole, dateCompanionParticipantKey, dateCompanionReadingSpeakerRole } from "@/lib/domain/date-companion-speaker";
@@ -13,7 +12,8 @@ import { createFormalNotebookAdapter, type FormalNotebookAdapter } from "@/lib/c
 import { forgetPreparationSourceReturn, preparationSourceReturn, rememberPreparationSourceReturn } from "@/lib/client/preparation-source-return";
 import { buildNotebookPastClues, preparationSourceTime } from "@/lib/client/date-companion-notebook-materials";
 import { PreviewError, type PreviewRecord, type PreviewSnapshot } from "./prepare-notebook/model";
-import { Notebook, type DiscussionFocusRequest } from "./prepare-notebook/notebook";
+import { loadPreparationEditor } from "./prepare-notebook/load-editor";
+import type { DiscussionFocusRequest } from "./prepare-notebook/notebook";
 import "./prepare-notebook/notebook.css";
 
 export interface CompanionPreparationBookProps {
@@ -192,6 +192,19 @@ function BookMaterials({ adapter, initialDiscussionId, session, relationshipName
   recordHref?: (source: PreparationSource) => string;
   onVisitSource?: (href: string) => void;
 }) {
+  // Deep links also start loading here, in parallel with the discussion read.
+  // Retrying a chunk must not replace the adapter or replay an operation.
+  const [editor, setEditor] = useState<typeof import("./prepare-notebook/formal-editor") | "failed" | null>(null);
+  useEffect(() => {
+    if (editor !== null) return;
+    let active = true;
+    void loadPreparationEditor().then(
+      module => { if (active) setEditor(module); },
+      () => { if (active) setEditor("failed"); }
+    );
+    return () => { active = false; };
+  }, [editor]);
+
   const snapshot = useSyncExternalStore(adapter?.subscribe ?? subscribeWhileUnbound, adapter?.getSnapshot ?? unboundSnapshot, unboundSnapshot);
   const restoredAdapter = useRef<FormalNotebookAdapter | null>(null);
   const discussionFocus = useRef<DiscussionFocusRequest | null>(null);
@@ -211,8 +224,8 @@ function BookMaterials({ adapter, initialDiscussionId, session, relationshipName
   }, [snapshot?.loading]);
   const identityResolved = relationshipStatus !== "loading" && snapshot?.relationshipStatus === relationshipStatus;
   useLayoutEffect(() => {
-    if (identityResolved && snapshot && !snapshot.loading && !snapshot.error) restoredAdapter.current = adapter;
-  }, [adapter, identityResolved, snapshot]);
+    if (editor && editor !== "failed" && identityResolved && snapshot && !snapshot.loading && !snapshot.error) restoredAdapter.current = adapter;
+  }, [adapter, editor, identityResolved, snapshot]);
   const adoptedRelationship = useRef<string | null>(null);
   useEffect(() => {
     if (!snapshot) return;
@@ -261,7 +274,10 @@ function BookMaterials({ adapter, initialDiscussionId, session, relationshipName
   if (adapter && snapshot?.error && restoredAdapter.current !== adapter) {
     return <PreparationRestoring error={snapshot.error} retry={() => void adapter.load().catch(() => {})} />;
   }
-  if (!adapter || !snapshot || snapshot.loading || (restoredAdapter.current !== adapter && !identityResolved)) {
+  if (editor === "failed") {
+    return <PreparationRestoring error="准备手帐未能加载。" retry={() => setEditor(null)} />;
+  }
+  if (!editor || !adapter || !snapshot || snapshot.loading || (restoredAdapter.current !== adapter && !identityResolved)) {
     const target = snapshot?.currentDiscussionId ?? initialDiscussionId;
     const known = snapshot?.discussions.find(discussion => discussion.id === target);
     // A URL target is sufficient for abstract shapes, never for private text or
@@ -277,7 +293,7 @@ function BookMaterials({ adapter, initialDiscussionId, session, relationshipName
     }
     onVisitSource?.(href);
   };
-  return <MotionConfig reducedMotion="user"><Notebook adapter={adapter} embedded formalMode recordHref={formalRecordHref} discussionFocus={discussionFocus}
+  return <editor.FormalEditor adapter={adapter} recordHref={formalRecordHref} discussionFocus={discussionFocus}
     onVisitSource={onVisitSource ? visitSource : undefined}
-    onRetryMaterials={()=>{void session.ensureRelationshipDetailsLoaded();void session.ensureMemoryBridgeLoaded();}} /></MotionConfig>;
+    onRetryMaterials={()=>{void session.ensureRelationshipDetailsLoaded();void session.ensureMemoryBridgeLoaded();}} />;
 }
