@@ -51,11 +51,20 @@ export interface PreviewOperation {
   attempts: number;
   message?: string;
 }
-export interface PreviewDraft {
+interface LocalComposerIdentity {
+  /** Local only. Distinguish independent writers even when they type the same text. */
+  inputRevision?: string;
+  continuationOf?: string;
+}
+
+export interface PreviewDraft extends LocalComposerIdentity {
   /** Text only, never a retryable HTTP request. */
-  unsent?: { input: string; feedback: boolean; inputSelection?: [number, number]; scope?: string[]; allowRetained?: boolean; displaced?: boolean }[];
+  unsent?: (LocalComposerIdentity & { input: string; feedback: boolean; inputSelection?: [number, number]; scope?: string[]; allowRetained?: boolean; displaced?: boolean })[];
   separateNew?: boolean;
-  savedEdits?: { editingId: string; editText: string; editSelection?: [number,number]; version: number }[];
+  /** Local composer of this discussion. Never an operation or server ID. */
+  boundComposer?: string;
+  editRevision?: string;
+  savedEdits?: { editRevision?: string; editingId: string; editText: string; editSelection?: [number,number]; version: number }[];
   input?: string;
   inputSelection?: [number, number];
   feedback?: boolean;
