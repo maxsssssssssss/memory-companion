@@ -735,6 +735,42 @@ describe("formal notebook adapter", () => {
     expect(request.mock.calls.filter(([,init])=>init?.method)).toHaveLength(1);
   });
 
+  it.each(["receipt", "response", "reload"])("imports each parked draft once after a peer already bound the first relationship (%s)", async mode => {
+    const storage = memoryStorage(), saved = view("accepted"), response = deferred<unknown>();
+    const absent = { relationshipId:"", relationshipStatus:"none" as const };
+    const request = requestMock((path, init) => init?.method ? response.promise
+      : path ? {found:true,id:saved.id,deleted:false,view:saved} : {preparations:[saved],availableSources:[]});
+    const a = make(request,storage,absent), b = make(request,storage,absent), c = make(request,storage,absent);
+    b.writeDraft(null,{input:"独立稿",inputSelection:[1,2]});
+    c.writeDraft(null,{input:"独立稿",inputSelection:[0,1]});
+    const revisions = [b,c].map(tab => tab.readDraft(null).inputRevision);
+    expect(new Set(revisions).size).toBe(2);
+    b.dispose(); c.dispose();
+    a.writeDraft(null,{input:"首发"});
+    const send = a.send({text:"首发",operationKey:"first"},a.readDraft(null));
+    a.writeDraft(null,{input:"续稿"});
+    if (mode !== "response") {
+      response.reject(new PreparationRequestError("断线",null,"unknown",true));
+      await expect(send).rejects.toMatchObject({code:"unknown_result"});
+    }
+    const reader = make(request,storage);
+    await reader.load();
+    expect(reader.readDraft(null).unsent?.map(d => d.inputRevision)).toEqual(revisions);
+    if (mode === "response") { response.resolve({view:saved}); await send; }
+    else if (mode === "reload") await a.load();
+    else await a.reconcile("first");
+    for (const tab of [a,make(request,storage)]) {
+      const draft = tab.readDraft(null);
+      expect(draft.input || "").toBe("");
+      expect(draft.unsent?.map(d => d.inputRevision)).toEqual(revisions);
+      expect(draft.unsent?.map(d => d.inputSelection)).toEqual([[1,2],[0,1]]);
+      expect(tab.readDraft(saved.id).input).toBe("续稿");
+      expect(tab.readDraft(saved.id).unsent ?? []).toEqual([]);
+      expect(tab.hasPendingOperation(null)).toBe(false);
+    }
+    expect(request.mock.calls.filter(([,init])=>init?.method)).toHaveLength(1);
+  });
+
   it("keeps both rejected copies when two tabs receive conflicts for separate turns", async () => {
     const storage = memoryStorage(), saved = view();
     const request = requestMock((_path, init) => {

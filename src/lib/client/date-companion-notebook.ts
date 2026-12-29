@@ -456,6 +456,15 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
     if (!storageError && storage && canWrite()) {
       try {
         const raw = storage.getItem(temporaryKey);
+        const target = accountPrefix + encodeURIComponent(view.relationshipId);
+        if (!raw && writeTarget() === target) {
+          // A peer already transferred this session's first send. Our writes
+          // follow that binding, so importing local again would duplicate
+          // parked drafts or resurrect an already settled continuation.
+          activeRelationshipId = view.relationshipId;
+          storageKey = target;
+          return;
+        }
         const merged = readLocal(temporaryKey, false);
         if (raw && storage.getItem(temporaryKey) === raw) {
           temporarySnapshot = raw;
