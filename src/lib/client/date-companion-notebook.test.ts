@@ -272,6 +272,160 @@ describe("formal notebook adapter", () => {
     expect(make(request,storage).readDraft("b").input).toBe("另一段讨论");
   });
 
+  it("keeps a draft's item, selection and base version together across two editors of the same discussion", async () => {
+    const storage = memoryStorage(), saved = view();
+    saved.items.push({...saved.items[0], id:"item-b",text:"另一件事"});
+    const request = requestMock(() => ({preparations:[saved],availableSources:[]}));
+    const left = make(request,storage), right = make(request,storage);
+    await left.load(); await right.load();
+    left.writeDraft(saved.id,{editingId:"item-a",editText:"原句甲",editSelection:[0,0]});
+    right.writeDraft(saved.id,{editingId:"item-b",editText:"原句乙",editSelection:[1,2]});
+    right.writeDraft(saved.id,{editText:"乙的新稿"});
+    left.writeDraft(saved.id,{editText:"甲的新稿"});
+    right.writeDraft(saved.id,{editSelection:[1,3]});
+    const restored = make(request,storage);
+    expect(restored.readDraft(saved.id)).toMatchObject({
+      editingId:"item-a",editText:"甲的新稿",editSelection:[0,0],
+      savedEdits:[{editingId:"item-b",editText:"乙的新稿",version:2}]
+    });
+    left.writeDraft(saved.id,{editingId:null,editText:"",editSelection:[0,0]});
+    const reopened = make(request,storage);
+    expect(reopened.readDraft(saved.id).savedEdits).toMatchObject([{editingId:"item-b",editText:"乙的新稿",version:2}]);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["cancel","save"])("does not erase a peer editing another item on %s",async action=>{
+    const saved=view(), storage=memoryStorage();
+    saved.items.push({...saved.items[0],id:"item-b",text:"乙原句"});
+    const request=requestMock((_p,init)=>init?.method?{view:{...saved,version:3}}:{preparations:[saved],availableSources:[]});
+    const a=make(request,storage),b=make(request,storage);
+    await a.load();await b.load();
+    a.writeDraft(saved.id,{editingId:"item-a",editText:"甲稿"});
+    b.writeDraft(saved.id,{editingId:"item-b",editText:"乙稿",editSelection:[1,2]});
+    if(action==="save")await a.mutate(saved.id,{kind:"edit",operationKey:"save",expectedVersion:2,itemId:"item-a",text:"甲稿"});
+    a.writeDraft(saved.id,{editingId:null,editText:"",editSelection:[0,0]});
+    const restored=make(request,storage);
+    expect(restored.readDraft(saved.id)).toMatchObject({editingId:"item-b",editText:"乙稿",editSelection:[1,2]});
+    expect(restored.readDraft(saved.id).savedEdits??[]).toHaveLength(0);
+    await expect(restored.mutate(saved.id,{kind:"edit",operationKey:"new",itemId:"item-b",text:"乙稿",expectedVersion:3})).rejects.toMatchObject({code:"conflict"});
+    expect(request).toHaveBeenCalledTimes(action==="save"?3:2);
+  });
+
+  it.each([null,"discussion-a"])("never mixes one tab's composer, feedback and sources into another draft on %s",id=>{
+    const storage=memoryStorage(),request=requestMock(()=>{throw Error("no write")});
+    const left=make(request,storage),right=make(request,storage);
+    right.writeDraft(id,{feedback:true,...(!id?{scope:["record-b"],allowRetained:true}:{})});
+    right.writeDraft(id,{input:"另一页的反馈",inputSelection:[2,3]});
+    left.writeDraft(id,{input:"本页消息"});
+    right.writeDraft(id,{inputSelection:[0,2]});
+    const reopened=make(request,storage).readDraft(id);
+    expect(reopened.input).toBe("本页消息");
+    expect(reopened.feedback).toBeFalsy();
+    expect(reopened.allowRetained).toBeFalsy();
+    expect(reopened.scope??[]).toEqual([]);
+    expect(reopened.inputSelection).toBeUndefined();
+    expect(reopened.unsent).toMatchObject([{input:"另一页的反馈",feedback:true,...(!id?{scope:["record-b"],allowRetained:true}:{})}]);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each([true,false])("keeps the next fresh draft outside the newly created discussion when the first has sources %s", async allowed => {
+    const storage=memoryStorage(), scope=allowed?["a"]:[], other=allowed?[]:["b"];
+    const created=view("created",{interactionIds:scope,allowRetained:allowed});
+    const request=requestMock((_path,init)=>init?.method?{view:created}:{preparations:[created],availableSources:[]});
+    const a=make(request,storage), b=make(request,storage);
+    b.writeDraft(null,{input:"新讨论乙",scope:other,allowRetained:!allowed,inputSelection:[1,2]});
+    a.writeDraft(null,{input:"新讨论甲",scope,allowRetained:allowed});
+    const reader=make(request,storage), submitted=reader.readDraft(null);
+    await reader.send({text:"新讨论甲",interactionIds:submitted.scope,allowRetained:submitted.allowRetained,operationKey:"one"},submitted);
+    expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toMatchObject({text:"新讨论甲",interactionIds:scope,allowRetained:allowed});
+    for(const tab of [reader,make(request,storage)]){
+      expect(tab.readDraft(created.id).unsent??[]).toHaveLength(0);
+      expect(tab.readDraft(null).unsent).toMatchObject([{input:"新讨论乙",scope:other,allowRetained:!allowed,inputSelection:[1,2]}]);
+    }
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers the correct editor and its old version without writing until an explicit review", async ()=>{
+    const storage=memoryStorage(), saved=view(), writes:Record<string,unknown>[]=[];
+    saved.items.push({...saved.items[0],id:"item-b",text:"另一件事"});
+    let current=saved;
+    const request=requestMock((path,init)=>{
+      if(init?.method) {
+        const body=JSON.parse(String(init.body));writes.push(body);
+        current={...current,version:current.version+1,items:current.items.map(item=>item.id===body.itemId?{...item,text:body.text}:item)};
+      }
+      return path?{view:current}:{preparations:[current],availableSources:[]};
+    });
+    const a=make(request,storage),b=make(request,storage);
+    await a.load();await b.load();
+    a.writeDraft(saved.id,{editingId:"item-a",editText:"甲稿",editSelection:[1,2]});
+    b.writeDraft(saved.id,{editingId:"item-b",editText:"乙稿"});
+    const r=make(request,storage);await r.load();
+    expect(r.restoreLocalEdit?.(saved.id,0)).toBe(false);
+    await r.mutate(saved.id,{kind:"edit",operationKey:"saveB",itemId:"item-b",text:"乙稿",expectedVersion:2});
+    r.writeDraft(saved.id,{editingId:null,editText:""});
+    expect(r.restoreLocalEdit?.(saved.id,0)).toBe(true);
+    expect(r.readDraft(saved.id)).toMatchObject({editingId:"item-a",editText:"甲稿",editSelection:[1,2],savedEdits:[]});
+    const again=make(request,storage);await again.load();
+    const attempt={kind:"edit" as const,operationKey:"saveA",expectedVersion:3,itemId:"item-a",text:"甲稿"};
+    await expect(again.mutate(saved.id,{...attempt,itemId:"item-b"})).rejects.toMatchObject({code:"unavailable"});
+    await expect(again.mutate(saved.id,attempt)).rejects.toMatchObject({code:"conflict"});
+    expect(writes).toHaveLength(1);
+    await again.resumeEditingAfterReview(saved.id,"item-a");
+    await again.mutate(saved.id,attempt);
+    expect(writes.map(t=>[t.itemId,t.text,t.expectedVersion])).toEqual([["item-b","乙稿",2],["item-a","甲稿",3]]);
+    expect(current.items.map(i=>i.text)).toEqual(["甲稿","乙稿"]);
+  });
+
+  it.each([true,false])("does not bind a separately retrieved first draft to an old receipt, scope changed %s",async changed=>{
+    const storage=memoryStorage(),created=view("accepted",{interactionIds:["a"],allowRetained:true});
+    const request=requestMock((_path,init)=>{
+      if(init?.method)throw new PreparationRequestError("断开",null,"unknown",true);
+      return {found:true,id:created.id,view:created,deleted:false};
+    });
+    const a=make(request,storage),b=make(request,storage);
+    const next={input:"独立乙",scope:changed?[]:["a"],allowRetained:!changed};
+    b.writeDraft(null,next);a.writeDraft(null,{input:"首发甲",scope:["a"],allowRetained:true});
+    const r=make(request,storage);
+    await expect(r.send({operationKey:"first",text:"首发甲",interactionIds:["a"],allowRetained:true},r.readDraft(null)))
+      .rejects.toMatchObject({code:"unknown_result"});
+    expect(r.readDraft(null).unsent).toMatchObject([next]);
+    r.writeDraft(null,{...next,separateNew:true,unsent:[]});
+    await r.reconcile("first");
+    for (const active of [r,make(request,storage)]) {
+      expect(active.readDraft(null)).toMatchObject({...next,separateNew:true});
+      expect(active.readDraft(created.id).input).toBe("");
+      expect(active.hasPendingOperation(null)).toBe(false);
+    }
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["before", "after", "same-page", "first-relationship"])("keeps the owner of a new draft across receipt recovery (%s)", async when => {
+    const storage = memoryStorage(), saved = view("created");
+    const request = requestMock((path, init) => {
+      if (init?.method) throw new PreparationRequestError("丢回执", null, "unknown", true);
+      return path ? { found:true, id:saved.id, deleted:false, view:saved } : { preparations:[saved], availableSources:[] };
+    });
+    const options = when === "first-relationship" ? { relationshipId:"", relationshipStatus:"none" as const } : {};
+    const a = make(request, storage, options), b = make(request, storage, options);
+    const type = () => (when === "same-page" ? a : b).writeDraft(null, {input:"准备乙", inputSelection:[1,2]});
+    a.writeDraft(null, {input:"先发甲"});
+    if (when === "before") type();
+    await expect(a.send({operationKey:"first",text:"先发甲"},a.readDraft(null))).rejects.toMatchObject({code:"unknown_result"});
+    if (when !== "before") type();
+    a.dispose(); b.dispose();
+    const restored = make(request, storage);
+    await restored.load();
+    for (const tab of [restored,make(request,storage)]) {
+      const follow = when === "same-page";
+      expect(tab.readDraft(follow ? saved.id : null)).toMatchObject({input:"准备乙",inputSelection:[1,2]});
+      expect(tab.readDraft(follow ? null : saved.id).input ?? "").toBe("");
+      expect(tab.hasPendingOperation(null)).toBe(false);
+    }
+    expect(request.mock.calls.filter(([,init])=>init?.method)).toHaveLength(1);
+    expect(request.mock.calls.filter(([path])=>path === "?operationKey=first")).toHaveLength(1);
+  });
+
   it("keeps both rejected copies when two tabs receive conflicts for separate turns", async () => {
     const storage = memoryStorage(), saved = view();
     const request = requestMock((_path, init) => {

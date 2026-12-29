@@ -31,44 +31,109 @@ function mergeChanges<T extends object>(stored: T, previous: T, current: T): T {
   return result;
 }
 
+type LocalEdit = NonNullable<PreviewDraft["savedEdits"]>[number];
+type LocalMessage = NonNullable<PreviewDraft["unsent"]>[number];
+
+function messageOf(draft: PreviewDraft): LocalMessage {
+  return { input: draft.input ?? "", feedback: !!draft.feedback, inputSelection: draft.inputSelection,
+    scope: draft.scope, allowRetained: draft.allowRetained };
+}
+
+function editOf(draft: PreviewDraft, version?: number): LocalEdit | undefined {
+  return draft.editingId ? { editingId: draft.editingId, editText: draft.editText ?? "",
+    editSelection: draft.editSelection, version: version ?? 0 } : undefined;
+}
+
+// Caret movement alone never takes ownership of a different tab's text.
+function sameMessage(a: LocalMessage, b: LocalMessage) {
+  return a.input === b.input && a.feedback === b.feedback && !!a.allowRetained === !!b.allowRetained &&
+    JSON.stringify(a.scope ?? []) === JSON.stringify(b.scope ?? []);
+}
+
+function sameEdit(a?: LocalEdit, b?: LocalEdit) {
+  return a?.editingId === b?.editingId && a?.editText === b?.editText && a?.version === b?.version;
+}
+
+// Apply this tab's explicit additions and removals only. A peer can have
+// picked up a copy or parked another draft since our last local change.
+function mergeCopies<T>(same: (a: T, b: T) => boolean, stored: T[] = [], prior: T[] = [], current: T[] = []) {
+  const copies = [...stored], added = [...current];
+  for (const old of prior) {
+    const unchanged = added.findIndex(value => same(value, old));
+    if (unchanged >= 0) added.splice(unchanged, 1);
+    else {
+      const removed = copies.findIndex(value => same(value, old));
+      if (removed >= 0) copies.splice(removed, 1);
+    }
+  }
+  return [...copies, ...added];
+}
+
+// An editor already open in another tab can write while the first POST
+// is outstanding. Its text isn't a continuation, even with identical scopes.
+function hasOtherCreate(source: LocalState, known: LocalState) {
+  return Object.values(source.pending).some(op => op.kind === "send" && !op.discussionId && !known.pending[op.key]);
+}
+
 function mergeNotebookWrites(stored: LocalState, previous: LocalState, current: LocalState): LocalState {
   const drafts = mergeChanges(stored.drafts, previous.drafts, current.drafts);
-  // A completed create consumes this editor's temporary draft. A peer
-  // may already have started a different one in the same relationship.
-  const fresh = ownDraftKey(null);
-  if (previous.drafts[fresh] && !current.drafts[fresh] && stored.drafts[fresh] &&
-      JSON.stringify(stored.drafts[fresh]) !== JSON.stringify(previous.drafts[fresh])) {
-    drafts[fresh] = stored.drafts[fresh];
+  const editVersions = { ...stored.editVersions };
+  for (const key of Object.keys(previous.drafts)) {
+    if (current.drafts[key]) continue;
+    // Completing a create must not consume the next unbound draft.
+    if (key === ownDraftKey(null) && stored.drafts[key] &&
+        JSON.stringify(stored.drafts[key]) !== JSON.stringify(previous.drafts[key])) drafts[key] = stored.drafts[key];
+    else delete editVersions[key];
   }
   for (const [key, draft] of Object.entries(current.drafts)) {
-    const other = stored.drafts[key], prior = previous.drafts[key] ?? {};
-    if (!other || drafts[key] !== draft) continue;
+    const other = stored.drafts[key] ?? {}, prior = previous.drafts[key] ?? {};
+    if (drafts[key] !== draft && previous.editVersions[key] === current.editVersions[key]) continue;
     const next = mergeChanges(other, prior, draft);
-    if (next.unsent === draft.unsent && other.unsent?.length && JSON.stringify(draft.unsent) !== JSON.stringify(prior.unsent)) {
-      // A peer may have received a rejection while this tab was typing.
-      // Preserve only its additional copies. Never revive a copy the reader took back.
-      const unchanged = [...prior.unsent ?? []];
-      const added = other.unsent.filter(copy => {
-        const index = unchanged.findIndex(value => value.input === copy.input && value.feedback === copy.feedback);
-        if (index < 0) return true;
-        unchanged.splice(index, 1);
-        return false;
-      });
-      if (added.length) next.unsent = [...next.unsent ?? [], ...added];
+
+    // A message and its purpose, selection and consented sources travel
+    // together, including when a displaced draft is manually restored.
+    const before = messageOf(prior), peer = messageOf(other), incoming = messageOf(draft);
+    const changed = !sameMessage(before, incoming), competing = !sameMessage(before, peer);
+    let unsent = mergeCopies(sameMessage, other.unsent, prior.unsent, draft.unsent);
+    if (changed && before.input) unsent = unsent.filter(copy => !copy.displaced || !sameMessage(copy, before));
+    if (competing && (!changed || (!incoming.input && peer.input))) {
+      Object.assign(next, { input:other.input, feedback:other.feedback, scope:other.scope,
+        separateNew:other.separateNew, allowRetained:other.allowRetained, inputSelection:other.inputSelection });
+      if (key === ownDraftKey(null) && peer.input && hasOtherCreate(current, previous)) next.separateNew = true;
+    } else if (changed) {
+      if (competing && peer.input && !sameMessage(peer, incoming)) unsent.push({ ...peer, displaced:true });
+      Object.assign(next, { input:draft.input, feedback:draft.feedback, scope:draft.scope,
+        separateNew:draft.separateNew, allowRetained:draft.allowRetained, inputSelection:draft.inputSelection });
+      if (key === ownDraftKey(null) && incoming.input && hasOtherCreate(stored, current)) next.separateNew = true;
     }
-    // Distinct concurrent edits have no ordering across documents. Retain
-    // displaced text as a local copy, without importing a peer's request.
-    if (other.input && other.input !== prior.input && other.input !== next.input) {
-      next.unsent = [...next.unsent ?? [], { input: other.input, feedback: !!other.feedback }];
+    if (unsent.length || next.unsent) next.unsent = unsent;
+
+    // A different editor can be on another item at the very same server
+    // version. Never apply a text-only change to its item or base version.
+    const oldEdit = editOf(prior, previous.editVersions[key]);
+    const peerEdit = editOf(other, stored.editVersions[key]);
+    const localEdit = editOf(draft, current.editVersions[key]);
+    const writing = !sameEdit(oldEdit, localEdit), displaced = !sameEdit(oldEdit, peerEdit);
+    let saved = mergeCopies<LocalEdit>(sameEdit, other.savedEdits, prior.savedEdits, draft.savedEdits);
+    if (writing && oldEdit) saved = saved.filter(copy => !sameEdit(copy, oldEdit));
+    if (displaced && (!writing || (!localEdit && peerEdit))) {
+      next.editingId = other.editingId;
+      next.editText = other.editText;
+      next.editSelection = other.editSelection;
+    } else if (writing) {
+      if (displaced && peerEdit && !sameEdit(peerEdit, localEdit)) saved.push(peerEdit);
+      next.editingId = draft.editingId;
+      next.editText = draft.editText;
+      next.editSelection = draft.editSelection;
+      if (localEdit) editVersions[key] = localEdit.version;
+      else delete editVersions[key];
     }
+    if (saved.length || next.savedEdits) next.savedEdits = saved;
     drafts[key] = next;
   }
-  return {
-    schema: 1, drafts,
-    editVersions: mergeChanges(stored.editVersions, previous.editVersions, current.editVersions),
-    pending: mergeChanges(stored.pending, previous.pending, current.pending)
-  };
+  return { schema: 1, drafts, editVersions, pending: mergeChanges(stored.pending, previous.pending, current.pending) };
 }
+
 
 export interface FormalNotebookOptions {
   accountId: string;
@@ -157,9 +222,15 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
       if (saved?.schema === 1 && (saved.writer === undefined || saved.writer === writer) && saved.drafts && saved.pending && saved.editVersions) {
         result.drafts = saved.drafts;
         for (const draft of Object.values(result.drafts)) {
+          if (draft?.savedEdits !== undefined) {
+            draft.savedEdits = Array.isArray(draft.savedEdits) ? draft.savedEdits.filter(copy =>
+              typeof copy?.editingId === "string" && typeof copy.editText === "string" && Number.isSafeInteger(copy.version)) : [];
+          }
           if (draft?.unsent !== undefined) {
             draft.unsent = Array.isArray(draft.unsent)
-              ? draft.unsent.filter(copy => typeof copy?.input === "string" && typeof copy.feedback === "boolean") : [];
+              ? draft.unsent.filter(copy => typeof copy?.input === "string" && typeof copy.feedback === "boolean" &&
+                (!copy.scope || Array.isArray(copy.scope) && copy.scope.every(id => typeof id === "string")) &&
+                (copy.allowRetained === undefined || typeof copy.allowRetained === "boolean")) : [];
           }
         }
         result.editVersions = saved.editVersions;
@@ -392,10 +463,16 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
     const fresh = ownDraftKey(null), actual = ownDraftKey(view.id);
     if (!Object.values(local.pending).some(other => !other.discussionId && other.key !== pending.key)) {
       const draft = local.drafts[fresh], target = local.drafts[actual];
-      const bound = { ...draft, ...target };
-      if (draft?.input && draft.input !== target?.input) {
+      // A separate first message must never inherit this discussion's
+      // material scope. Only the continuation follows a successful create.
+      const separate = !!draft?.input && (draft.separateNew ||
+        !!draft.allowRetained !== !!pending.body.allowRetained ||
+        JSON.stringify(draft.scope ?? []) !== JSON.stringify(pending.body.interactionIds ?? []));
+      const { unsent, ...continuation } = draft ?? {};
+      const bound = { ...(!separate ? continuation : { input:"" }), ...target };
+      if (!separate && draft?.input && !sameMessage(messageOf(draft), messageOf(target ?? {}))) {
         if (target?.input) {
-          bound.unsent = [...bound.unsent ?? [], { input:draft.input, feedback:!!draft.feedback }];
+          bound.unsent = [...bound.unsent ?? [], messageOf(draft)];
         } else {
           bound.input = draft.input;
           bound.inputSelection = draft.inputSelection;
@@ -403,7 +480,9 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
         }
       }
       local.drafts = { ...local.drafts, [actual]:bound };
-      delete local.drafts[fresh];
+      if (separate) local.drafts[fresh] = { ...draft, separateNew:true };
+      else if (unsent?.length) local.drafts[fresh] = { unsent };
+      else delete local.drafts[fresh];
     }
     if (selectedEpoch === selection && state.currentDiscussionId === null) {
       publish({ currentDiscussionId: view.id, loading: false });
@@ -526,7 +605,7 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
     // yielding. A late response never writes to the current composer.
     if (submitted && submitted === adapter.readDraft(pending.discussionId)) {
       const key = ownDraftKey(pending.discussionId);
-      local.drafts = { ...local.drafts, [key]: { ...submitted, input: "", feedback: false, inputSelection: [0, 0] } };
+      local.drafts = { ...local.drafts, [key]: { ...submitted, input: "", feedback: false, separateNew: false, inputSelection: [0, 0] } };
     }
     persist();
     publish({ error: null, operations: { ...state.operations, [pending.key]: operation(pending) } });
@@ -559,7 +638,11 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
         if (known) {
           if (pending.kind === "send" && pending.input && !(pending.discussionId && state.deletedIds.includes(pending.discussionId))) {
             const key = ownDraftKey(pending.discussionId), draft = adapter.readDraft(pending.discussionId);
-            const copy = { input: pending.input, feedback: pending.body.kind === "feedback" };
+            const copy: LocalMessage = { input: pending.input, feedback: pending.body.kind === "feedback" };
+            if (!pending.discussionId) {
+              copy.scope = Array.isArray(pending.body.interactionIds) ? pending.body.interactionIds : [];
+              copy.allowRetained = pending.body.allowRetained === true;
+            }
             const updated = draft.input ? { ...draft, unsent: [...draft.unsent ?? [], copy] } : { ...draft, ...copy };
             // Drop the request and persist both texts in a single write.
             local.drafts = { ...local.drafts, [key]: updated };
@@ -709,6 +792,16 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
       rebuildMaterials();
     },
     updateContext(context) { publish(context); rebuildMaterials(); },
+    restoreLocalEdit(id, index) {
+      if (disposed || !sameSession() || state.loggedOut || state.currentDiscussionId !== id) return false;
+      const key = ownDraftKey(id), draft = adapter.readDraft(id), copy = draft.savedEdits?.[index];
+      const item = adapter.getDiscussion(id)?.items.find(entry => entry.id === copy?.editingId);
+      if (draft.editingId || !copy || !item || item.status === "removed" || pendingFor(id)) return false;
+      local.editVersions[key] = copy.version;
+      local.drafts = { ...local.drafts, [key]: { ...draft, editingId:copy.editingId, editText:copy.editText,
+        editSelection:copy.editSelection, savedEdits:draft.savedEdits?.filter((_, i) => i !== index) } };
+      persist(); publish(); return true;
+    },
     async reviewEdit(id, itemId) {
       assertActive();
       const pending = pendingFor(id);
@@ -791,18 +884,19 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
       const recovered = await recoverMatching(id, "mutation", { ...input });
       if (recovered.matched) {
         if (!recovered.view) throw new PreviewError("unavailable", "讨论已删除。");
-        if (input.kind === "edit") { delete local.editVersions[ownDraftKey(id)]; persist(); }
         return recovered.view;
       }
       await ensureKnown(id, input.operationKey);
       if (input.kind === "edit" && (!input.text?.trim() || input.text.trim().length > 500)) throw new PreviewError("invalid", "准备内容请保留在 1—500 字。");
+      const editor = adapter.readDraft(id).editingId;
+      if (input.kind === "edit" && editor && editor !== input.itemId) throw new PreviewError("unavailable", "正在编辑另一条准备，请先核对保存位置。");
       const editVersion = local.editVersions[ownDraftKey(id)];
       if (input.kind === "edit" && editVersion !== undefined && editVersion !== input.expectedVersion) throw new PreviewError("conflict", "编辑期间这段讨论已更新。草稿仍在，请先核对最新内容再修改。");
       const saved = local.pending[input.operationKey];
       const result = await execute(saved ?? { key: input.operationKey, path: `/${encodeURIComponent(id)}`, method: "PATCH",
         body: { ...input }, discussionId: id, kind: "mutation", input: input.text ?? "", status: "running", attempts: 0 });
       if (!result) throw new PreviewError("unavailable", "讨论已删除。");
-      if (input.kind === "edit") { delete local.editVersions[ownDraftKey(id)]; persist(); } return result;
+      return result;
     },
     reconcile: readReceipt,
     async retryOperation(key, failedTurn) {

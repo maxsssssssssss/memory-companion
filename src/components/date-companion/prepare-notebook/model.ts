@@ -53,7 +53,9 @@ export interface PreviewOperation {
 }
 export interface PreviewDraft {
   /** Text only, never a retryable HTTP request. */
-  unsent?: { input: string; feedback: boolean }[];
+  unsent?: { input: string; feedback: boolean; inputSelection?: [number, number]; scope?: string[]; allowRetained?: boolean; displaced?: boolean }[];
+  separateNew?: boolean;
+  savedEdits?: { editingId: string; editText: string; editSelection?: [number,number]; version: number }[];
   input?: string;
   inputSelection?: [number, number];
   feedback?: boolean;
@@ -145,6 +147,7 @@ export interface PreviewAdapter {
   loadRecord?(source: PreparationSource): Promise<PreviewRecord | null>;
   /** Explicitly resume an unsaved edit after reviewing the fresh server text. */
   resumeEditingAfterReview?(discussionId: string, itemId: string): Promise<PreparationView>;
+  restoreLocalEdit?(discussionId: string, index: number): boolean;
   reviewEdit?(discussionId: string, itemId: string): Promise<PreparationView>;
   send(input: PreviewSendInput, draft?: PreviewDraft): Promise<PreparationView>;
   mutate(id: string, input: PreviewMutation): Promise<PreparationView>;

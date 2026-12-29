@@ -138,6 +138,9 @@ export function Notebook({adapter,embedded=false,formalMode=false,previewProduct
   const failedSuggestion=formalMode&&discussion&&!currentOperation?.rejected&&currentOperation?.status==='failed' ? missingSuggestionTurn(discussion) : undefined;
   const uncertain=formalMode&&currentOperation?.input&&['unknown','cancelled'].includes(currentOperation.status)?currentOperation:null;
   const unsent=formalMode?draft.unsent??[]:[];
+  const freshDraft=formalMode&&discussionId?adapter.readDraft(null):null;
+  const otherNew=!!(freshDraft?.unsent?.length||freshDraft?.separateNew&&freshDraft.input);
+  const savedEdits=formalMode?draft.savedEdits??[]:[];
   const rejected=formalMode&&currentOperation?.rejected&&currentOperation.input?currentOperation:null;
   const recovery=uncertain??rejected;
   const running=currentOperation?.status==='running'&&!currentOperation.waitCancelled;
@@ -686,7 +689,8 @@ export function Notebook({adapter,embedded=false,formalMode=false,previewProduct
           {running&&<p className="prep-answering" role="status">{currentOperation.responseMode==='slow'?'还在想，可能需要多等一会儿…':'正在想这句话…'}<button className="prep-text-button" onClick={()=>{adapter.cancelWait(currentOperation.key);activeSend.current=null;latch.current=false;setWaiting(null);setRetryOperation(currentOperation.key);setNotice(formalMode?'':'已停止等待。刚才发出的消息仍在，可以稍后重新读取结果。');}}>先不等回复</button></p>}
         </motion.div>
         {unseen&&<button className="prep-new-message" onClick={()=>{if(chat.current)chat.current.scrollTop=chat.current.scrollHeight;setUnseen(false);}}>有新的回复<Arrow down/></button>}
-        {(recovery||unsent.length>0)&&<div className="prep-recovery">
+        {(recovery||unsent.length>0||savedEdits.length>0||otherNew)&&<div className="prep-recovery">
+          {otherNew&&<button type="button" className="prep-text-button" disabled={busy||running} onClick={()=>switchDiscussion(null)}>回到新讨论查看未发送的草稿</button>}
           {uncertain&&<>
             <p role="status">{error&&!draft.editingId?error:uncertain.status==='cancelled'?'已停止等待，稍后可查询是否送达。'
               :uncertain.message||'上一句还没确认送达，可以重新查询。'}</p>
@@ -698,14 +702,42 @@ export function Notebook({adapter,embedded=false,formalMode=false,previewProduct
             <p role="status">{error&&!draft.editingId?error:rejected.message}</p>
             <button type="button" disabled={busy} className="prep-text-button" onClick={()=>{void adapter.load().catch(()=>{});setError('');}}>重新读取</button>
           </>}
+          {savedEdits.map((copy,index)=>{
+            const item=discussion?.items.find(row=>row.id===copy.editingId);
+            const choice=discussion&&item?preparationChoiceState(discussion,item):null;
+            return <details key={'edit-'+index}>
+              <summary>查看未保存的修改{savedEdits.length>1?' '+(index+1):''}</summary>
+              <p>{copy.editText}</p>
+              {!discussion||!item||item.status==='removed'||choice==='withdrawn'||(item.status==='suggested'&&item.sources.some(s=>!s.valid))
+                ?<p>原条目已不可编辑，仍可复制这段文字。</p>
+                :draft.editingId?<p>请先保存或取消正在编辑的内容。</p>:
+                  <><p>原条目为“{item.text}”</p>
+                    <button type="button" disabled={busy||running} className="prep-text-button" onClick={()=>{
+                      if(adapter.readDraft(discussion.id).savedEdits?.[index]!==copy||!adapter.restoreLocalEdit?.(discussion.id,index))return;
+                      setConflict(null);setError('');setNotice('');
+                      if(item.status==='selected'){
+                        patch({mobileView:'preparations',selectedTab:choice==='earlier'?'past':'current'});
+                        editVisibility.begin(item.id);
+                      }else patch({mobileView:'chat',showEarlier:true});
+                      requestAnimationFrame(()=>{
+                        const field=document.getElementById('prep-edit-'+item.id);
+                        field?.focus();
+                        if(field instanceof HTMLTextAreaElement&&copy.editSelection)field.setSelectionRange(...copy.editSelection);
+                      });
+                    }}>继续修改这条</button>
+                  </>}
+            </details>;
+          })}
           {unsent.map((copy,index)=><details key={index}>
             <summary>查看未发送的{copy.feedback?'反馈':'草稿'}{unsent.length>1?' '+(index+1):''}</summary>
             <p>{copy.input}</p>
+            {!discussionId&&<p>放回时一并恢复资料范围。参考 {copy.scope?.length??0} 场{copy.allowRetained?"，含已获准的长期资料":"，不含长期资料"}。</p>}
             {draft.input?<p>输入框里还有草稿。清空后可放回这句。</p>:
               <button type="button" disabled={busy||running} className="prep-text-button" onClick={()=>{
                 const latest=adapter.readDraft(discussionId);
                 if(latest.input||latest.unsent?.[index]!==copy||adapter.getSnapshot().currentDiscussionId!==discussionId)return;
-                patch({input:copy.input,feedback:copy.feedback,inputSelection:[copy.input.length,copy.input.length],unsent:unsent.filter((_,i)=>i!==index)});
+                patch({input:copy.input,feedback:copy.feedback,inputSelection:copy.inputSelection??[copy.input.length,copy.input.length],
+                  ...(!discussionId?{scope:copy.scope??[],allowRetained:copy.allowRetained===true,separateNew:true}:{}),unsent:unsent.filter((_,i)=>i!==index)});
                 input.current?.focus();
               }}>放回输入框</button>}
           </details>)}
