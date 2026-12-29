@@ -128,6 +128,7 @@ async function loadSources(props: Props, signal: AbortSignal): Promise<ReaderSou
     fragments = fragments.filter(f => f.id === binding.id && f.uploadId === binding.uploadId && f.segmentId === binding.segmentId);
     if (fragments.length !== 1) return [];
   }
+  fragments = fragments.filter(fragment => !session.withheldUploadIds?.includes(fragment.uploadId));
   const api = createDateCompanionApi();
   const records = inRelationship ? session.viewModel.recap.history : [];
   const ids = [...new Set(fragments.map(f => f.uploadId))];
@@ -137,7 +138,11 @@ async function loadSources(props: Props, signal: AbortSignal): Promise<ReaderSou
     if (binding && matches.length > 1) return undefined;
     const record = matches[0];
     if (!relationshipId || !record?.relationshipInteractionId) return undefined;
-    const detail = await api.getInteractionDetail(relationshipId, record.relationshipInteractionId, signal);
+    const interactionId = record.relationshipInteractionId;
+    const detail = await api.getInteractionDetail(relationshipId, interactionId, signal).catch((error: unknown) => {
+      if (!signal.aborted) session.handleSourceError(accountId, relationshipId, interactionId, error);
+      throw error;
+    });
     if (detail.relationshipId !== relationshipId || detail.id !== record.relationshipInteractionId ||
         detail.sourceUploadId !== uploadId) throw new Error("来源记录与当前人物不一致，请重新读取。");
     return { uploadId, detail, title: bookMeetingTitle(record), lines: readTranscript(uploadId, accountId) };
@@ -160,7 +165,7 @@ export function CompanionPersonReader(props: Props) {
   const account = session.auth.status === "authenticated" ? session.auth.user.id : "";
   const relationship = session.relationshipState.status === "ready" ? session.relationshipState.relationship.id : "";
   const bridge = session.memoryBridgeState;
-  const key = JSON.stringify([account, relationship, personId, props.currentPerson, props.personName, bridge.status, props.binding,
+  const key = JSON.stringify([account, relationship, session.withheldUploadIds, personId, props.currentPerson, props.personName, bridge.status, props.binding,
     bridge.status === "ready" && bridge.mapping?.version, material?.id, material?.archiveEntry?.updatedAt,
     material?.archiveEntry?.sourceOrigin, material?.archiveEntry?.sourceStatement,
     material?.sources.map(s => [s.id, s.uploadId, s.segmentIds, s.quote, s.presentation, s.memorySubject, s.sourceOrigin, s.sourceStatement]),

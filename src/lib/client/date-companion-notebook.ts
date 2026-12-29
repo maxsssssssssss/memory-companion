@@ -7,7 +7,7 @@ import { FORMAL_NOTEBOOK_DRAFT_NAMESPACE, notebookWriterKey } from "./date-compa
 
 export { clearFormalNotebookDraftsForAccount, FORMAL_NOTEBOOK_DRAFT_NAMESPACE } from "./date-companion-notebook-storage";
 export type FormalNotebookRecord = PreviewRecord & { reviewAvailable?: boolean };
-export type FormalNotebookMaterials = { records?: FormalNotebookRecord[]; clues?: PreviewClue[];
+export type FormalNotebookMaterials = { withheldInteractionIds?: readonly string[]; records?: FormalNotebookRecord[]; clues?: PreviewClue[];
   status?: PreviewSnapshot["materialsStatus"]; error?: string | null };
 type Request = typeof preparationRequest;
 type Receipt = { found: false } | { found: true; id: string; deleted: true } | { found: true; id: string; deleted: false; view: PreparationView };
@@ -18,6 +18,58 @@ type Pending = {
   status: "running" | "unknown" | "cancelled"; reconciled?: boolean;
 };
 type LocalState = { schema: 1; writer?: string | null; drafts: Record<string, PreviewDraft>; editVersions: Record<string, number>; pending: Record<string, Pending> };
+
+// A catalog read, cursor movement or receipt in a second tab must not
+// replace another editor's text or pending operations with an old snapshot.
+function mergeChanges<T extends object>(stored: T, previous: T, current: T): T {
+  const result = { ...stored };
+  for (const key of new Set([...Object.keys(previous), ...Object.keys(current)] as (keyof T)[])) {
+    if (JSON.stringify(previous[key]) === JSON.stringify(current[key])) continue;
+    if (current[key] === undefined) delete result[key];
+    else result[key] = current[key];
+  }
+  return result;
+}
+
+function mergeNotebookWrites(stored: LocalState, previous: LocalState, current: LocalState): LocalState {
+  const drafts = mergeChanges(stored.drafts, previous.drafts, current.drafts);
+  // A completed create consumes this editor's temporary draft. A peer
+  // may already have started a different one in the same relationship.
+  const fresh = ownDraftKey(null);
+  if (previous.drafts[fresh] && !current.drafts[fresh] && stored.drafts[fresh] &&
+      JSON.stringify(stored.drafts[fresh]) !== JSON.stringify(previous.drafts[fresh])) {
+    drafts[fresh] = stored.drafts[fresh];
+  }
+  for (const [key, draft] of Object.entries(current.drafts)) {
+    const other = stored.drafts[key], prior = previous.drafts[key] ?? {};
+    if (!other || drafts[key] !== draft) continue;
+    const next = mergeChanges(other, prior, draft);
+    if (next.unsent === draft.unsent && other.unsent?.length && JSON.stringify(draft.unsent) !== JSON.stringify(prior.unsent)) {
+      // A peer may have received a rejection while this tab was typing.
+      // Preserve only its additional copies. Never revive a copy the reader took back.
+      const unchanged = [...prior.unsent ?? []];
+      const added = other.unsent.filter(copy => {
+        const index = unchanged.findIndex(value => value.input === copy.input && value.feedback === copy.feedback);
+        if (index < 0) return true;
+        unchanged.splice(index, 1);
+        return false;
+      });
+      if (added.length) next.unsent = [...next.unsent ?? [], ...added];
+    }
+    // Distinct concurrent edits have no ordering across documents. Retain
+    // displaced text as a local copy, without importing a peer's request.
+    if (other.input && other.input !== prior.input && other.input !== next.input) {
+      next.unsent = [...next.unsent ?? [], { input: other.input, feedback: !!other.feedback }];
+    }
+    drafts[key] = next;
+  }
+  return {
+    schema: 1, drafts,
+    editVersions: mergeChanges(stored.editVersions, previous.editVersions, current.editVersions),
+    pending: mergeChanges(stored.pending, previous.pending, current.pending)
+  };
+}
+
 export interface FormalNotebookOptions {
   accountId: string;
   relationshipId: string;
@@ -68,6 +120,10 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
   const login = loginFence();
   const accountPrefix = `${FORMAL_NOTEBOOK_DRAFT_NAMESPACE}:${encodeURIComponent(options.accountId)}:`;
   const temporaryKey = accountPrefix + "new-relationship";
+  // Only editors already open before a successful first create may follow
+  // this handoff. Never infer a relationship from another account or an
+  // unbound draft left behind by an older session.
+  const bindingKey = temporaryKey + ":binding";
   let storageKey = accountPrefix + encodeURIComponent(options.relationshipId || "new-relationship");
   let activeRelationshipId = options.relationshipId;
   const storage = options.storage === undefined ? storageDefault() : options.storage;
@@ -76,38 +132,58 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
   let writer: string | null = null;
   try { writer = storage?.getItem(writerKey) ?? null; }
   catch { /* Server history is independent of local storage. */ }
+  let initialBinding: string | null | undefined;
+  if (!activeRelationshipId) {
+    try { initialBinding = storage?.getItem(bindingKey); } catch { /* No storage. */ }
+  }
+  const writeTarget = () => {
+    if (activeRelationshipId || initialBinding === undefined) return storageKey;
+    const raw = storage?.getItem(bindingKey);
+    if (!raw || raw === initialBinding) return storageKey;
+    const next = JSON.parse(raw);
+    return next?.writer === writer && typeof next.relationshipId === "string" && next.relationshipId
+      ? accountPrefix + encodeURIComponent(next.relationshipId) : storageKey;
+  };
   const sameSession = () => generation === sessionGeneration() && login === loginFence();
   const canWrite = () => {
     if (!storage || !sameSession()) return false;
     try { return storage.getItem(writerKey) === writer; }
     catch { return false; }
   };
-  const readLocal = (key: string): LocalState => {
+  const readLocal = (key: string, restoring = true): LocalState => {
     const result = emptyLocal();
     try {
       const saved = JSON.parse(storage?.getItem(key) ?? "null") as LocalState | null;
       if (saved?.schema === 1 && (saved.writer === undefined || saved.writer === writer) && saved.drafts && saved.pending && saved.editVersions) {
         result.drafts = saved.drafts;
+        for (const draft of Object.values(result.drafts)) {
+          if (draft?.unsent !== undefined) {
+            draft.unsent = Array.isArray(draft.unsent)
+              ? draft.unsent.filter(copy => typeof copy?.input === "string" && typeof copy.feedback === "boolean") : [];
+          }
+        }
         result.editVersions = saved.editVersions;
         for (const [id, value] of Object.entries(saved.pending)) {
           if (value?.key === id && ["POST", "PATCH", "DELETE"].includes(value.method) && typeof value.path === "string"
             && /^\/(?:[^/?]+(?:\/turns)?)?$/.test(value.path || "/") && value.body?.operationKey === id) {
-            result.pending[id] = { ...value, status: "unknown" };
+            result.pending[id] = restoring ? { ...value, status: "unknown" } : value;
           }
         }
       }
-    } catch { /* An unreadable draft does not prevent reading server history. */ }
+    } catch (error) { if (!restoring) throw error; }
     return result;
   };
   let local = readLocal(storageKey);
+  let lastLocal = JSON.stringify(local);
   // A first POST may have created the relationship before its response was lost.
   // Only bring over this account's outstanding create, never another relationship.
   let temporarySnapshot: string | null = null;
   if (activeRelationshipId && !local.drafts[ownDraftKey(null)]?.input && canWrite()) {
     const temporary = readLocal(temporaryKey);
-    const first = Object.values(temporary.pending).find(p => p.kind === "send" && !p.discussionId && p.path === "");
-    if (first && !Object.values(local.pending).some(p => !p.discussionId || p.key === first.key)) {
-      local.pending[first.key] = first;
+    const first = Object.values(temporary.pending);
+    if (first.length && first.every(p => p.kind === "send" && !p.discussionId && p.path === "" && !local.pending[p.key])
+        && !Object.values(local.pending).some(p => !p.discussionId)) {
+      for (const send of first) local.pending[send.key] = send;
       local.drafts[ownDraftKey(null)] = temporary.drafts[ownDraftKey(null)] ?? {};
       try { temporarySnapshot = storage?.getItem(temporaryKey) ?? null; } catch { /* Keep both copies. */ }
     }
@@ -137,23 +213,55 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
     storageError = true;
     if (!storage || !canWrite()) return;
     try {
-      const snapshot = JSON.stringify({ ...local, writer });
-      storage.setItem(storageKey, snapshot);
+      const revision = JSON.stringify(local);
+      const prior = JSON.parse(lastLocal) as LocalState;
+      const target = writeTarget();
+      const latest = readLocal(target, false);
+      if (!canWrite()) return;
+      const snapshot = JSON.stringify({ ...mergeNotebookWrites(latest, prior, local), writer });
+      storage.setItem(target, snapshot);
       // Recheck if another renderer revoked the writer during this write.
-      if (storage.getItem(writerKey) !== writer && storage.getItem(storageKey) === snapshot) {
-        storage.removeItem(storageKey);
+      if (storage.getItem(writerKey) !== writer && storage.getItem(target) === snapshot) {
+        storage.removeItem(target);
         return;
       }
-      storageError = false;
-      if (temporarySnapshot && canWrite() && storage.getItem(temporaryKey) === temporarySnapshot) {
-        storage.removeItem(temporaryKey);
+      lastLocal = revision;
+      if (temporarySnapshot && activeRelationshipId && canWrite() &&
+          storage.getItem(target) === snapshot && storage.getItem(temporaryKey) === temporarySnapshot) {
+        const binding = JSON.stringify({ writer, relationshipId: activeRelationshipId });
+        storage.setItem(bindingKey, binding);
+        if (!canWrite()) {
+          if (storage.getItem(bindingKey) === binding) storage.removeItem(bindingKey);
+          return;
+        }
+        if (storage.getItem(temporaryKey) === temporarySnapshot) storage.removeItem(temporaryKey);
         temporarySnapshot = null;
       }
+      storageError = false;
     } catch { /* Server saves remain authoritative. */ }
+  };
+  // Keep a tombstone for this open notebook. A discussion read can
+  // predate a removal notice even when both responses have the same version.
+  const withdrawn = new Set(materials.withheldInteractionIds);
+  const protectDiscussion = (view: PreparationView): PreparationView => {
+    const blocked = (source: PreparationSource) => withdrawn.has(source.interactionId) && (source.valid || source.quote || source.href);
+    const protect = <T extends { sources: PreparationSource[] }>(row: T) => !row.sources.some(blocked) ? row : {
+      ...row, sources: row.sources.map(source => blocked(source) ? { ...source, valid:false, quote:"", href:"" } : source)
+    };
+    const link = view.reviewLink;
+    if (!view.messages.some(row => row.sources.some(blocked)) && !view.items.some(row => row.sources.some(blocked))
+      && !(link?.available && withdrawn.has(link.interactionId))) return view;
+    return { ...view, messages: view.messages.map(protect), items: view.items.map(protect),
+      reviewLink: link && withdrawn.has(link.interactionId) ? { ...link, available:false } : link };
   };
   const publish = (patch: Partial<PreviewSnapshot> = {}) => {
     if (disposed) return;
     state = { ...state, ...patch, storageError, drafts: local.drafts };
+    if (withdrawn.size && (patch.discussions || patch.availableSources || patch.clues)) {
+      state.discussions = state.discussions.map(protectDiscussion);
+      state.availableSources = state.availableSources.filter(record => !withdrawn.has(record.id));
+      state.clues = state.clues.filter(clue => !clue.sources.some(source => withdrawn.has(source.interactionId)));
+    }
     listeners.forEach(listener => listener());
   };
   const setOperation = (key: string, patch: Partial<PreviewOperation>) => {
@@ -162,11 +270,24 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
   };
   const adoptCreatedRelationship = (view: PreparationView) => {
     if (disposed || generation !== sessionGeneration() || activeRelationshipId || !view.relationshipId) return;
+    // bindDiscussion has merged peer writes into storage. Transfer that
+    // exact snapshot, even if the other tab closed before our response.
+    let transfer = local;
+    if (!storageError && storage && canWrite()) {
+      try {
+        const raw = storage.getItem(temporaryKey);
+        const merged = readLocal(temporaryKey, false);
+        if (raw && storage.getItem(temporaryKey) === raw) {
+          temporarySnapshot = raw;
+          transfer = merged;
+        }
+      } catch { /* Preserve the in-memory draft and the original key. */ }
+    }
     activeRelationshipId = view.relationshipId;
     storageKey = accountPrefix + encodeURIComponent(activeRelationshipId);
     const saved = readLocal(storageKey);
-    local = { schema: 1, drafts: { ...saved.drafts, ...local.drafts }, pending: { ...saved.pending, ...local.pending }, editVersions: { ...saved.editVersions, ...local.editVersions } };
-    try { temporarySnapshot = storage?.getItem(temporaryKey) ?? null; } catch { /* Keep the original until storage works. */ }
+    lastLocal = JSON.stringify(saved);
+    local = mergeNotebookWrites(saved, emptyLocal(), transfer);
     persist();
   };
   const sourcesFor = () => {
@@ -237,9 +358,9 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
   const clearAccount = (erase = true) => {
     epoch++; readEpoch++; selectedEpoch++; clearTimeout(poll);
     controllers.forEach(controller => controller.abort()); controllers.clear();
-    local = emptyLocal();
+    local = emptyLocal(); lastLocal = JSON.stringify(local);
     if (erase && !disposed && canWrite()) {
-      try { storage?.removeItem(storageKey); } catch { /* best effort */ }
+      try { storage?.removeItem(storageKey); storage?.removeItem(bindingKey); } catch { /* best effort */ }
     }
     publish({ loggedOut: true, loading: false, discussions: [], availableSources: [], clues: [], operations: {}, currentDiscussionId: null });
   };
@@ -265,12 +386,27 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
   const forgetPending = (key: string) => { delete local.pending[key]; persist(); };
   const bindDiscussion = (pending: Pending, view: PreparationView, selection: number) => {
     if (pending.discussionId) return;
+    // A catalog started before this create cannot revoke the newly bound draft.
+    detailReads?.add(view.id);
     pending.discussionId = view.id;
     const fresh = ownDraftKey(null), actual = ownDraftKey(view.id);
-    local.drafts = { ...local.drafts, [actual]: { ...local.drafts[fresh], ...local.drafts[actual] } };
-    delete local.drafts[fresh];
+    if (!Object.values(local.pending).some(other => !other.discussionId && other.key !== pending.key)) {
+      const draft = local.drafts[fresh], target = local.drafts[actual];
+      const bound = { ...draft, ...target };
+      if (draft?.input && draft.input !== target?.input) {
+        if (target?.input) {
+          bound.unsent = [...bound.unsent ?? [], { input:draft.input, feedback:!!draft.feedback }];
+        } else {
+          bound.input = draft.input;
+          bound.inputSelection = draft.inputSelection;
+          bound.feedback = draft.feedback;
+        }
+      }
+      local.drafts = { ...local.drafts, [actual]:bound };
+      delete local.drafts[fresh];
+    }
     if (selectedEpoch === selection && state.currentDiscussionId === null) {
-      publish({ currentDiscussionId: view.id });
+      publish({ currentDiscussionId: view.id, loading: false });
     }
     persist();
   };
@@ -421,8 +557,12 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
         const cancelled = controller.signal.aborted;
         const known = error instanceof PreparationRequestError && !error.uncertain;
         if (known) {
-          if (pending.kind === "send" && pending.input && !adapter.readDraft(pending.discussionId).input) {
-            adapter.writeDraft(pending.discussionId, { input: pending.input, feedback: pending.body.kind === "feedback" });
+          if (pending.kind === "send" && pending.input && !(pending.discussionId && state.deletedIds.includes(pending.discussionId))) {
+            const key = ownDraftKey(pending.discussionId), draft = adapter.readDraft(pending.discussionId);
+            const copy = { input: pending.input, feedback: pending.body.kind === "feedback" };
+            const updated = draft.input ? { ...draft, unsent: [...draft.unsent ?? [], copy] } : { ...draft, ...copy };
+            // Drop the request and persist both texts in a single write.
+            local.drafts = { ...local.drafts, [key]: updated };
           }
           forgetPending(pending.key);
         }
@@ -563,7 +703,11 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
         throw error;
       }
     },
-    updateMaterials(next) { materials = { ...materials, ...next }; rebuildMaterials(); },
+    updateMaterials(next) {
+      next.withheldInteractionIds?.forEach(id => withdrawn.add(id));
+      materials = { ...materials, ...next };
+      rebuildMaterials();
+    },
     updateContext(context) { publish(context); rebuildMaterials(); },
     async reviewEdit(id, itemId) {
       assertActive();
@@ -601,11 +745,19 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
       local.editVersions[ownDraftKey(id)] = view.version; persist(); publish(); return view;
     },
     async loadRecord(source) {
-      assertActive(); if (!source.valid || !source.href || !source.interactionId) return null;
+      assertActive(); if (!source.valid || !source.href || !source.interactionId || withdrawn.has(source.interactionId)) return null;
       const token = epoch, selection = selectedEpoch;
       const fromPastClues = materials.clues?.some(clue => clue.sources.some(item => item === source)) ?? false;
-      const loaded = await options.readRecord?.(source);
-      if (disposed || epoch !== token || !loaded || loaded.id !== source.interactionId) return null;
+      let loaded: PreviewRecord | null | undefined;
+      try { loaded = await options.readRecord?.(source); }
+      catch (error) {
+        if (!disposed && epoch === token && error && typeof error === "object" && "status" in error &&
+          (error.status === 403 || error.status === 404)) {
+          adapter.updateMaterials({ withheldInteractionIds:[source.interactionId] });
+        }
+        throw error;
+      }
+      if (disposed || epoch !== token || !loaded || loaded.id !== source.interactionId || withdrawn.has(source.interactionId)) return null;
       if (fromPastClues && !materials.clues?.some(clue => clue.sources.some(item => item.valid && item.id === source.id && item.fingerprint === source.fingerprint && item.quote === source.quote))) return null;
       // Never revive a source invalidated while its full record was loading.
       const latest = sourcesFor().find(item => item.id === source.id);
@@ -703,5 +855,8 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
       controllers.forEach(controller => controller.abort()); controllers.clear(); listeners.clear();
     }
   };
+  // Publish a verified first-create handoff before asynchronous catalog
+  // or receipt reads. Open peers then merge edits into the bound store.
+  if (temporarySnapshot) persist();
   return adapter;
 }

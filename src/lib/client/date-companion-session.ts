@@ -155,6 +155,8 @@ export type DateCompanionSessionSnapshot = {
   searchState: DateCompanionSearchState;
   memoryBridgeState: DateCompanionMemoryBridgeState;
   peerWithdrawalRevision?: number;
+  withheldInteractionIds?: readonly string[];
+  withheldUploadIds?: readonly string[];
   memoryMutationState: DateCompanionMemoryMutationState;
 };
 
@@ -192,6 +194,7 @@ export type DateCompanionCurrentQaAvailability =
 
 export type DateCompanionSessionValue = DateCompanionSessionSnapshot & {
   ensureRelationshipDetailsLoaded(options?: { timeoutMs?: number }): Promise<void>;
+  handleSourceError(accountId: string, relationshipId: string, interactionId: string, error: unknown): void;
   readSavedMeeting(interactionId: string, refresh?: boolean): Promise<void>;
   readProcessingProgress(): Promise<void>;
   sourceSpeakerLabel(source: DateCompanionSpeakerReadingSource, companionName?: string | null): string | undefined;
@@ -825,7 +828,11 @@ export class DateCompanionSessionController {
   private activeUploadId: string | null = null;
   private currentPayload: DayPayload | null = null;
   private relationshipView: DcRelationshipReadView | null = null;
+  // Scoped to this authenticated relationship. A summary, old day cache
+  // or unrelated mutation response cannot undo a denied detail read.
+  private readonly withheldUploads = new Map<string, string>();
   private detailController: AbortController | null = null;
+  private detailReadTarget: string | null = null;
   private detailReadKey: string | null = null;
   private detailReadPromise: Promise<void> | null = null;
   private detailReadVersion = 0;
@@ -886,6 +893,7 @@ export class DateCompanionSessionController {
   }
 
   private setActiveUser(userId: string | null) {
+    if (!userId || userId !== this.authenticatedUserId()) this.withheldUploads.clear();
     try {
       if (userId) this.storage.setItem(ACTIVE_USER_STORAGE_KEY, userId);
       else this.storage.removeItem(ACTIVE_USER_STORAGE_KEY);
@@ -916,7 +924,9 @@ export class DateCompanionSessionController {
   }
 
   private refreshViewModel() {
-    const current = this.currentPayload
+    const withheldCurrentUploadId = this.currentPayload && this.withheldUploads.has(this.currentPayload.upload.id)
+      ? this.currentPayload.upload.id : undefined;
+    const current = this.currentPayload && !withheldCurrentUploadId
       ? buildDateCompanionViewModel(this.currentPayload)
       : emptyDateCompanionViewModel();
     const readyBridge = this.snapshot.memoryBridgeState.status === "ready"
@@ -928,6 +938,7 @@ export class DateCompanionSessionController {
           hasLocalDay: (uploadId) => this.localPayload(uploadId) !== null,
           getLocalDay: (uploadId) => this.localPayload(uploadId),
           selectedInteractionId: this.selectedRelationshipInteractionId,
+          withheldUploads: this.withheldUploads, withheldCurrentUploadId,
           retainedSubjects: readyBridge?.retainedSubjects ?? {},
           memoryRetainedSourceKeys: readyBridge?.memoryRetainedSourceKeys ?? [],
           relationshipPersonSources: readyBridge?.relationshipPersonSources ?? []
@@ -943,7 +954,7 @@ export class DateCompanionSessionController {
       ...(qaScopeChanged ? { currentQaState: { status: "idle" as const } } : {}),
       // Reading a historical recap must not change the recording being processed.
       // Its question history nevertheless belongs to the page the reader opened.
-      currentQaHistory: qaUploadId ? this.visibleSessionTurns(
+      currentQaHistory: qaUploadId && !this.withheldUploads.has(qaUploadId) ? this.visibleSessionTurns(
         this.cache.readQaHistory(qaUploadId).filter(answer => answer.uploadId === qaUploadId),
         qaScopeChanged ? [] : this.snapshot.currentQaHistory.filter(answer => answer.uploadId === qaUploadId),
         MAX_RECORDING_QA_HISTORY_ITEMS
@@ -962,6 +973,16 @@ export class DateCompanionSessionController {
     ) {
       this.fenceActiveToyRecoveryForRelationshipChange();
     }
+    if (this.withheldUploads.size) {
+      view = { ...view, interactions: view.interactions.map(row => {
+        if (!this.withheldUploads.has(row.sourceUploadId)) return row;
+        // Only keep the routing handle needed to retry. No recap, quotes,
+        // filename, participant assignments, or promise excerpts.
+        const { id, relationshipId, sourceUploadId, status, sourceState, version, recordingDate, createdAt, updatedAt } = row;
+        return { id, relationshipId, sourceUploadId, status, sourceState, version, recordingDate, createdAt, updatedAt,
+          originalName: "相处记录", participants: [], promiseRecapItems: [] };
+      }) };
+    }
     this.relationshipView = view;
     if (
       this.selectedRelationshipInteractionId
@@ -970,6 +991,8 @@ export class DateCompanionSessionController {
       this.selectedRelationshipInteractionId = null;
     }
     this.update({
+      withheldInteractionIds: [...this.withheldUploads.values()],
+      withheldUploadIds: [...this.withheldUploads.keys()],
       relationshipDetailsLoaded: view.interactions.every((interaction) => "recapItems" in interaction),
       relationshipState: {
         status: "ready",
@@ -1005,12 +1028,14 @@ export class DateCompanionSessionController {
   /** A refreshed account can have a different active relationship. Fence late
    * mutations and reads before projecting the new relationship onto the shell. */
   private clearPreviousRelationship() {
+    this.withheldUploads.clear();
     this.cancelRelationshipWork();
     this.nextUploadVersion();
     this.currentPayload = null;
     this.activeUploadId = null;
     this.relationshipView = null;
     this.update({
+      withheldInteractionIds: [], withheldUploadIds: [],
       viewModel: emptyDateCompanionViewModel(), uploadState: { status: "idle" },
       currentQaHistory: [], currentQaState: { status: "idle" }, qaHistory: [], qaState: { status: "idle" },
       searchState: { status: "idle" }, mutationState: { status: "idle" },
@@ -1030,6 +1055,7 @@ export class DateCompanionSessionController {
     this.setActiveUser(null);
     this.update({
       auth: { status: "anonymous" },
+      withheldInteractionIds: [], withheldUploadIds: [],
       viewModel: emptyDateCompanionViewModel(),
       uploadState: { status: "idle" },
       activeQaMode: "person",
@@ -1396,6 +1422,7 @@ export class DateCompanionSessionController {
   }
 
   private cachedPayload(uploadId: string): DayPayload | null {
+    if (this.withheldUploads.has(uploadId)) return null;
     let cached: unknown;
     try {
       cached = this.cache.readDay(uploadId);
@@ -1412,6 +1439,7 @@ export class DateCompanionSessionController {
   }
 
   private localPayload(uploadId: string): DayPayload | null {
+    if (this.withheldUploads.has(uploadId)) return null;
     return this.currentPayload?.upload.id === uploadId
       ? this.currentPayload
       : this.cachedPayload(uploadId);
@@ -1548,6 +1576,42 @@ export class DateCompanionSessionController {
     }
   }
 
+  private withholdDetail(interactionId: string) {
+    const view = this.relationshipView;
+    const record = view?.interactions.find(row => row.id === interactionId);
+    if (!view || !record) return;
+    this.withheldUploads.set(record.sourceUploadId, interactionId);
+    this.searchController?.abort();
+    this.searchRequestVersion++;
+    this.update({ searchState: { status: "idle" } });
+    if (this.snapshot.viewModel.recap.interaction?.relationshipInteractionId === interactionId) {
+      if (this.snapshot.activeQaMode === "current-interaction") this.cancelQa();
+      this.update({ currentQaHistory: [], currentQaState: { status: "idle" } });
+    }
+    this.applyRelationshipView(view);
+    this.invalidatePersonSourceCatalog();
+  }
+
+  // The notebook and people reader check a single source independently.
+  // A refusal there also invalidates the shared session's cached projections.
+  readonly handleSourceError = (accountId: string, relationshipId: string, interactionId: string, error: unknown) => {
+    if (this.disposed || accountId !== this.authenticatedUserId() || relationshipId !== this.relationshipView?.relationship.id ||
+        !(error instanceof DateCompanionApiError) || (error.status !== 403 && error.status !== 404)) return;
+    this.withdrawSharedDetail(interactionId, "这段记录不存在，或已经无法访问。");
+  };
+
+  private withdrawSharedDetail(interactionId: string, message: string) {
+    if (!this.relationshipView?.interactions.some(row => row.id === interactionId)) return;
+    const cancel = this.detailController && (!this.detailReadTarget || this.detailReadTarget === interactionId);
+    const selected = this.selectedRelationshipInteractionId === interactionId ||
+      this.snapshot.viewModel.recap.interaction?.relationshipInteractionId === interactionId;
+    if (cancel) this.cancelDetailRead();
+    this.withholdDetail(interactionId);
+    if (selected || cancel) {
+      this.update({ detailReadState: { status: "error", message, interactionId, targetUnavailable: true } });
+    }
+  }
+
   private cancelDetailRead() {
     this.detailController?.abort();
     this.detailController = null;
@@ -1576,6 +1640,7 @@ export class DateCompanionSessionController {
     const relationshipVersion = this.relationshipRequestVersion;
     const mutationVersion = this.mutationRequestVersion;
     this.detailController = controller;
+    this.detailReadTarget = interactionId;
     this.detailReadKey = key;
     const isCurrent = () => !this.disposed && !controller.signal.aborted
       && version === this.detailReadVersion
@@ -1586,26 +1651,39 @@ export class DateCompanionSessionController {
     const request = Promise.resolve().then(async () => {
       if (!isCurrent()) return;
       const previous = this.snapshot.detailReadState;
-      const targetUnavailable = (previous.status === "error" || previous.status === "loading")
+      const targetUnavailable = Boolean(target && this.withheldUploads.has(target.sourceUploadId)) || (previous.status === "error" || previous.status === "loading")
         && previous.interactionId === interactionId && previous.targetUnavailable === true;
       this.update({ detailReadState: { status: "loading", interactionId, targetUnavailable } });
       try {
         if (interactionId) {
           const interaction = await this.api.getInteractionDetail(relationshipId, interactionId, controller.signal);
           if (!isCurrent()) return;
-          if (interaction.id !== interactionId || interaction.relationshipId !== relationshipId
+          if (interaction.id !== interactionId || interaction.relationshipId !== relationshipId || interaction.sourceUploadId !== target?.sourceUploadId
             || interaction.sourceState === "explicitly_deleted") {
             throw new DateCompanionApiError({status: 404, code: "interaction_detail_unavailable"});
           }
+          const restored = this.withheldUploads.delete(interaction.sourceUploadId);
           this.applyRelationshipView({ ...this.relationshipView!, interactions: this.relationshipView!.interactions.map(
             (item) => item.id === interactionId ? interaction : item
           ) });
+          if (restored) void this.ensureMemoryBridgeLoaded(true);
         } else {
           const fullView = timeoutMs === undefined ? await this.api.getRelationshipView(relationshipId, controller.signal)
             : await readPersonMaterialWithDeadline(signal => this.api.getRelationshipView(relationshipId, signal), controller.signal, timeoutMs);
           if (!isCurrent()) return;
           if (fullView.relationship.id !== relationshipId || fullView.relationship.status !== "active") throw new Error("Invalid relationship detail scope");
+          const before = this.withheldUploads.size;
+          if (before) {
+            for (const row of fullView.interactions) {
+              if (row.relationshipId === relationshipId && row.sourceState !== "explicitly_deleted"
+                && this.withheldUploads.has(row.sourceUploadId)
+                && view.interactions.some(item => item.id === row.id && item.sourceUploadId === row.sourceUploadId)) {
+                this.withheldUploads.delete(row.sourceUploadId);
+              }
+            }
+          }
           this.applyRelationshipView(fullView);
+          if (this.withheldUploads.size < before) void this.ensureMemoryBridgeLoaded(true);
         }
         this.update({ detailReadState: { status: "ready" } });
       } catch (error) {
@@ -1620,6 +1698,7 @@ export class DateCompanionSessionController {
           : error instanceof TypeError && /failed to fetch|networkerror|load failed|fetch failed/i.test(error.message)
           ? "未能连上服务，请检查连接后重新读取。"
           : relationshipActionErrorMessage(error, "这次相处的内容暂时没有读取成功。");
+        if (unavailable && interactionId) this.withholdDetail(interactionId);
         this.update({ detailReadState: { status: "error", message, interactionId, targetUnavailable: unavailable || targetUnavailable } });
       } finally {
         if (this.detailController === controller) {
@@ -2255,8 +2334,8 @@ export class DateCompanionSessionController {
         const unifiedCatalog = buildUnifiedPersonSourceCatalog({
           selfPersonId: mapping.selfPersonId,
           companionPersonId: mapping.companionPersonId,
-          memorySources: [...selfSources, ...companionSources],
-          relationshipPersonSources: trustedRelationshipSources,
+          memorySources: [...selfSources, ...companionSources].filter(source => !this.withheldUploads.has(source.uploadId)),
+          relationshipPersonSources: trustedRelationshipSources.filter(source => !this.withheldUploads.has(source.uploadId)),
           relationshipSources: this.relationshipQaSources(),
           getLocalDay: (uploadId) => this.localPayload(uploadId)
         });
@@ -2605,21 +2684,23 @@ export class DateCompanionSessionController {
     };
   }
 
-  private notifyScopeChange(kind: "mapping" | "retention" | "purge") {
+  private notifyScopeChange(kind: "mapping" | "retention" | "purge", interactionId?: string) {
     const accountId = this.authenticatedUserId();
     const relationshipId = this.relationshipView?.relationship.id;
     if (!accountId || !relationshipId) return;
-    try { this.scopeChannel?.postMessage({ accountId, relationshipId, kind }); }
+    try { this.scopeChannel?.postMessage({ accountId, relationshipId, kind, ...(interactionId ? { interactionId } : {}) }); }
     catch { /* On restricted browsers the version check remains authoritative. */ }
   }
 
-  readonly refreshWithdrawalScope = (scope: { accountId: string; relationshipId: string; kind?: string }) => {
+  readonly refreshWithdrawalScope = (scope: { accountId: string; relationshipId: string; kind?: string; interactionId?: string }) => {
     if (scope.accountId !== this.authenticatedUserId() || scope.relationshipId !== this.relationshipView?.relationship.id) return;
     // Retire a peer's outdated preview before the new identity can be confirmed.
     if (scope.kind === "mapping") this.update({ memoryBridgeState: { status: "loading" } });
     else if (scope.kind !== "retention") {
       this.update({ peerWithdrawalRevision: (this.snapshot.peerWithdrawalRevision ?? 0) + 1 });
-      this.invalidatePersonSourceCatalog();
+      if (scope.kind === "purge" && scope.interactionId && this.relationshipView?.interactions.some(row => row.id === scope.interactionId)) {
+        this.withdrawSharedDetail(scope.interactionId, "这段记录已移除。");
+      } else this.invalidatePersonSourceCatalog();
     }
     void this.ensureMemoryBridgeLoaded(true);
   };
@@ -2766,6 +2847,7 @@ export class DateCompanionSessionController {
     this.authController = controller;
     this.update({
       auth: { status: "checking" },
+      withheldInteractionIds: [], withheldUploadIds: [],
       viewModel: emptyDateCompanionViewModel(),
       uploadState: { status: "idle" },
       activeQaMode: "person",
@@ -2908,6 +2990,7 @@ export class DateCompanionSessionController {
     this.setActiveUser(null);
     this.update({
       auth: { status: "anonymous" },
+      withheldInteractionIds: [], withheldUploadIds: [],
       viewModel: emptyDateCompanionViewModel(),
       uploadState: { status: "idle" },
       activeQaMode: "person",
@@ -3599,7 +3682,9 @@ export class DateCompanionSessionController {
         } else {
           await this.api.deleteInteraction(interactionId, interaction.version, signal);
         }
-        if (!signal.aborted) this.notifyScopeChange("purge");
+        signal.throwIfAborted();
+        this.notifyScopeChange("purge", interactionId);
+        this.withholdDetail(interactionId);
         this.clearStaleLocalUpload(interaction.sourceUploadId);
         if (this.currentPayload?.upload.id === interaction.sourceUploadId) {
           this.currentPayload = null;
@@ -3642,6 +3727,7 @@ export class DateCompanionSessionController {
     const userId = this.authenticatedUserId();
     const relationshipId = this.relationshipView?.relationship.id;
     if (!userId || !relationshipId || signal.aborted || !isRealDateCompanionUploadId(uploadId)) return false;
+    if (this.withheldUploads.has(uploadId)) return false;
     if (this.selectCachedInteraction(uploadId)) return true;
     const version = this.nextUploadVersion();
     // Without relationship membership, a cached day alone cannot grant access.
@@ -3649,7 +3735,7 @@ export class DateCompanionSessionController {
     const payload = await this.api.getDay(uploadId, signal);
     if (this.disposed || signal.aborted || this.uploadRequestVersion !== version ||
         this.authenticatedUserId() !== userId || this.relationshipView?.relationship.id !== relationshipId ||
-        payload.upload.id !== uploadId || (payload.job?.status ?? payload.upload.status) !== "ready") return false;
+        this.withheldUploads.has(uploadId) || payload.upload.id !== uploadId || (payload.job?.status ?? payload.upload.status) !== "ready") return false;
     this.showPayload(payload);
     await this.retryInteractionDetail();
     return true;
@@ -3671,6 +3757,11 @@ export class DateCompanionSessionController {
       return false;
     }
     if (this.selectedRelationshipInteractionId === normalized) {
+      // Withdrawing a denied recap re-runs the route effect. Only a new
+      // selection or the explicit retry action should read that detail again.
+      const read = this.snapshot.detailReadState;
+      const target = normalized ?? (this.currentPayload && this.withheldUploads.get(this.currentPayload.upload.id));
+      if (target && read.status === "error" && read.targetUnavailable && read.interactionId === target) return true;
       void this.retryInteractionDetail();
       return true;
     }
@@ -3991,6 +4082,7 @@ export function useDateCompanionSession(options: DateCompanionSessionOptions = {
     ...snapshot,
     ensureRelationshipDetailsLoaded: controller.ensureRelationshipDetailsLoaded,
     checkOpenQaCatalog: controller.checkOpenQaCatalog,
+    handleSourceError: controller.handleSourceError,
     readSavedMeeting: controller.readSavedMeeting,
     readProcessingProgress: controller.readProcessingProgress,
     sourceSpeakerLabel: controller.sourceSpeakerLabel,

@@ -244,7 +244,7 @@ function DateCompanionShellContent({
   const forgetReading = auth.status === "anonymous" || session.relationshipState.status === "error"
     || session.relationshipState.status === "absent";
   const blockedRecap = viewModel.recap.interaction?.sourceState === "explicitly_deleted"
-    || (session.detailReadState.status === "error" && session.detailReadState.targetUnavailable
+    || ((session.detailReadState.status === "error" || session.detailReadState.status === "loading") && session.detailReadState.targetUnavailable
       && session.detailReadState.interactionId === viewModel.recap.interaction?.relationshipInteractionId);
   useEffect(() => {
     if (forgetReading || readingScope) retainRecapScope(forgetReading || blockedRecap ? undefined : readingScope);
@@ -818,7 +818,7 @@ function DateCompanionShellContent({
           ) : recapScreen && (blockedRecap || relationship && recapInteraction?.relationshipInteractionId && recapInteraction.detailLoaded === false) ? (
             <BookRecapDetailReading
               interaction={blockedRecap ? null : recapInteraction}
-              error={recapRead?.status === "error" ? recapRead.message : blockedRecap ? "这次记录已无法访问。" : undefined}
+              error={recapRead?.status === "error" ? recapRead.message : blockedRecap && recapRead?.status !== "loading" ? "这次记录已无法访问。" : undefined}
               onRetry={() => void session.retryInteractionDetail()}
             />
           ) : detailPending ? (

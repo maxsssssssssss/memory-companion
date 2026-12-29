@@ -508,6 +508,138 @@ describe("DateCompanionSessionController", () => {
     if (action === "logout") expect(controller.getSnapshot().auth.status).toBe("anonymous");
   });
 
+  it.each([403, 404])("withdraws a previously loaded recap on %i until an authorized detail read succeeds", async status => {
+    const full = confirmedPersonCatalogView(), record = full.interactions[0];
+    const refused = new DateCompanionApiError({ status, code: "interaction_detail_unavailable" });
+    const getInteractionDetail = vi.fn(async () => record)
+      .mockResolvedValueOnce(record).mockRejectedValueOnce(refused)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch")).mockRejectedValueOnce(refused);
+    const controller = new DateCompanionSessionController({
+      api: fakeApi({ getRelationshipView: async () => full, getInteractionDetail }),
+      cache: memoryCache().cache, storage: window.localStorage
+    });
+    await controller.initialize();
+    controller.selectRelationshipInteraction(record.id);
+    await controller.retryInteractionDetail();
+    expect(controller.getSnapshot().viewModel.recap.items).toHaveLength(1);
+    await expect(controller.readSavedMeeting(record.id,true)).rejects.toThrow();
+    const hidden = () => {
+      const {viewModel} = controller.getSnapshot();
+      expect(viewModel.recap.items).toHaveLength(0);
+      expect(viewModel.recap.history).toHaveLength(0);
+      expect(JSON.stringify(viewModel)).not.toContain(record.recapItems[0].displayedText);
+      expect(controller.relationshipQaSources()).toHaveLength(0);
+    };
+    hidden();
+    // Removing the denied detail re-runs the route selection in the shell.
+    expect(controller.selectRelationshipInteraction(record.id)).toBe(true);
+    await Promise.resolve();
+    expect(getInteractionDetail).toHaveBeenCalledTimes(2);
+    expect(controller.getSnapshot().detailReadState).toMatchObject({status:"error",targetUnavailable:true});
+    hidden();
+    const retry = controller.retryInteractionDetail();
+    await Promise.resolve();
+    expect(controller.getSnapshot().detailReadState).toMatchObject({status:"loading",targetUnavailable:true});
+    hidden();
+    await retry;
+    expect(controller.getSnapshot().detailReadState).toMatchObject({status:"error",targetUnavailable:true});
+    controller.selectRelationshipInteraction(null);
+    hidden();
+    controller.selectRelationshipInteraction(record.id);
+    await controller.retryInteractionDetail();
+    hidden();
+    expect(getInteractionDetail).toHaveBeenCalledTimes(4);
+    await controller.retryInteractionDetail();
+    expect(getInteractionDetail).toHaveBeenCalledTimes(5);
+    expect(controller.getSnapshot().viewModel.recap.items).toHaveLength(1);
+    controller.dispose();
+  });
+
+  it("cannot recover a refused transcript from an active cached day", async () => {
+    const full = confirmedPersonCatalogView(), record = full.interactions[0];
+    const cache = memoryCache({ upload_1:payload() });
+    const getInteractionDetail = vi.fn(async () => record).mockResolvedValueOnce(record)
+      .mockRejectedValueOnce(new DateCompanionApiError({status:403, code:"forbidden"}));
+    const controller = new DateCompanionSessionController({
+      api: fakeApi({getRelationshipView: async () => full, getInteractionDetail}), cache:cache.cache, storage:window.localStorage
+    });
+    await controller.initialize();
+    expect(controller.selectCachedInteraction("upload_1")).toBe(true);
+    await controller.retryInteractionDetail();
+    expect(controller.currentInteractionQaAvailability().enabled).toBe(true);
+    await expect(controller.readSavedMeeting(record.id,true)).rejects.toThrow();
+    expect(controller.currentInteractionQaAvailability().enabled).toBe(false);
+    expect(controller.selectCachedInteraction("upload_1")).toBe(false);
+    expect(controller.getSnapshot().viewModel.recap.interaction?.transcript).toEqual([]);
+    expect(controller.getSnapshot().viewModel.recap.interaction?.detailLoaded).toBe(false);
+    expect(controller.qaSourceDay("upload_1")).toBeNull();
+    controller.selectRelationshipInteraction(null);
+    await Promise.resolve();
+    expect(getInteractionDetail).toHaveBeenCalledTimes(2);
+    controller.dispose();
+  });
+
+  it.each([403,404])("hides shared detail when an independent source reader receives %i and ignores late reads", async status => {
+    const full = confirmedPersonCatalogView(), record = full.interactions[0];
+    let release!: (value: typeof record) => void;
+    const getInteractionDetail = vi.fn(async () => record).mockResolvedValueOnce(record)
+      .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const controller = new DateCompanionSessionController({
+      api: fakeApi({getRelationshipView: async () => full, getInteractionDetail}),
+      cache: memoryCache().cache, storage: window.localStorage
+    });
+    await controller.initialize();
+    controller.selectRelationshipInteraction(record.id);
+    await controller.retryInteractionDetail();
+    const rejected = new DateCompanionApiError({status,code:"not_found"});
+    controller.handleSourceError("other",record.relationshipId,record.id,rejected);
+    controller.handleSourceError("user_1","other",record.id,rejected);
+    controller.handleSourceError("user_1",record.relationshipId,record.id,new TypeError("Failed to fetch"));
+    expect(controller.getSnapshot().viewModel.recap.items).toHaveLength(1);
+    const late = controller.readSavedMeeting(record.id,true);
+    await Promise.resolve();
+    controller.handleSourceError("user_1",record.relationshipId,record.id,rejected);
+    expect(controller.getSnapshot().viewModel.recap.items).toHaveLength(0);
+    release(record);
+    await expect(late).rejects.toThrow();
+    controller.selectRelationshipInteraction(record.id);
+    await Promise.resolve();
+    expect(getInteractionDetail).toHaveBeenCalledTimes(2);
+    expect(controller.getSnapshot().viewModel.recap.history).toHaveLength(0);
+    expect(controller.getSnapshot().withheldUploadIds).toContain(record.sourceUploadId);
+    expect(controller.relationshipQaSources()).toHaveLength(0);
+    await controller.retryInteractionDetail();
+    expect(controller.getSnapshot().viewModel.recap.items).toHaveLength(1);
+    expect(getInteractionDetail).toHaveBeenCalledTimes(3);
+    controller.dispose();
+  });
+
+  it("withdraws only the matching peer deletion and blocks an earlier in-flight detail", async () => {
+    const full = confirmedPersonCatalogView(), record = full.interactions[0];
+    let release!: (value: typeof record) => void;
+    const getInteractionDetail = vi.fn(async () => record).mockResolvedValueOnce(record)
+      .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const controller = new DateCompanionSessionController({
+      api: fakeApi({ getRelationshipView: async () => full, getInteractionDetail }),
+      cache: memoryCache().cache, storage: window.localStorage
+    });
+    await controller.initialize();
+    controller.selectRelationshipInteraction(record.id);
+    await controller.retryInteractionDetail();
+    const event = {accountId:"user_1",relationshipId:record.relationshipId,kind:"purge",interactionId:record.id};
+    controller.refreshWithdrawalScope({...event,accountId:"other"});
+    expect(controller.getSnapshot().viewModel.recap.items).toHaveLength(1);
+    const pending = controller.readSavedMeeting(record.id,true);
+    await Promise.resolve();
+    controller.refreshWithdrawalScope(event);
+    expect(controller.getSnapshot().viewModel.recap.items).toHaveLength(0);
+    expect(controller.getSnapshot().withheldInteractionIds).toEqual([record.id]);
+    release(record);
+    await expect(pending).rejects.toThrow();
+    expect(controller.getSnapshot().viewModel.recap.history).toHaveLength(0);
+    controller.dispose();
+  });
+
   it("rejects mismatched detail without converting missing content to an empty successful recap", async () => {
     const full = relationshipView(["upload_1"]);
     full.interactions[0].status = "confirmed";

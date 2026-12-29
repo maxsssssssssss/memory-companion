@@ -131,7 +131,10 @@ export function CompanionPreparationBook({ session, initialDiscussionId, recordH
       onUnauthorized: () => current.current.onUnauthorized?.(),
       readRecord: async source => {
         if (!alive() || !relationshipId || !source.valid || !source.interactionId) return null;
-        const detail = await api.getInteractionDetail(relationshipId, source.interactionId);
+        const detail = await api.getInteractionDetail(relationshipId, source.interactionId).catch((error: unknown) => {
+          if (alive()) current.current.session.handleSourceError(accountId, relationshipId, source.interactionId, error);
+          throw error;
+        });
         if (!alive()) return null;
         if (detail.relationshipId !== relationshipId || detail.id !== source.interactionId || detail.sourceState === "explicitly_deleted"
           || detail.status !== "confirmed" || !detail.confirmedAt) throw new PreviewError("unavailable", "这份来源记录已不可用，请重新读取讨论。");
@@ -274,16 +277,16 @@ function BookMaterials({ adapter, initialDiscussionId, session, relationshipName
     interactions: [...session.viewModel.person.interactions, ...session.viewModel.recap.history],
     speakerLabel: session.sourceSpeakerLabel
   }), [session.viewModel.prepare, session.viewModel.person.interactions, session.viewModel.recap.history, session.sourceSpeakerLabel, relationshipName]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!adapter) return;
     const detailError = session.detailReadState.status === "error" ? session.detailReadState.message : null;
     const memoryError = session.memoryBridgeState.status === "error" ? session.memoryBridgeState.message : null;
     const loading = session.relationshipState.status === "ready" && (!session.relationshipDetailsLoaded || session.memoryBridgeState.status === "idle" || session.memoryBridgeState.status === "loading");
     const unmapped = session.memoryBridgeState.status === "ready" && session.memoryBridgeState.mapping?.status !== "confirmed";
-    adapter.updateMaterials({ ...materials,
+    adapter.updateMaterials({ ...materials, withheldInteractionIds: session.withheldInteractionIds,
       status: detailError || memoryError ? "error" : loading ? "loading" : unmapped && !materials.clues?.length ? "unmapped" : materials.status,
       error: detailError ?? memoryError });
-  }, [adapter, materials, session.relationshipState.status, session.relationshipDetailsLoaded, session.detailReadState, session.memoryBridgeState]);
+  }, [adapter, materials, session.withheldInteractionIds, session.relationshipState.status, session.relationshipDetailsLoaded, session.detailReadState, session.memoryBridgeState]);
   const formalRecordHref = (source: PreparationSource) => {
     if (recordHref) return recordHref(source);
     const url = new URL(source.href, window.location.origin);

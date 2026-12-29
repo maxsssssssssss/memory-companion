@@ -74,6 +74,222 @@ describe("formal notebook adapter", () => {
     expect(adapter.readDraft(null).input).toBe("下周日见");
   });
 
+  it.each(["response", "receipt"])("preserves the next draft bound by a new discussion %s before an older catalog", async mode => {
+    const saved = view("a"), created = view("b"), directory = deferred<unknown>(), first = deferred<unknown>();
+    const storage = memoryStorage();
+    const request = requestMock((path, init) => init?.method ? first.promise
+      : path.startsWith("?") ? { found:true, id:created.id, view:created } : path ? { view:created } : directory.promise);
+    const a = make(request, storage, { initialDiscussionId:saved.id, returningDiscussion:saved });
+    const old = a.load();
+    a.setCurrentDiscussion(null);
+    a.writeDraft(null, {input:"第一句"});
+    const sending = a.send({operationKey:"first",text:"第一句"}, a.readDraft(null));
+    a.writeDraft(null, {input:"第二句",inputSelection:[1,2]});
+    if (mode === "receipt") {
+      first.reject(new PreparationRequestError("断线", null, "unknown", true));
+      await expect(sending).rejects.toMatchObject({code:"unknown_result"});
+      await a.reconcile("first");
+    } else {
+      first.resolve({view:created});
+      await sending;
+    }
+    expect(a.readDraft(created.id).input).toBe("第二句");
+    directory.resolve({preparations:[saved],availableSources:[]});
+    await old;
+    expect(a.getSnapshot()).toMatchObject({currentDiscussionId:created.id,loading:false,error:null});
+    expect(a.readDraft(created.id).input).toBe("第二句");
+    a.dispose();
+    expect(make(request, storage).readDraft(created.id)).toMatchObject({input:"第二句",inputSelection:[1,2]});
+    expect(request.mock.calls.filter(([,init])=>init?.method)).toHaveLength(1);
+  });
+
+  it("binding a first send cannot clear a peer's later new-discussion input", async () => {
+    const storage = memoryStorage(), response = deferred<{view:PreparationView}>();
+    const request = requestMock(() => response.promise);
+    const left = make(request, storage), right = make(request, storage);
+    left.writeDraft(null,{input:"准备出发"});
+    const sent = left.send({operationKey:"first",text:"准备出发"},left.readDraft(null));
+    right.writeDraft(null,{input:"另一页的句子",inputSelection:[0,2]});
+    response.resolve({view:view("created")});
+    await sent;
+    const refreshed = make(request, storage);
+    expect(refreshed.readDraft(null)).toMatchObject({input:"另一页的句子",inputSelection:[0,2]});
+    expect(refreshed.readDraft("created").input).toBe("");
+    expect(refreshed.hasPendingOperation(null)).toBe(false);
+  });
+
+  it.each(["before", "after"])("keeps another tab's draft written %s a first relationship is bound", async when => {
+    const storage = memoryStorage(), response = deferred<{view:PreparationView}>();
+    const request = requestMock(() => response.promise);
+    const absent = { relationshipId:"", relationshipStatus:"none" as const };
+    const left = make(request,storage,absent), right = make(request,storage,absent);
+    left.writeDraft(null,{input:"准备出发"});
+    const sent = left.send({operationKey:"first",text:"准备出发"},left.readDraft(null));
+    const writePeer = () => {
+      right.writeDraft(null,{input:"留给另一页",inputSelection:[1,3]});
+      right.dispose();
+    };
+    if (when === "before") writePeer();
+    response.resolve({view:view("created")});
+    await sent;
+    if (when === "after") writePeer();
+    const reopened = make(request,storage);
+    expect(reopened.readDraft(null)).toMatchObject({input:"留给另一页",inputSelection:[1,3]});
+    expect(reopened.readDraft("created").input).toBe("");
+    expect(reopened.hasPendingOperation(null)).toBe(false);
+    expect(make(request,storage,{relationshipId:"another"}).readDraft(null).input).toBeUndefined();
+    expect(make(request,storage,{accountId:"different"}).readDraft(null).input).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands off a missing first receipt before a slow catalog can lose a peer's later draft", async () => {
+    const storage = memoryStorage(), saved = view("new"), catalog = deferred<unknown>();
+    const request = requestMock((path, init) => {
+      if (init?.method) throw new PreparationRequestError("丢回执", null, "unknown", true);
+      return path ? { found: true, id: saved.id, deleted: false, view: saved } : catalog.promise;
+    });
+    const absent = {relationshipId:"",relationshipStatus:"none" as const};
+    const left = make(request,storage,absent), right = make(request,storage,absent);
+    left.writeDraft(null,{input:"首发"});
+    await expect(left.send({operationKey:"first",text:"首发"},left.readDraft(null))).rejects.toMatchObject({code:"unknown_result"});
+    left.dispose();
+    const recovery = make(request,storage), loading = recovery.load();
+    right.writeDraft(null,{input:"先留着的句子",inputSelection:[1,2]});
+    right.dispose();
+    catalog.resolve({preparations:[saved], availableSources:[]});
+    await loading;
+    recovery.dispose();
+    const reader = make(request,storage);
+    await reader.load();
+    expect(reader.readDraft(null)).toMatchObject({input:"先留着的句子",inputSelection:[1,2]});
+    expect(reader.readDraft(saved.id).input).toBe("");
+    expect(reader.hasPendingOperation(null)).toBe(false);
+    expect(request.mock.calls.filter(([,init])=>init?.method)).toHaveLength(1);
+    expect(request.mock.calls.filter(([path])=>path === "?operationKey=first")).toHaveLength(1);
+  });
+
+  it("imports every uncertain first request without replaying or discarding a peer's message", async () => {
+    const storage = memoryStorage(), saved = view("accepted");
+    const request = requestMock((path,init) => {
+      if (init?.method) throw new PreparationRequestError("断开",null,"unknown",true);
+      if (!path) return {preparations:[saved],availableSources:[]};
+      return path === "?operationKey=one" ? {found:true,id:saved.id,deleted:false,view:saved} : {found:false};
+    });
+    const absent = {relationshipId:"",relationshipStatus:"none" as const};
+    const left = make(request,storage,absent), right = make(request,storage,absent);
+    for (const [tab,operationKey,text] of [[left,"one","左页发出"],[right,"two","右页发出"]] as const) {
+      tab.writeDraft(null,{input:text});
+      await expect(tab.send({operationKey,text},tab.readDraft(null))).rejects.toMatchObject({code:"unknown_result"});
+      tab.dispose();
+    }
+    const restored = make(request,storage);
+    await restored.load();
+    expect(restored.getSnapshot().operations.two).toMatchObject({status:"unknown",input:"右页发出",reconciled:true});
+    expect(restored.hasPendingOperation(null)).toBe(true);
+    expect(request.mock.calls.filter(([path])=>path?.startsWith("?operationKey=")).map(([path])=>path).sort())
+      .toEqual(["?operationKey=one","?operationKey=two"]);
+    restored.dispose();
+    const again = make(request,storage);
+    await again.load();
+    expect(again.getSnapshot().operations.two).toMatchObject({status:"unknown",input:"右页发出"});
+    expect(again.hasPendingOperation(saved.id)).toBe(false);
+    expect(request.mock.calls.filter(([,init])=>init?.method)).toHaveLength(2);
+  });
+
+  it("does not route a new unbound editor through an old first-create marker", async () => {
+    const storage = memoryStorage(), response = view("created");
+    const request = requestMock(() => ({view:response}));
+    const absent = { relationshipId:"", relationshipStatus:"none" as const };
+    const initial = make(request,storage,absent);
+    initial.writeDraft(null,{input:"首次"});
+    await initial.send({operationKey:"first",text:"首次"},initial.readDraft(null));
+    initial.dispose();
+    const later = make(request,storage,absent);
+    later.writeDraft(null,{input:"新关系的字"});
+    expect(make(request,storage).readDraft(null).input).toBeUndefined();
+    expect(make(request,storage,absent).readDraft(null).input).toBe("新关系的字");
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("withdraws a removed meeting from open and outstanding transcript reads without losing a draft", async () => {
+    const source = { id:"source-z", interactionId:"record-z", recordingDate:"2026-11-16", quote:"旧场次私有原文",
+      origin:"direct_conversation" as const, valid:true, href:"/date-companion/a/recap?interaction=record-z&segment=segment-z", fingerprint:"original" };
+    const saved = view("discussion-a", {items:[{...view().items[0],sources:[source]}],messages:[{...view().messages[0],sources:[source]}]});
+    const record = {id:source.interactionId,title:"旧场次",date:source.recordingDate,fullTranscript:true,
+      sources:[source],segments:[{id:"segment-z",speaker:"我",time:"14:32",text:source.quote}]};
+    const response = deferred<typeof record>();
+    const readRecord = vi.fn(async () => record).mockImplementationOnce(async () => record).mockImplementationOnce(()=>response.promise);
+    const a = make(requestMock(()=>({preparations:[saved],availableSources:[]})),memoryStorage(),{readRecord});
+    await a.load(); a.writeDraft(saved.id,{input:"还有一句草稿"});
+    expect((await a.loadRecord(source))?.fullTranscript).toBe(true);
+    const pending = a.loadRecord(source);
+    a.updateMaterials({withheldInteractionIds:[source.interactionId]});
+    expect(JSON.stringify(a.getSnapshot())).not.toContain(source.quote);
+    expect(a.getDiscussion(saved.id)?.items[0].sources[0]).toMatchObject({valid:false,quote:"",href:""});
+    response.resolve(record);
+    expect(await pending).toBeNull();
+    await a.load();
+    expect(await a.loadRecord(source)).toBeNull();
+    expect(readRecord).toHaveBeenCalledTimes(2);
+    expect(a.getSnapshot().availableSources.find(row=>row.id===source.interactionId)).toBeUndefined();
+    expect(JSON.stringify(a.getSnapshot())).not.toContain(source.quote);
+    expect(a.readDraft(saved.id).input).toBe("还有一句草稿");
+  });
+
+  it.each([403,404])("withdraws a refused transcript after status %i without touching another meeting", async status => {
+    const source = { id:"first", interactionId:"record-a", recordingDate:"2026-11-16", quote:"已经移除的依据",
+      origin:"direct_conversation" as const, valid:true, href:"/date-companion/a/recap?interaction=record-a", fingerprint:"a" };
+    const other = {...source, id:"second",interactionId:"record-b",quote:"另一次相处的依据",fingerprint:"b",
+      href:"/date-companion/a/recap?interaction=record-b"};
+    const saved = view("discussion-a", {items:[{...view().items[0],sources:[source, other]}]});
+    const a = make(requestMock(()=>({preparations:[saved],availableSources:[]})),memoryStorage(),{
+      readRecord:async()=>{throw new PreparationRequestError("记录不可用",status,"unavailable");}
+    });
+    await a.load();
+    await expect(a.loadRecord(source)).rejects.toMatchObject({status});
+    expect(a.getDiscussion(saved.id)?.items[0].sources[1]).toEqual(other);
+    expect(JSON.stringify(a.getSnapshot())).not.toContain(source.quote);
+    expect(await a.loadRecord(source)).toBeNull();
+  });
+
+  it("does not erase a peer draft or uncertain send when another tab updates its own discussion", async () => {
+    const storage = memoryStorage(), first = view("a"), second = view("b");
+    const request = requestMock((_path, init) => {
+      if (init?.method) throw new PreparationRequestError("断线", null, "unknown", true);
+      return { preparations: [first,second], availableSources: [] };
+    });
+    const left = make(request, storage), right = make(request, storage);
+    await left.load();
+    await expect(left.send({ discussionId:"a",operationKey:"a-first",text:"先说的" })).rejects.toMatchObject({code:"unknown_result"});
+    left.writeDraft("a",{input:"下一句"});
+    await right.load();
+    right.writeDraft("b",{input:"另一段讨论"});
+    right.writeDraft("a",{windowScroll:200});
+    const restored = make(request, storage);
+    expect(restored.readDraft("a")).toMatchObject({input:"下一句",windowScroll:200});
+    expect(restored.hasPendingOperation("a")).toBe(true);
+    left.writeDraft("a",{input:"继续写"});
+    expect(make(request,storage).readDraft("b").input).toBe("另一段讨论");
+  });
+
+  it("keeps both rejected copies when two tabs receive conflicts for separate turns", async () => {
+    const storage = memoryStorage(), saved = view();
+    const request = requestMock((_path, init) => {
+      if (init?.method) throw new PreparationRequestError("版本冲突",409,"version_conflict",false);
+      return { preparations: [saved], availableSources: [] };
+    });
+    const left = make(request, storage), right = make(request, storage);
+    await left.load(); await right.load();
+    left.writeDraft(saved.id,{input:"左边的下一句"});
+    right.writeDraft(saved.id,{input:"右边的下一句"});
+    for (const [adapter, text] of [[left,"甲"],[right,"乙"]] as const) {
+      await expect(adapter.send({discussionId:saved.id,operationKey:text,text})).rejects.toMatchObject({code:"conflict"});
+    }
+    const restored = make(request,storage).readDraft(saved.id);
+    expect(restored.input).toBe("右边的下一句");
+    expect(restored.unsent?.map(copy=>copy.input).sort()).toEqual(["甲","乙","左边的下一句"].sort());
+  });
+
   it("does not duplicate a pending detail read or remove its draft when omitted by a late catalog", async () => {
     const directory = deferred<unknown>(), detail = deferred<unknown>();
     const request = requestMock(path => path ? detail.promise : directory.promise);
@@ -293,6 +509,56 @@ describe("formal notebook adapter", () => {
     expect(writes[0][1]?.body).toEqual(writes[1][1]?.body);
     expect(b.readDraft(saved.id)).toMatchObject({ input: text, inputSelection: [1, 2] });
     expect(b.hasPendingOperation(saved.id)).toBe(false);
+  });
+
+  it("persists both texts on direct rejection while typing, even if they look identical", async () => {
+    const storage = memoryStorage(), saved = view(), response = deferred<unknown>();
+    const request = requestMock((_path, init) => init?.method ? response.promise : {preparations:[saved],availableSources:[]});
+    const a = make(request, storage); await a.load();
+    a.writeDraft(saved.id, {input:"相同的句子", feedback:true});
+    const sent = a.send({operationKey:"original",discussionId:saved.id,text:"相同的句子",kind:"feedback"}, a.readDraft(saved.id));
+    a.writeDraft(saved.id, {input:"相同的句子", feedback:false});
+    response.reject(new PreparationRequestError("版本冲突",409,"version_conflict",false));
+    await expect(sent).rejects.toMatchObject({code:"conflict"});
+    a.dispose();
+    const b = make(request,storage); await b.load();
+    expect(b.readDraft(saved.id)).toMatchObject({ input:"相同的句子",feedback:false,unsent:[{input:"相同的句子",feedback:true}] });
+    expect(b.hasPendingOperation(saved.id)).toBe(false);
+    expect(request.mock.calls.filter(([,init])=>init?.method)).toHaveLength(1);
+  });
+
+  it("retains a rejected previous turn beside a new draft across reload and later sends, without replaying it", async () => {
+    const storage = memoryStorage(), saved = view();
+    let writes = 0;
+    const request = requestMock((path, init) => {
+      if (path.startsWith("?")) return { found: false };
+      if (!init?.method) return path ? { view: saved } : { preparations: [saved], availableSources: [] };
+      if (++writes === 1) throw new PreparationRequestError("断线", null, "unknown", true);
+      if (writes === 2) throw new PreparationRequestError("版本冲突", 409, "version_conflict", false);
+      return { view: { ...saved, version: 4 } };
+    });
+    const a = make(request, storage); await a.load();
+    a.writeDraft(saved.id, { input: "上一句", feedback: true });
+    const turn = { discussionId: saved.id, operationKey: "turn-A", text: "上一句", kind: "feedback" as const };
+    await expect(a.send(turn, a.readDraft(saved.id))).rejects.toMatchObject({ code: "unknown_result" });
+    a.writeDraft(saved.id, { input: "新一句", inputSelection: [1, 2] });
+    saved.version++;
+    await expect(a.retryOperation("turn-A")).rejects.toMatchObject({ code: "conflict" });
+    expect(a.hasPendingOperation(saved.id)).toBe(false);
+    a.dispose();
+    const b = make(request, storage); await b.load();
+    const unsent = [{ input: "上一句", feedback: true }];
+    expect(b.readDraft(saved.id)).toMatchObject({ input: "新一句", inputSelection: [1, 2], unsent });
+    expect(writes).toBe(2);
+    await expect(b.retryOperation("turn-A")).rejects.toMatchObject({ code: "unavailable" });
+    await b.send({ discussionId: saved.id, operationKey: "turn-B", text: "新一句" }, b.readDraft(saved.id));
+    b.dispose();
+    const c = make(request, storage); await c.load();
+    expect(c.readDraft(saved.id)).toMatchObject({ input: "", unsent });
+    expect(writes).toBe(3);
+    expect(make(request, storage, { accountId: "account-b" }).readDraft(saved.id)).toEqual({});
+    c.logout();
+    expect(make(request, storage).readDraft(saved.id)).toEqual({});
   });
 
   it("recovers a new account's temporary draft even when the relationship already exists on reload", async () => {

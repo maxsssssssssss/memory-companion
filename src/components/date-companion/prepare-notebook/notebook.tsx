@@ -137,7 +137,9 @@ export function Notebook({adapter,embedded=false,formalMode=false,previewProduct
   const currentOperation=Object.values(state.operations).filter(op=>op.discussionId===(discussionId??'') && op.kind==='send').at(-1);
   const failedSuggestion=formalMode&&discussion&&!currentOperation?.rejected&&currentOperation?.status==='failed' ? missingSuggestionTurn(discussion) : undefined;
   const uncertain=formalMode&&currentOperation?.input&&['unknown','cancelled'].includes(currentOperation.status)?currentOperation:null;
-  const recovery=uncertain??(formalMode&&currentOperation?.rejected&&currentOperation.input?currentOperation:null);
+  const unsent=formalMode?draft.unsent??[]:[];
+  const rejected=formalMode&&currentOperation?.rejected&&currentOperation.input?currentOperation:null;
+  const recovery=uncertain??rejected;
   const running=currentOperation?.status==='running'&&!currentOperation.waitCancelled;
   const quickHref='/date-companion/a/prepare?section=records'+
     (discussionId?'&preparation='+encodeURIComponent(discussionId):'&draft=new');
@@ -154,13 +156,14 @@ export function Notebook({adapter,embedded=false,formalMode=false,previewProduct
   },[discussion,state.clues]);
   const sheet=draft.sourceSheetId?groups.get(draft.sourceSheetId):null;
   const readingState=useRef({panel,draft,groups,sourceMap});readingState.current={panel,draft,groups,sourceMap};
-  useEffect(()=>{
-    if(!reader?.source||!sheet)return;
-    const fresh=sheet.sources.find(s=>s.id===reader.source?.id);
-    if(!fresh?.valid||fresh.fingerprint!==reader.source.fingerprint){
-      readerRequest.current++;setReader(null);setReaderState('success-empty');setPanel('sources');
+  useLayoutEffect(()=>{
+    if(!reader?.source)return;
+    const fresh=sheet?.sources.find(s=>s.id===reader.source?.id);
+    if(!fresh?.valid||fresh.interactionId!==reader.source.interactionId||fresh.fingerprint!==reader.source.fingerprint){
+      readerRequest.current++;setReader(null);setSearch('');setReaderError('');setReaderState('success-empty');
+      if(panel==='reader'){setPanel('sources');patch({sourceRecordId:null});}
     }
-  },[reader,sheet]);
+  },[reader,sheet,panel,patch]);
 
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
   useEffect(()=>{
@@ -512,7 +515,7 @@ export function Notebook({adapter,embedded=false,formalMode=false,previewProduct
       const view=await adapter.retryOperation(opKey,failedSuggestion&&discussion?{retryMessageId:failedSuggestion.id,expectedVersion:discussion.version}:undefined);
       if(mounted.current&&adapter.getSnapshot().currentDiscussionId===discussionId&&view.generationStatus==='idle')setNotice('这轮回复已补回。');
     } catch(cause) {
-      if(mounted.current&&adapter.getSnapshot().currentDiscussionId===discussionId&&cause instanceof PreviewError)setRetryOperation(cause.operationKey??opKey);
+      if(mounted.current&&adapter.getSnapshot().currentDiscussionId===discussionId&&cause instanceof PreviewError)setRetryOperation(adapter.getSnapshot().operations[opKey]?.rejected?null:cause.operationKey??opKey);
       throw cause;
     }
   });
@@ -683,13 +686,29 @@ export function Notebook({adapter,embedded=false,formalMode=false,previewProduct
           {running&&<p className="prep-answering" role="status">{currentOperation.responseMode==='slow'?'还在想，可能需要多等一会儿…':'正在想这句话…'}<button className="prep-text-button" onClick={()=>{adapter.cancelWait(currentOperation.key);activeSend.current=null;latch.current=false;setWaiting(null);setRetryOperation(currentOperation.key);setNotice(formalMode?'':'已停止等待。刚才发出的消息仍在，可以稍后重新读取结果。');}}>先不等回复</button></p>}
         </motion.div>
         {unseen&&<button className="prep-new-message" onClick={()=>{if(chat.current)chat.current.scrollTop=chat.current.scrollHeight;setUnseen(false);}}>有新的回复<Arrow down/></button>}
-        {recovery&&<div className="prep-recovery" key={recovery.key}>
-          <p role="status">{error&&!draft.editingId?error:recovery.rejected?recovery.message
-            :recovery.status==='cancelled'?'已停止等待，稍后可查询是否送达。'
-            :recovery.message||'上一句还没确认送达，可以重新查询。'}</p>
-          <details><summary>查看上一句</summary><p>{recovery.input}</p></details>
-          {uncertain&&<><button type="button" disabled={busy} className="prep-text-button" onClick={()=>reconcile(recovery.key)}>重新读取这次结果</button>
-            {recovery.reconciled&&<button type="button" disabled={busy} className="prep-text-button" onClick={()=>retryAnswer(recovery.key)}>用原请求重试</button>}</>}
+        {(recovery||unsent.length>0)&&<div className="prep-recovery">
+          {uncertain&&<>
+            <p role="status">{error&&!draft.editingId?error:uncertain.status==='cancelled'?'已停止等待，稍后可查询是否送达。'
+              :uncertain.message||'上一句还没确认送达，可以重新查询。'}</p>
+            <details><summary>查看上一句</summary><p>{uncertain.input}</p></details>
+            <button type="button" disabled={busy} className="prep-text-button" onClick={()=>reconcile(uncertain.key)}>重新读取这次结果</button>
+            {uncertain.reconciled&&<button type="button" disabled={busy} className="prep-text-button" onClick={()=>retryAnswer(uncertain.key)}>用原请求重试</button>}
+          </>}
+          {rejected&&<>
+            <p role="status">{error&&!draft.editingId?error:rejected.message}</p>
+            <button type="button" disabled={busy} className="prep-text-button" onClick={()=>{void adapter.load().catch(()=>{});setError('');}}>重新读取</button>
+          </>}
+          {unsent.map((copy,index)=><details key={index}>
+            <summary>查看未发送的{copy.feedback?'反馈':'草稿'}{unsent.length>1?' '+(index+1):''}</summary>
+            <p>{copy.input}</p>
+            {draft.input?<p>输入框里还有草稿。清空后可放回这句。</p>:
+              <button type="button" disabled={busy||running} className="prep-text-button" onClick={()=>{
+                const latest=adapter.readDraft(discussionId);
+                if(latest.input||latest.unsent?.[index]!==copy||adapter.getSnapshot().currentDiscussionId!==discussionId)return;
+                patch({input:copy.input,feedback:copy.feedback,inputSelection:[copy.input.length,copy.input.length],unsent:unsent.filter((_,i)=>i!==index)});
+                input.current?.focus();
+              }}>放回输入框</button>}
+          </details>)}
         </div>}
         {state.storageError&&<p className="prep-storage" role="status">浏览器暂时无法保存草稿，刷新或离开前请先复制。</p>}
         {error&&!recovery&&!draft.editingId&&(!failedSuggestion||error!==discussion?.generationMessage)&&<div className="prep-error" role="alert"><p>{error}</p>{retryOperation?<button onClick={()=>reconcile(retryOperation)} className="prep-text-button">重新读取这次结果</button>:<button className="prep-text-button" onClick={()=>{void adapter.load().catch(()=>{});setError('');}}>重新读取</button>}</div>}

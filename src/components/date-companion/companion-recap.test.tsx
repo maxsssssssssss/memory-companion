@@ -6,6 +6,13 @@ import type { InteractionVM, RecapItemVM } from "@/lib/domain/date-companion";
 import { CompanionRecap } from "./companion-recap";
 import { BookObservation } from "./book-panels";
 
+const confirmedPeople = (now: string) => ({
+  people: [["person-self","明禾"],["person-ta","小满"],["person-other","小满"]].map(([id, displayName]) => ({
+    id, displayName, status:"confirmed" as const, explicitlyConfirmed:true as const, version:1, confirmedAt:now, createdAt:now, updatedAt:now
+  })),
+  selfBinding: {personId:"person-self", status:"active" as const, version:1, setAt:now, clearedAt:null, updatedAt:now}
+});
+
 const interaction: InteractionVM = {
   id: "upload-1",
   uploadIds: ["upload-1"],
@@ -242,8 +249,7 @@ describe("CompanionRecap", () => {
         ]}
         memoryBridgeState={{
           status: "ready",
-          people: [],
-          selfBinding: null,
+          ...confirmedPeople(now),
           setting: { enabled: true, version: 1, createdAt: now, updatedAt: now, enabledAt: now, disabledAt: null },
           mapping: { id: "mapping-1", selfPersonId: "person-self", companionPersonId: "person-ta", relationshipType: "dating", status: "confirmed", version: 4, confirmedAt: now, createdAt: now, updatedAt: now },
           review: { retention: { enabled: true, version: 1, createdAt: now, updatedAt: now, enabledAt: now, disabledAt: null }, mapping: { id: "mapping-1", selfPersonId: "person-self", companionPersonId: "person-ta", relationshipType: "dating", status: "confirmed", version: 4, confirmedAt: now, createdAt: now, updatedAt: now }, interactions: [] },
@@ -369,8 +375,7 @@ describe("CompanionRecap", () => {
         ]}
         memoryBridgeState={{
           status: "ready",
-          people: [],
-          selfBinding: null,
+          ...confirmedPeople(now),
           setting: retention,
           mapping,
           review: { retention, mapping, interactions: [] },
@@ -463,8 +468,7 @@ describe("CompanionRecap", () => {
         }]}
         memoryBridgeState={{
           status: "ready",
-          people: [],
-          selfBinding: null,
+          ...confirmedPeople(now),
           setting: retention,
           mapping,
           review: {
@@ -547,8 +551,7 @@ describe("CompanionRecap", () => {
         items={items}
         memoryBridgeState={{
           status: "ready",
-          people: [],
-          selfBinding: null,
+          ...confirmedPeople(now),
           setting: retention,
           mapping,
           review: {
@@ -613,8 +616,7 @@ describe("CompanionRecap", () => {
         items={[{ ...items[0], id: "recap-1", interactionId: "interaction-1", version: 3, sources: [{ ...items[0].sources[0], id: "evidence-1" }] }]}
         memoryBridgeState={{
           status: "ready",
-          people: [],
-          selfBinding: null,
+          ...confirmedPeople(now),
           setting: retention,
           mapping,
           review: { retention, mapping, interactions: [] },
@@ -664,8 +666,7 @@ describe("CompanionRecap", () => {
         items={items}
         memoryBridgeState={{
           status: "ready",
-          people: [],
-          selfBinding: null,
+          ...confirmedPeople(now),
           setting: retention,
           mapping,
           review: {
@@ -770,8 +771,7 @@ describe("CompanionRecap", () => {
         items={items}
         memoryBridgeState={{
           status: "ready",
-          people: [],
-          selfBinding: null,
+          ...confirmedPeople(now),
           setting: retention,
           mapping,
           review: {

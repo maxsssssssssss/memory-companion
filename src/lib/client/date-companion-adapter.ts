@@ -43,6 +43,8 @@ export type DateCompanionRelationshipAdapterOptions = {
   hasLocalDay?: (uploadId: string) => boolean;
   getLocalDay?: (uploadId: string) => DayPayload | null;
   selectedInteractionId?: string | null;
+  withheldUploads?: Pick<ReadonlySet<string>, "has">;
+  withheldCurrentUploadId?: string;
   retainedSubjects?: Readonly<Record<string, DateCompanionMemorySubject>>;
   memoryRetainedSourceKeys?: readonly string[];
   relationshipPersonSources?: readonly DateCompanionRelationshipPersonSource[];
@@ -852,18 +854,19 @@ export function applyDateCompanionRelationshipView(
   const openPromises = promises.filter((promise) => promise.status === "open");
   // The home leaf follows the last confirmation, including a backdated meeting.
   // Confirmation is independent of admitting its contents to long-term memory.
-  const lastSaved = view.interactions
+  const visible = view.interactions.filter(record => !options.withheldUploads?.has(record.sourceUploadId));
+  const lastSaved = visible
     .filter(record => record.relationshipId === view.relationship.id &&
       record.status === "confirmed" && record.sourceState !== "explicitly_deleted")
     .sort((a, b) => (b.confirmedAt ?? b.updatedAt).localeCompare(a.confirmedAt ?? a.updatedAt)
       || b.id.localeCompare(a.id))[0];
   // The record directory contains meeting metadata, never material for Person QA or preparation.
-  const recapHistory = view.interactions.filter((record) => record.relationshipId === view.relationship.id && record.status === "confirmed" &&
+  const recapHistory = visible.filter((record) => record.relationshipId === view.relationship.id && record.status === "confirmed" &&
     record.sourceState !== "explicitly_deleted" && (!("recapItems" in record) ||
       record.recapItems.some(item => item.disposition === "kept" && item.evidence.length > 0)))
     .sort((left, right) => left.recordingDate.localeCompare(right.recordingDate) || left.id.localeCompare(right.id))
     .map(historyMeeting);
-  const currentUploadId = current.currentInteraction?.sourceUploadId ?? current.currentInteraction?.id;
+  const currentUploadId = current.currentInteraction?.sourceUploadId ?? current.currentInteraction?.id ?? options.withheldCurrentUploadId;
   const importedCurrent = currentUploadId
     ? view.interactions.find((interaction) => interaction.sourceUploadId === currentUploadId)
     : undefined;

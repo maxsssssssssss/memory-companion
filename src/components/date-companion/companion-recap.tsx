@@ -28,6 +28,7 @@ import type {
 import {
   loadDateCompanionSubjectSuggestions
 } from "@/lib/client/date-companion-subject-suggestions";
+import { currentScrapbookPerson, personIdentities } from "./companion-person-scrapbook-model";
 import { formatTimestamp, type TranscriptChapterPresentation } from "./companion-transcript";
 import { BookRecap, bookItemCopy, bookMeetingTitle, bookRetentionReason, type BookItem } from "./book-recap";
 import { BookMemory, BookPanelsProvider } from "./book-panels";
@@ -471,12 +472,16 @@ export function CompanionRecap({
   const readyMemoryBridge = memoryBridgeState.status === "ready" ? memoryBridgeState : null;
   const memoryReady = Boolean(readyMemoryBridge);
   const mapping = readyMemoryBridge?.mapping ?? null;
-  const longTermReady = Boolean(
-    memoryReady &&
-    readyMemoryBridge?.setting.enabled &&
-    mapping?.status === "confirmed" &&
-    mapping.selfPersonId !== mapping.companionPersonId
-  );
+  const mappedPair = useMemo(() => {
+    if (!readyMemoryBridge || !mapping || !currentScrapbookPerson(readyMemoryBridge)) return null;
+    const { people } = readyMemoryBridge;
+    const self = people.find(person => person.id === mapping.selfPersonId);
+    const companion = people.find(person => person.id === mapping.companionPersonId);
+    if (!self || !companion) return null;
+    const identity = personIdentities(people);
+    return "我（" + identity(self).label + "）和 Ta（" + identity(companion).label + "）";
+  }, [readyMemoryBridge, mapping]);
+  const longTermReady = Boolean(readyMemoryBridge?.setting.enabled && mappedPair);
   const reviewInteraction = readyMemoryBridge && interaction?.relationshipInteractionId
     ? readyMemoryBridge.review.interactions.find(
         (candidate) => candidate.interactionId === interaction.relationshipInteractionId
@@ -518,7 +523,7 @@ export function CompanionRecap({
     assignments: participantAssignments.filter(a => confirmedSpeakers.has(a.speakerId))
   } satisfies DcSubjectDraftPreview) : null;
   const subjectScope = JSON.stringify([subjectInteractionId, subjectInteractionVersion, subjectMappingVersion,
-    mapping?.selfPersonId, mapping?.companionPersonId, readyMemoryBridge?.setting.version, confirmed, previewKey, readingScope]);
+    mapping?.selfPersonId, mapping?.companionPersonId, mappedPair, readyMemoryBridge?.setting.version, confirmed, previewKey, readingScope]);
   const requestSubjectPreview = useCallback(() => {
     if (!subjectEditable || !subjectInteractionId || subjectMappingVersion === undefined || subjectRequest.current) return;
     const controller = new AbortController();
@@ -620,6 +625,7 @@ export function CompanionRecap({
   const meeting = [interaction?.recordingDate, relationshipName?.trim() || "Ta"].filter(Boolean).join(" · ");
   const grantSummary = subjectSuggestionBatch && automaticSubjectsComplete
     ? <><strong>{meeting} · 保留的 {keptCount} 条复盘内容</strong>
+        <small>{mappedPair}</small>
         <small>共 {proposals.length} 段原话，{assigned > 0 && `确认其中 ${assigned} 段的归属。`}{unassigned > 0 &&
           `${assigned ? "另 " : ""}${unassigned} 段按「暂不确定」提交，不关联人物。`}本场保留内容都会参与长期记忆筛选。</small></>
     : null;

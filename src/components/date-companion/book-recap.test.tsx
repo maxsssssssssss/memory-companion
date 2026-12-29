@@ -33,7 +33,14 @@ const role = (id?: string) => participants.find(p => p.speakerId === id)?.role;
 const now = "2026-11-13T10:00:00.000Z";
 const setting = {enabled:true,version:1,createdAt:now,updatedAt:now,enabledAt:now,disabledAt:null};
 const mapping = {id:"mapping-map",selfPersonId:"person-self",companionPersonId:"person-ta",relationshipType:"dating" as const,status:"confirmed" as const,version:4,confirmedAt:now,createdAt:now,updatedAt:now};
-const readyMemory = {status:"ready" as const,people:[],selfBinding:null,setting,mapping,review:{retention:setting,mapping,interactions:[]},
+const confirmedPeople = (now: string) => ({
+  people: [["person-self","明禾"],["person-ta","小满"],["person-other","小满"]].map(([id, displayName]) => ({
+    id, displayName, status:"confirmed" as const, explicitlyConfirmed:true as const, version:1, confirmedAt:now, createdAt:now, updatedAt:now
+  })),
+  selfBinding: {personId:"person-self", status:"active" as const, version:1, setAt:now, clearedAt:null, updatedAt:now}
+});
+
+const readyMemory = {status:"ready" as const,...confirmedPeople(now),setting,mapping,review:{retention:setting,mapping,interactions:[]},
   retainedSubjects:{},memoryRetainedSourceKeys:[],relationshipPersonSources:[],personQaSources:[]};
 const previewBatch = {batchId:"batch-map",interactionId:"interaction-map",interactionVersion:0,mappingVersion:4,
   evidenceDigest:"a".repeat(64),proposalDigest:"b".repeat(64),confirmationFingerprint:"c".repeat(64),
@@ -611,6 +618,7 @@ describe("book recap display contracts", () => {
       fireEvent.click(screen.getByRole("button",{name:"← 返回复盘"}));
     }
     expect(screen.getByRole("button",{name:"完成本次复盘"})).toBeEnabled();
+    if (choice === "included") expect(screen.getByText("我（明禾）和 Ta（小满 · 同名人物 2）")).toBeVisible();
     fireEvent.click(screen.getByRole("button",{name:"完成本次复盘"}));
     await waitFor(()=>expect(finalize).toHaveBeenCalledTimes(1));
     const included = choice === "included";
@@ -679,6 +687,38 @@ describe("book recap display contracts", () => {
     expect(screen.getByRole("button",{name:"开始长期整理"})).toBeEnabled();
     expect(fetchPreview).toHaveBeenCalledTimes(3);
     expect(sync).not.toHaveBeenCalled();
+  });
+
+  it("shows the mapped pair even with a different relationship name and revokes a stale same-name grant",async()=>{
+    const saved: InteractionVM={...interaction,persistenceStatus:"confirmed",version:1};
+    const batch={...previewBatch,interactionVersion:1};
+    vi.stubGlobal("fetch",vi.fn(async ()=>Response.json({status:"ready",interactionId:batch.interactionId,
+      interactionVersion:1,mappingVersion:batch.mappingVersion,evidenceDigest:batch.evidenceDigest,batch})));
+    const sync=vi.fn();
+    const show=(state: typeof readyMemory)=><CompanionRecap interaction={saved} relationshipName="周末同伴"
+      participants={participants} items={[{...item,interactionId:saved.relationshipInteractionId}]}
+      memoryBridgeState={state} onMemorySync={sync}/>;
+    const {rerender}=render(show(readyMemory));
+    fireEvent.click(screen.getByRole("button",{name:"查看内容与归属"}));
+    fireEvent.click(screen.getByRole("button",{name:"生成归属建议"}));
+    expect(await screen.findByRole("button",{name:"开始长期整理"})).toBeEnabled();
+    expect(screen.getByText(/周末同伴 · 保留的/)).toBeVisible();
+    expect(screen.getByText("我（明禾）和 Ta（小满 · 同名人物 2）")).toBeVisible();
+    const changed={...mapping,companionPersonId:"person-other",version:5};
+    rerender(show({...readyMemory,mapping:changed,review:{...readyMemory.review,mapping:changed}}));
+    expect(screen.queryByRole("button",{name:"开始长期整理"})).toBeNull();
+    expect(screen.queryByText(/同名人物 2/)).toBeNull();
+    expect(sync).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing person","different self"])("blocks admission with unresolved identity (%s)",failure=>{
+    render(<CompanionRecap interaction={{...interaction,persistenceStatus:"confirmed",version:1}}
+      items={[{...item,interactionId:interaction.relationshipInteractionId}]} participants={participants}
+      memoryBridgeState={{...readyMemory,...(failure==="missing person"?{people:readyMemory.people.slice(0,1)}
+        :{selfBinding:{...readyMemory.selfBinding,personId:"person-other"}})}} onMemorySync={vi.fn()}/>);
+    fireEvent.click(screen.getByRole("button",{name:"查看内容与归属"}));
+    expect(screen.queryByRole("button",{name:"生成归属建议"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"开始长期整理"})).toBeNull();
   });
 
   it("leaves the empty tab when all proposed subjects move, then invalidates the grant on a setting change",async()=>{

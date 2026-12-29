@@ -52,6 +52,8 @@ export interface PreviewOperation {
   message?: string;
 }
 export interface PreviewDraft {
+  /** Text only, never a retryable HTTP request. */
+  unsent?: { input: string; feedback: boolean }[];
   input?: string;
   inputSelection?: [number, number];
   feedback?: boolean;

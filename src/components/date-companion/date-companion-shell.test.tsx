@@ -60,6 +60,7 @@ function makeSession(overrides: Partial<DateCompanionSessionValue> = {}): DateCo
     relationshipDetailsLoaded: true,
     detailReadState: { status: "idle" },
     ensureRelationshipDetailsLoaded: vi.fn(async () => undefined),
+    handleSourceError: vi.fn(),
     readSavedMeeting: vi.fn(async () => undefined),
     readProcessingProgress: vi.fn(async () => undefined),
     sourceSpeakerLabel: vi.fn(() => undefined),
