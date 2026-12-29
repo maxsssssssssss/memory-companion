@@ -12,6 +12,9 @@ import {
   type DateCompanionSessionOptions,
   type DateCompanionSessionValue
 } from "./date-companion-session";
+import { PersonPassageProvider } from "@/components/date-companion/person-passage";
+import { NotebookPassageProvider } from "@/components/date-companion/notebook-passage";
+import { DayPassageProvider } from "@/components/date-companion/day-passage";
 import type { HomeMaterialRead } from "./date-companion-proactive-value";
 
 const DateCompanionSessionContext = createContext<DateCompanionSessionValue | null>(null);
@@ -38,7 +41,9 @@ export function DateCompanionSessionProvider({
 
   return (
     <DateCompanionSessionContext.Provider value={value}>
-      <HomeMaterialReadContext.Provider value={materialRead}>{children}</HomeMaterialReadContext.Provider>
+      <HomeMaterialReadContext.Provider value={materialRead}>
+        <DayPassageProvider><NotebookPassageProvider><PersonPassageProvider>{children}</PersonPassageProvider></NotebookPassageProvider></DayPassageProvider>
+      </HomeMaterialReadContext.Provider>
     </DateCompanionSessionContext.Provider>
   );
 }

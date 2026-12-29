@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 
+import { spreadFromAuth } from "./auth-spread";
 import { EntryWait, useEntryReturn } from "./entry-navigation";
 import { ProductAccountMenu } from "./product-account-menu";
 import { useProductCapabilities } from "./product-capabilities";
@@ -10,6 +11,7 @@ import { PRODUCT_CATALOG, type ProductDefinition, type ProductId } from "./produ
 import { readLastProduct, rememberLastProduct } from "./product-preference";
 import { useEntryMotion } from "./use-entry-motion";
 import { SpaceEntrySurface } from "./space-entry-surface";
+import { GlobalWordmark } from "./global-wordmark";
 import styles from "./product-system.module.css";
 
 const summaries: Record<ProductId, string> = {
@@ -58,7 +60,7 @@ function publicSurface(available: (id: ProductId) => boolean, slots: Slots, rece
     <EntryWait>
       <main className={styles.globalEntry}>
         <header className={styles.globalEntryHeader}>
-          <span className={styles.globalWordmark}><span>DB</span><b>Daily Brief</b></span>
+          <GlobalWordmark />
           <AccountContour width={slots.account} />
         </header>
         <section className={styles.globalEntryIntro}>
@@ -74,19 +76,26 @@ function publicSurface(available: (id: ProductId) => boolean, slots: Slots, rece
 export function GlobalProductEntry({
   accountId,
   dailyReflectionEnabled,
+  onArrived,
   onLogout,
   userLabel,
   workReviewEnabled
 }: Readonly<{
   accountId: string;
   dailyReflectionEnabled: boolean;
+  onArrived?: () => void;
   onLogout: () => Promise<void>;
   userLabel: string;
   workReviewEnabled?: boolean;
 }>) {
   const capabilities = useProductCapabilities();
   const workReviewAvailable = workReviewEnabled ?? capabilities.workReviewEnabled;
-  const root = useEntryMotion(accountId, dailyReflectionEnabled, workReviewAvailable);
+  // The material flight belongs only to this route. The shared pointer and
+  // return controllers should not load it on the anonymous entry.
+  const arrive = useCallback((home: HTMLElement) => {
+    if (onArrived) return spreadFromAuth(home, onArrived);
+  }, [onArrived]);
+  const root = useEntryMotion(accountId, dailyReflectionEnabled, workReviewAvailable, arrive);
   // The authenticated boundary only mounts this view on the client. Build
   // the optional second row before the return controllers measure the grid.
   const lastProduct = useMemo(() => {

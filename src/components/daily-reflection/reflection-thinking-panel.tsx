@@ -1,5 +1,6 @@
 "use client";
 
+import { storeDailyReading } from "@/lib/client/draft-revocation";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -442,7 +443,7 @@ export function ReflectionThinkingProvider({
     };
     try {
       window.sessionStorage.removeItem(LEGACY_THINKING_HANDOFF_KEY);
-      window.sessionStorage.setItem(THINKING_HANDOFF_KEY, JSON.stringify(handoff));
+      storeDailyReading(THINKING_HANDOFF_KEY, JSON.stringify(handoff));
     } catch { /* The shared provider keeps the current in-memory conversation. */ }
   }, [accountId, conversationId, draft, mode]);
 

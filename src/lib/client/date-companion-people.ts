@@ -1,5 +1,6 @@
 "use client";
 
+import { sessionFetch } from "./session-change";
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import { PERSON_MATERIAL_READ_TIMEOUT_MS, readPersonMaterialWithDeadline } from "./date-companion-read-deadline";
@@ -127,9 +128,9 @@ export async function readDateCompanionPersonArchive(
   options: Readonly<{ signal?: AbortSignal; fetchImpl?: typeof fetch }> = {}
 ): Promise<DateCompanionPersonArchive> {
   const id = RecordIdSchema.parse(personId);
-  const response = await (options.fetchImpl ?? fetch)(
+  const response = await sessionFetch(
     `/api/people/${encodeURIComponent(id)}/timeline?limit=50`,
-    { method: "GET", cache: "no-store", signal: options.signal }
+    { method: "GET", cache: "no-store", signal: options.signal }, options.fetchImpl
   );
   if (response.status === 404) throw new Error("person_not_found");
   if (!response.ok) throw new Error(response.status === 401 ? "unauthenticated" : response.status === 403 ? "person_archive_forbidden" : "person_archive_unavailable");

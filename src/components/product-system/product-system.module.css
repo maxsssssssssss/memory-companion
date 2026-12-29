@@ -102,6 +102,8 @@ a.globalProductCard { -webkit-tap-highlight-color: transparent; }
    route bundle is still in flight. Keep this same animation across commits. */
 :global([data-entry-pending]) ~ .entryProgress,
 :where(.entryRoute:has([data-account-contour], [data-entry-pending])) + .entryProgress { display: block; }
+.entryRoute:has([data-auth-hold]) + .entryProgress { z-index: 7; }
+.globalEntry[data-spreading] { overflow: clip; }
 @keyframes revealEntryProgress {
   from { visibility: hidden; }
   to { visibility: visible; }

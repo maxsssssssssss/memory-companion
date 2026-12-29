@@ -1,3 +1,4 @@
+import { storeDailyReading } from "@/lib/client/draft-revocation";
 import { ThinkingModeSchema, type ThinkingMode } from "@/lib/domain/daily-reflection-thinking";
 
 type ConversationReading = {
@@ -30,6 +31,6 @@ export function readConversationReading(key: string | null): ConversationReading
 
 export function updateConversationReading(key: string | null, next: Partial<ConversationReading>) {
   if (!key || typeof window === "undefined") return;
-  try { sessionStorage.setItem(key, JSON.stringify({ ...readConversationReading(key), ...next })); }
+  try { storeDailyReading(key, JSON.stringify({ ...readConversationReading(key), ...next })); }
   catch { /* Private storage can be unavailable. The live conversation still works. */ }
 }

@@ -4,7 +4,7 @@ import type { FrameworkView } from "@/lib/domain/learning-framework";
 import { learningApi, LearningApiError } from "@/lib/client/learning-api";
 import { LearningFramework } from "./learning-framework";
 vi.mock("@/lib/client/learning-api", async (original) => ({ ...await original<typeof import("@/lib/client/learning-api")>(),
-  learningApi: { framework: vi.fn(), organize: vi.fn(), editFramework: vi.fn(), frameworkSource: vi.fn(), overview: vi.fn() } }));
+  learningApi: { framework: vi.fn(), organize: vi.fn(), editFramework: vi.fn(), frameworkSource: vi.fn(), overview: vi.fn(), conversations: vi.fn() } }));
 const materials = [{ id: "material", title: "合成原文", kind: "text" as const, byteLength: 20, filename: null, createdAt: "", selected: true }];
 let view: FrameworkView;
 const saveSelection = vi.fn(); const onSource = vi.fn();
@@ -21,6 +21,26 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("framework reader and editor (explicit mock data)", () => {
+  it("keeps the question dialog outside the animated chapter and restores its draft and trigger", async () => {
+    vi.mocked(learningApi.conversations).mockResolvedValue({ conversations: [] });
+    mount();
+    const trigger = await screen.findByRole("button", { name: "没看懂 / 继续追问" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const panel = await screen.findByRole("dialog", { name: "没看懂 / 继续追问" });
+    // A transformed ancestor makes the fixed backdrop as small as a short chapter.
+    expect(Boolean(panel.closest('section[id^="chapter-"]'))).toBe(false);
+    const input = screen.getByRole("textbox", { name: "继续追问" });
+    fireEvent.change(input, { target: { value: "能再解释一遍吗？" } });
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    expect(trigger).toHaveFocus();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(trigger);
+    expect(screen.getByRole("textbox", { name: "继续追问" })).toHaveValue("能再解释一遍吗？");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(trigger).toHaveFocus();
+  });
+
   it("returns focus to the note trigger after the saved revision finishes loading", async () => {
     mount();
     const trigger = await screen.findByRole("button", { name: "记笔记" });

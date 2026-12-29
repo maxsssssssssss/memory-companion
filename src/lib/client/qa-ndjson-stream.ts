@@ -12,7 +12,7 @@ export class QaBrowserStreamProtocolError extends Error {
   }
 }
 
-function parseLine(line: string): QaBrowserStreamEvent {
+function parseLine(line: string, keepBreaks: boolean): QaBrowserStreamEvent {
   let decoded: unknown;
   try {
     decoded = JSON.parse(line);
@@ -24,11 +24,20 @@ function parseLine(line: string): QaBrowserStreamEvent {
   if (!parsed.success) {
     throw new QaBrowserStreamProtocolError("QA stream returned an invalid event");
   }
+  // The wire validator trims sentence edges. Recover only the presence of
+  // a paragraph break, never unvalidated text, IDs or formatting payloads.
+  if (keepBreaks && parsed.data.type === "sentence") {
+    const { text } = decoded as { text: string };
+    const lead = /[\r\n]/u.test(text.slice(0, text.length - text.trimStart().length));
+    const tail = /[\r\n]/u.test(text.slice(text.trimEnd().length));
+    parsed.data.text = (lead ? "\n" : "") + parsed.data.text + (tail ? "\n" : "");
+  }
   return parsed.data;
 }
 
 export async function* parseQaBrowserNdjsonStream(
-  stream: ReadableStream<Uint8Array>
+  stream: ReadableStream<Uint8Array>,
+  { keepParagraphs = false } = {}
 ): AsyncGenerator<QaBrowserStreamEvent> {
   const reader = stream.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -84,7 +93,7 @@ export async function* parseQaBrowserNdjsonStream(
   };
 
   const consumeLine = (line: string) => {
-    const event = parseLine(line);
+    const event = parseLine(line, keepParagraphs);
     validateOrder(event);
     return event;
   };

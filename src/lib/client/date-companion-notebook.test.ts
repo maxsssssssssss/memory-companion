@@ -30,6 +30,92 @@ function deferred<T>() {
 }
 
 describe("formal notebook adapter", () => {
+  it.each(["a", "b"])("preserves a newer evidence check on %s when an equal-version catalog returns late", async id => {
+    const saved = view("a"), prior = view(id), fresh = view(id);
+    const source = { id: "bound", interactionId: "record", recordingDate: "2026-12-13", quote: "old",
+      origin: "direct_conversation" as const, valid: true, href: "/recap", fingerprint: "old" };
+    prior.items[0].sources = [source];
+    fresh.items[0].sources = [{ ...source, valid: false, quote: "", href: "" }];
+    const directory = deferred<unknown>();
+    const request = requestMock(path => path ? { view: fresh } : directory.promise);
+    const adapter = make(request, memoryStorage(), { initialDiscussionId: saved.id, returningDiscussion: saved });
+    const first = adapter.load();
+    await adapter.openDiscussion(id);
+    directory.resolve({ preparations: [prior, view("other")], availableSources: [] });
+    await first;
+    expect(adapter.getDiscussion(id)).toEqual(fresh);
+    expect(adapter.getDiscussion("other")).not.toBeNull();
+    expect(adapter.getSnapshot()).toMatchObject({ currentDiscussionId: id, loading: false, error: null });
+    expect(adapter.getSnapshot().availableSources).toEqual([]);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not assign a catalog failure to a newer successful detail read", async () => {
+    const directory = deferred<unknown>();
+    const adapter = make(requestMock(path => path ? { view: view("b") } : directory.promise));
+    const first = adapter.load();
+    await adapter.openDiscussion("b");
+    directory.reject(new PreparationRequestError("offline", 503, "unavailable"));
+    await first.catch(() => {});
+    expect(adapter.getSnapshot()).toMatchObject({ currentDiscussionId: "b", loading: false, error: null });
+  });
+
+  it("keeps a new unsent discussion usable when the old source return fails", async () => {
+    const saved = view("a"), directory = deferred<unknown>();
+    const adapter = make(requestMock(() => directory.promise), memoryStorage(), {
+      initialDiscussionId: saved.id, returningDiscussion: saved,
+    });
+    const old = adapter.load();
+    adapter.setCurrentDiscussion(null);
+    adapter.writeDraft(null, { input: "下周日见" });
+    directory.reject(new PreparationRequestError("offline", 503, "unavailable"));
+    await expect(old).rejects.toBeInstanceOf(PreparationRequestError);
+    expect(adapter.getSnapshot()).toMatchObject({ currentDiscussionId: null, loading: false, error: null });
+    expect(adapter.readDraft(null).input).toBe("下周日见");
+  });
+
+  it("does not duplicate a pending detail read or remove its draft when omitted by a late catalog", async () => {
+    const directory = deferred<unknown>(), detail = deferred<unknown>();
+    const request = requestMock(path => path ? detail.promise : directory.promise);
+    const adapter = make(request);
+    const first = adapter.load();
+    adapter.writeDraft("b", { input: "散步" });
+    const newer = adapter.openDiscussion("b");
+    directory.resolve({ preparations: [view("a")], availableSources: [] });
+    await vi.waitFor(() => expect(adapter.getDiscussion("a")).not.toBeNull());
+    expect(adapter.getSnapshot()).toMatchObject({ currentDiscussionId: "b", loading: true });
+    expect(request).toHaveBeenCalledTimes(2);
+    detail.resolve({ view: view("b") });
+    await Promise.all([first, newer]);
+    expect(adapter.readDraft("b").input).toBe("散步");
+  });
+
+  it("discards stale success and failure when returning to a new discussion", async () => {
+    const first = deferred<{ view: PreparationView }>();
+    const middle = deferred<{ view: PreparationView }>();
+    const a = make(requestMock(path => !path ? { preparations: [], availableSources: [] } : path.endsWith("b") ? middle.promise : first.promise));
+    await a.load();
+    const old = a.openDiscussion("a");
+    const b = a.openDiscussion("b");
+    a.setCurrentDiscussion(null);
+    first.resolve({ view: view("a") });
+    middle.reject(new PreparationRequestError("已失效", 403, "forbidden"));
+    await Promise.allSettled([old, b]);
+    expect(a.getSnapshot()).toMatchObject({ currentDiscussionId: null, loading: false, error: null });
+    expect(a.getDiscussion("a")).toBeNull();
+  });
+  it("rejects a different ID and protects a newer A from a late A", async () => {
+    const first = deferred<{ view: PreparationView }>();
+    let attempt = 0;
+    const a = make(requestMock(() => ++attempt === 1 ? first.promise : { view: view("a", { title: "这次确认的内容" }) }));
+    const old = a.openDiscussion("a");
+    await expect(a.openDiscussion("b")).rejects.toMatchObject({ code: "unavailable" });
+    await a.openDiscussion("a");
+    first.resolve({ view: view("a", { title: "迟到的旧内容" }) });
+    await expect(old).rejects.toMatchObject({ code: "cancelled" });
+    expect(a.getDiscussion("a")?.title).toBe("这次确认的内容");
+    expect(a.getSnapshot()).toMatchObject({ currentDiscussionId: "a", loading: false, error: null });
+  });
   it("labels a failed discussion GET by its read purpose and retries without a write", async () => {
     let attempts = 0;
     const request = requestMock(() => {
@@ -179,6 +265,76 @@ describe("formal notebook adapter", () => {
     expect(writes).toHaveLength(2); expect(writes[0][1]?.body).toBe(writes[1][1]?.body);
   });
 
+  it.each(["另一句", "第一句"])("keeps a new revision (%s) distinct from a missing receipt and replays only on request", async text => {
+    const storage = memoryStorage(), saved = view();
+    const request = requestMock((path, init) => {
+      if (path.startsWith("?")) return { found: false };
+      if (!init?.method) return { preparations: [], availableSources: [] };
+      if (request.mock.calls.length === 1) throw new PreparationRequestError("断线", null, "unknown", true);
+      return { view: saved };
+    });
+    const a = make(request, storage);
+    a.writeDraft(null, { input: "第一句" });
+    const first = expect(a.send({ operationKey: "A", text: "第一句" }, a.readDraft(null))).rejects.toMatchObject({ code: "unknown_result" });
+    expect(a.getSnapshot().operations.A?.input).toBe("第一句");
+    expect(a.readDraft(null).input).toBe("");
+    a.writeDraft(null, { input: text, inputSelection: [1, 2] });
+    await first;
+    await expect(a.reconcile("A")).resolves.toBeNull();
+    await expect(a.send({ operationKey: "B", text }, a.readDraft(null))).rejects.toMatchObject({ operationKey: "A" });
+    await expect(a.reconcile("B")).rejects.toMatchObject({ code: "unavailable" });
+    expect(a.readDraft(null).input).toBe(text);
+    expect(request.mock.calls.filter(([, init]) => init?.method)).toHaveLength(1);
+    a.dispose();
+    const b = make(request, storage); await b.load();
+    await Promise.all([b.retryOperation("A"), b.retryOperation("A")]);
+    const writes = request.mock.calls.filter(([, init]) => init?.method);
+    expect(writes).toHaveLength(2);
+    expect(writes[0][1]?.body).toEqual(writes[1][1]?.body);
+    expect(b.readDraft(saved.id)).toMatchObject({ input: text, inputSelection: [1, 2] });
+    expect(b.hasPendingOperation(saved.id)).toBe(false);
+  });
+
+  it("recovers a new account's temporary draft even when the relationship already exists on reload", async () => {
+    const storage = memoryStorage(), saved = view("new");
+    const request = requestMock((path, init) => {
+      if (init?.method) throw new PreparationRequestError("丢回执", null, "unknown", true);
+      return path ? { found: true, id: saved.id, deleted: false, view: saved } : { preparations: [saved], availableSources: [] };
+    });
+    const a = make(request, storage, { relationshipId: "" });
+    await expect(a.send({ operationKey: "A", text: "第一句" })).rejects.toMatchObject({ code: "unknown_result" });
+    a.writeDraft(null, { input: "第二句" }); a.dispose();
+    const b = make(request, storage); await b.load();
+    expect(b.readDraft(saved.id).input).toBe("第二句");
+    expect(b.hasPendingOperation(null)).toBe(false);
+    expect(storage.values.has(a.storageKey)).toBe(false);
+  });
+
+  it("keeps the editable draft on quota failure and clears its warning only after a successful write", async () => {
+    const storage = memoryStorage(), write = storage.setItem, a = make(requestMock(() => null), storage);
+    storage.setItem = () => { throw new DOMException("quota", "QuotaExceededError"); };
+    a.writeDraft(null, { input: "还没送出" });
+    expect(a.getSnapshot().storageError).toBe(true);
+    expect(a.readDraft(null).input).toBe("还没送出");
+    storage.setItem = write;
+    a.writeDraft(null, { input: "可以保存" });
+    expect(a.getSnapshot().storageError).toBe(false);
+    expect(make(requestMock(() => null), storage).readDraft(null).input).toBe("可以保存");
+  });
+
+  it("does not downgrade the reviewed base to a late detail response or rebase without confirmation", async () => {
+    let current = view(), read = deferred<{ view: PreparationView }>();
+    const a = make(requestMock(path => path ? read.promise : { preparations: [current], availableSources: [] }));
+    await a.load(); a.writeDraft(current.id, { editingId: "item-a", editText: "四点" });
+    const five = { ...current, version: 3, items: [{ ...current.items[0], text: "五点" }] };
+    const checking = a.reviewEdit!(current.id, "item-a");
+    current = { ...current, version: 4, items: [{ ...current.items[0], text: "六点" }] };
+    await a.load(); read.resolve({ view: five });
+    expect((await checking).items[0].text).toBe("六点");
+    await expect(a.mutate(current.id, { operationKey: "early", kind: "edit", itemId: "item-a", expectedVersion: 4, text: "四点" })).rejects.toMatchObject({ code: "conflict" });
+    expect(a.readDraft(current.id).editText).toBe("四点");
+  });
+
   it("a fresh retry click first re-reads a successful edit receipt instead of writing the same change twice", async () => {
     const original = view(), final = view("discussion-a", { version: 3, items: [{ ...view().items[0], text: "修改后的文字" }] });
     const request = requestMock((path, init) => {
@@ -285,6 +441,31 @@ describe("formal notebook adapter", () => {
     expect(a.getDiscussion(active.id)?.items[0].sources[0]).toMatchObject({ valid: false, quote: "", href: "" });
   });
 
+  it("does not restore a deleted discussion or its full transcript from late reads", async () => {
+    const saved = view("a");
+    const source = { id: "bound", interactionId: "record", recordingDate: "2026-12-13", quote: "old",
+      origin: "direct_conversation" as const, valid: true, href: "/recap", fingerprint: "old" };
+    saved.items[0].sources = [source];
+    const catalog = { preparations: [saved], availableSources: [] };
+    const directory = deferred<typeof catalog>(), record = deferred<import("@/components/date-companion/prepare-notebook/model").PreviewRecord>();
+    let initial = true;
+    const adapter = make(requestMock((_path, init) => {
+      if (init?.method === "DELETE") return { deleted: true };
+      if (!initial) return directory.promise;
+      initial = false;
+      return catalog;
+    }), memoryStorage(), { readRecord: () => record.promise });
+    await adapter.load();
+    const text = adapter.loadRecord(source), old = adapter.load();
+    await adapter.removeDiscussion("a", { operationKey: "delete-a", expectedVersion: 2 });
+    record.resolve({ id: "record", title: "record", date: source.recordingDate, sources: [source], fullTranscript: true, segments: [] });
+    expect(await text).toBeNull();
+    directory.resolve(catalog);
+    await old;
+    expect(adapter.getDiscussion("a")).toBeNull();
+    expect(adapter.getSnapshot().availableSources).toEqual([]);
+  });
+
   it("isolates accounts, relations and discussion drafts, and clears deleted discussion UI data", async () => {
     const storage = memoryStorage(), saved = view();
     const request = requestMock((_path, init) => init?.method === "DELETE" ? { deleted: true } : { preparations: [saved], availableSources: [] });
@@ -305,6 +486,33 @@ describe("formal notebook adapter", () => {
     const b = make(requestMock(() => { throw new PreparationRequestError("登录已过期", 401, "unauthorized"); }));
     b.writeDraft(null, { input: "未发送" }); await expect(b.load()).rejects.toMatchObject({ status: 401 });
     expect(b.getSnapshot().loggedOut).toBe(true); expect(b.readDraft(null)).toEqual({});
+  });
+
+  it("hides the editor on a passive 401 without treating it as confirmed logout", async () => {
+    const storage = memoryStorage(), request = requestMock((path, init) => {
+      if (init?.method) throw new PreparationRequestError("断线", null, "unknown", true);
+      if (path) throw new PreparationRequestError("登录已过期", 401, "unauthorized");
+      return { preparations: [], availableSources: [] };
+    });
+    const a = make(request, storage);
+    await expect(a.send({ operationKey: "A", text: "第一句" })).rejects.toMatchObject({ code: "unknown_result" });
+    a.writeDraft(null, { input: "第二句" });
+    await expect(a.reconcile("A")).rejects.toMatchObject({ status: 401 });
+    expect(a.getSnapshot()).toMatchObject({ loggedOut: true, discussions: [], operations: {}, drafts: {} });
+    expect(a.readDraft(null)).toEqual({});
+    const b = make(request, storage);
+    expect(b.readDraft(null).input).toBe("第二句");
+    expect(b.hasPendingOperation(null)).toBe(true);
+    b.logout();
+    expect(make(request, storage).readDraft(null)).toEqual({});
+  });
+
+  it("does not treat an unchanged detail response after a conflict as the new version", async () => {
+    const saved = view();
+    const a = make(requestMock(path => path ? { view: saved } : { preparations: [saved], availableSources: [] }));
+    await a.load(); a.writeDraft(saved.id, { editingId: "item-a", editText: "四点" });
+    await expect(a.reviewEdit!(saved.id, "item-a")).rejects.toMatchObject({ code: "read_failed" });
+    expect(a.readDraft(saved.id).editText).toBe("四点");
   });
 
   it("preserves unsaved editor text on version conflict, and refuses to silently overwrite a newer server version", async () => {

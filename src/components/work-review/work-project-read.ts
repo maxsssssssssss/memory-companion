@@ -1,5 +1,6 @@
 "use client";
 
+import {sessionFetch} from "@/lib/client/session-change";
 import {useCallback, useEffect, useRef, useState} from "react";
 
 export class ProjectRequestError extends Error {
@@ -7,7 +8,7 @@ export class ProjectRequestError extends Error {
 }
 
 export async function projectRequest<T>(url:string, method="GET", body?:unknown, signal?:AbortSignal):Promise<T> {
-  const response=await fetch(url,{method, credentials:"same-origin", cache:"no-store", signal,
+  const response=await sessionFetch(url,{method, credentials:"same-origin", cache:"no-store", signal,
     ...(body===undefined ? {} : {headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)})}).catch(error=>{
       if(signal?.aborted)throw error;
       throw new ProjectRequestError(0,method==="GET"?"暂时无法读取，请重试。":"未收到操作回执，请重新读取结果后再试。");

@@ -154,6 +154,27 @@ function runtimeFixture(options: {
 }
 
 describe("DailyReflectionToySync", () => {
+  it("undoes a persisted ignore only for the chosen daily recording without sending audio", async () => {
+    const fixture = runtimeFixture();
+    const onUpload = vi.fn(async () => true);
+    const panel = <DailyReflectionToySync accountId="account-1" runtime={fixture.runtime} onUpload={onUpload} />;
+    const first = render(panel);
+    fireEvent.click(await screen.findByRole("button", { name: "连接玩偶" }));
+    const card = (await screen.findByText("older.wav")).closest("li")!;
+    fireEvent.click(within(card).getByRole("button", { name: "忽略" }));
+    await within(card).findByText("已忽略");
+    const ignored = fixture.getState().records.find(row => row.filename === "older.wav")!;
+    first.unmount();
+    render(panel);
+    const restored = (await screen.findByText("older.wav")).closest("li")!;
+    fireEvent.click(within(restored).getByRole("button", { name: "撤销忽略" }));
+    await within(restored).findByRole("button", { name: "上传并开始整理" });
+    expect(fixture.getState().records).toHaveLength(2);
+    expect(fixture.getState().records.find(row => row.filename === "older.wav")).toMatchObject({
+      duplicateKey: ignored.duplicateKey, status: "new"
+    });
+    expect(onUpload).not.toHaveBeenCalled();
+  });
   it("shows the optional complete paper only during real checking, then exposes the actual unsupported state", async () => {
     const fixture = runtimeFixture({ supported: false });
     let resolve!: (state: ToySyncState) => void;
@@ -601,7 +622,10 @@ describe("DailyReflectionToySync", () => {
   it("shows received versus completed receipt states", async () => {
     const fixture = runtimeFixture();
     const onSelect = vi.fn<(selection: ToySyncSelection) => void>();
-    render(
+    const recordingResult = vi.fn((id: string) => id === "upload_1"
+      ? { status: "ready" as const, href: "/date-companion/a/recap?recording=upload_1" }
+      : undefined);
+    const { rerender } = render(
       <ToyAudioSync
         accountId="account-1"
         destination="date_companion"
@@ -634,7 +658,7 @@ describe("DailyReflectionToySync", () => {
     await act(async () => {
       await attempt!.acceptReceipt(baseReceipt);
     });
-    expect(await within(latestCard).findByText("录音已收到，正在整理")).toBeInTheDocument();
+    expect(await within(latestCard).findByText("录音已收到")).toBeInTheDocument();
 
     await act(async () => {
       await attempt!.acceptReceipt({
@@ -644,6 +668,12 @@ describe("DailyReflectionToySync", () => {
       });
     });
     expect(await within(latestCard).findByText("整理完成")).toBeInTheDocument();
+    expect(within(latestCard).queryByRole("link")).not.toBeInTheDocument();
+    rerender(<ToyAudioSync accountId="account-1" destination="date_companion" mode="select"
+      onSelect={onSelect} relationshipId="relationship_1" runtime={fixture.runtime} recordingResult={recordingResult} />);
+    expect(recordingResult).toHaveBeenCalledWith("upload_1");
+    expect(within(latestCard).getByRole("link", { name: "查看复盘" })).toHaveAttribute("href", "/date-companion/a/recap?recording=upload_1");
+    expect(within(screen.getByText("older.wav").closest("li")!).queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("keeps a pre-accept failed receipt retryable instead of marking audio received", async () => {

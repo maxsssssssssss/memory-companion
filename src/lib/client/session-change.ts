@@ -1,3 +1,4 @@
+import { recordLocalLogin } from "./draft-revocation";
 import { watchSession } from "./session-recovery";
 import { reconcileNotebookWrite } from "./date-companion-notebook-storage";
 
@@ -21,6 +22,7 @@ export function loginFence() {
 }
 
 export function announceLogin() {
+  recordLocalLogin();
   try { window.localStorage.setItem(loginKey, Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-")); }
   catch { /* Notifications and server verification remain available. */ }
   announceSessionChange();
@@ -30,6 +32,21 @@ let recovery: ReturnType<typeof watchSession> | undefined;
 export const hasSessionRecovery = () => !!recovery;
 export const bindSessionRevision = (value: string | null) => recovery?.bind(value) ?? true;
 export const sessionGeneration = () => generation;
+
+// Attach only to same-origin business requests, never to identity probes,
+// login, or logout (which holds its own instance-specific precondition).
+export async function sessionFetch(input: RequestInfo | URL, init?: RequestInit, transport: typeof fetch = fetch) {
+  const owner = recovery;
+  const revision = owner?.revision;
+  if (!revision || typeof input !== "string" || !input.startsWith("/api/") || input.startsWith("/api/auth/")) {
+    return transport(input, init);
+  }
+  const headers = new Headers(init?.headers);
+  headers.set("X-Session-Revision", revision);
+  const response = await transport(input, { ...init, headers });
+  if (response.status === 401 && owner === recovery && !isRevoking()) owner?.notice();
+  return response;
+}
 
 function openChannel() {
   try {

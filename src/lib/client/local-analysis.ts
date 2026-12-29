@@ -112,20 +112,20 @@ function activeLocalUserId() {
   }
 }
 
-function scopedLocalStorageKey(key: string) {
-  return `daily-brief:${activeLocalUserId()}:${key}`;
+function scopedLocalStorageKey(key: string, owner = activeLocalUserId()) {
+  return `daily-brief:${owner}:${key}`;
 }
 
-function localDayStorageKey(uploadId: string) {
-  return scopedLocalStorageKey(`local-day:${uploadId}`);
+function localDayStorageKey(uploadId: string, owner?: string) {
+  return scopedLocalStorageKey(`local-day:${uploadId}`, owner);
 }
 
-function localDayIndexStorageKey() {
-  return scopedLocalStorageKey("local-day-index");
+function localDayIndexStorageKey(owner?: string) {
+  return scopedLocalStorageKey("local-day-index", owner);
 }
 
-function localQaHistoryKey(uploadId: string) {
-  return scopedLocalStorageKey(`qa-history:${encodeURIComponent(uploadId)}`);
+function localQaHistoryKey(uploadId: string, owner?: string) {
+  return scopedLocalStorageKey(`qa-history:${encodeURIComponent(uploadId)}`, owner);
 }
 
 function createLocalUploadId() {
@@ -483,9 +483,9 @@ async function parseOpenRouterChatResponse(response: Response): Promise<OpenRout
   }
 }
 
-function readLocalDayIndex() {
+function readLocalDayIndex(owner?: string) {
   try {
-    const rawIndex = getStorage().getItem(localDayIndexStorageKey());
+    const rawIndex = getStorage().getItem(localDayIndexStorageKey(owner));
     if (!rawIndex) {
       return [];
     }
@@ -497,8 +497,8 @@ function readLocalDayIndex() {
   }
 }
 
-function writeLocalDayIndex(index: LocalDayIndexItem[]) {
-  getStorage().setItem(localDayIndexStorageKey(), JSON.stringify(index));
+function writeLocalDayIndex(index: LocalDayIndexItem[], owner?: string) {
+  getStorage().setItem(localDayIndexStorageKey(owner), JSON.stringify(index));
 }
 
 export async function analyzeAudioLocally(input: {
@@ -580,14 +580,14 @@ export async function analyzeAudioLocally(input: {
   };
 }
 
-export function saveLocalDayPayload(payload: LocalDayPayload) {
+export function saveLocalDayPayload(payload: LocalDayPayload, owner?: string) {
   if (isAggregatedDayUploadId(payload.upload.id)) {
     throw new Error("不能把聚合日视图保存为真实本地录音。");
   }
 
-  getStorage().setItem(localDayStorageKey(payload.upload.id), JSON.stringify(payload));
+  getStorage().setItem(localDayStorageKey(payload.upload.id, owner), JSON.stringify(payload));
 
-  const currentIndex = readLocalDayIndex().filter((item) => item.uploadId !== payload.upload.id);
+  const currentIndex = readLocalDayIndex(owner).filter((item) => item.uploadId !== payload.upload.id);
   writeLocalDayIndex([
     ...currentIndex,
     {
@@ -596,30 +596,30 @@ export function saveLocalDayPayload(payload: LocalDayPayload) {
       originalName: payload.upload.originalName,
       createdAt: payload.upload.createdAt ?? new Date().toISOString()
     }
-  ]);
+  ], owner);
 }
 
-export function readLocalDayPayload(uploadId: string) {
+export function readLocalDayPayload(uploadId: string, owner?: string) {
   try {
-    const rawPayload = getStorage().getItem(localDayStorageKey(uploadId));
+    const rawPayload = getStorage().getItem(localDayStorageKey(uploadId, owner));
     return rawPayload ? normalizeLocalDayPayload(JSON.parse(rawPayload) as LocalDayPayload) : null;
   } catch {
     return null;
   }
 }
 
-export function deleteLocalDayPayload(uploadId: string) {
-  getStorage().removeItem(localDayStorageKey(uploadId));
-  writeLocalDayIndex(readLocalDayIndex().filter((item) => item.uploadId !== uploadId));
+export function deleteLocalDayPayload(uploadId: string, owner?: string) {
+  getStorage().removeItem(localDayStorageKey(uploadId, owner));
+  writeLocalDayIndex(readLocalDayIndex(owner).filter((item) => item.uploadId !== uploadId), owner);
 }
 
-export function listLocalDayIndex() {
-  return readLocalDayIndex().sort((a, b) => a.recordingDate.localeCompare(b.recordingDate) || a.createdAt.localeCompare(b.createdAt));
+export function listLocalDayIndex(owner?: string) {
+  return readLocalDayIndex(owner).sort((a, b) => a.recordingDate.localeCompare(b.recordingDate) || a.createdAt.localeCompare(b.createdAt));
 }
 
-export function readLocalQaHistory(uploadId: string): QuestionAnswer[] {
+export function readLocalQaHistory(uploadId: string, owner?: string): QuestionAnswer[] {
   try {
-    const rawHistory = getStorage().getItem(localQaHistoryKey(uploadId));
+    const rawHistory = getStorage().getItem(localQaHistoryKey(uploadId, owner));
     if (!rawHistory) {
       return [];
     }
@@ -638,7 +638,7 @@ export function readLocalQaHistory(uploadId: string): QuestionAnswer[] {
   }
 }
 
-export function appendLocalQaHistory(uploadId: string, answer: QuestionAnswer) {
+export function appendLocalQaHistory(uploadId: string, answer: QuestionAnswer, owner?: string) {
   const normalizedAnswer: QuestionAnswer = {
     ...answer,
     uploadId,
@@ -649,14 +649,14 @@ export function appendLocalQaHistory(uploadId: string, answer: QuestionAnswer) {
     return;
   }
 
-  const nextHistory = [...readLocalQaHistory(uploadId).filter((item) => item.id !== parsedAnswer.data.id), parsedAnswer.data].slice(
+  const nextHistory = [...readLocalQaHistory(uploadId, owner).filter((item) => item.id !== parsedAnswer.data.id), parsedAnswer.data].slice(
     -MAX_LOCAL_QA_HISTORY_ITEMS
   );
-  getStorage().setItem(localQaHistoryKey(uploadId), JSON.stringify(nextHistory));
+  getStorage().setItem(localQaHistoryKey(uploadId, owner), JSON.stringify(nextHistory));
 }
 
-export function clearLocalQaHistory(uploadId: string) {
-  getStorage().removeItem(localQaHistoryKey(uploadId));
+export function clearLocalQaHistory(uploadId: string, owner?: string) {
+  getStorage().removeItem(localQaHistoryKey(uploadId, owner));
 }
 
 export async function answerQuestionLocally(input: {

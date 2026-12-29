@@ -46,6 +46,7 @@ export interface PreviewOperation {
   request?: PreviewSendInput;
   generation?: string;
   waitCancelled?: boolean;
+  rejected?: boolean;
   reconciled?: boolean;
   attempts: number;
   message?: string;
@@ -90,6 +91,7 @@ export interface PreviewSnapshot {
   sourceRefresh?: "reading" | "error";
   sourceRefreshError?: string;
   error: string | null;
+  storageError?: boolean;
   loggedOut: boolean;
   failuresConsumed: string[];
   materialsStatus?: "loading" | "ready" | "empty" | "unmapped" | "error";
@@ -141,7 +143,8 @@ export interface PreviewAdapter {
   loadRecord?(source: PreparationSource): Promise<PreviewRecord | null>;
   /** Explicitly resume an unsaved edit after reviewing the fresh server text. */
   resumeEditingAfterReview?(discussionId: string, itemId: string): Promise<PreparationView>;
-  send(input: PreviewSendInput): Promise<PreparationView>;
+  reviewEdit?(discussionId: string, itemId: string): Promise<PreparationView>;
+  send(input: PreviewSendInput, draft?: PreviewDraft): Promise<PreparationView>;
   mutate(id: string, input: PreviewMutation): Promise<PreparationView>;
   reconcile(operationKey: string): Promise<PreparationView | null>;
   retryOperation(operationKey: string, failedTurn?: { retryMessageId: string; expectedVersion: number }): Promise<PreparationView>;

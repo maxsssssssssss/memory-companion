@@ -4,6 +4,7 @@ import type { ComponentProps } from "react";
 import { emptyDateCompanionViewModel, type DateCompanionMemoryBridgeState } from "@/lib/domain/date-companion";
 import type { DateCompanionSessionValue } from "@/lib/client/date-companion-session";
 import { CompanionPersonScrapbook } from "./companion-person-scrapbook";
+import { PersonFolio } from "./person-folio";
 
 let search = "view=book";
 vi.mock("next/navigation", () => ({ usePathname: () => "/date-companion/a/people/person", useSearchParams: () => new URLSearchParams(search) }));
@@ -56,6 +57,159 @@ describe("person scrapbook progressive reading", () => {
     expect(screen.queryByText(/关系评分|亲密度|匹配度/u)).not.toBeInTheDocument();
   });
 
+  it("keeps same-name people, their stocks and the current ribbon tied to real identities", () => {
+    const directory = props(false);
+    const peer = { ...person("different"), displayName: "person" };
+    directory.session.memoryBridgeState = { ...bridge, people: [peer, ...bridge.people] };
+    const view = () => <CompanionPersonScrapbook {...directory} screen="people" />;
+    const { rerender } = render(view());
+    const other = screen.getByRole("link", { name: /person · 同名人物 1/ });
+    const stock = other.closest("li")?.dataset.stock;
+    expect(other).toHaveAttribute("href", "/people/different");
+    expect(other).not.toHaveTextContent("最近一次见面");
+    expect(screen.getByRole("link", { name: /person · 同名人物 2.*当前 Ta/ })).toHaveAttribute("href", "/people/person");
+    search = "q=同名人物 １";
+    rerender(view());
+    expect(screen.queryByText("当前 Ta")).toBeNull();
+    expect(screen.getByRole("link", { name: /person · 同名人物 1/ }).closest("li")?.dataset.stock).toBe(stock);
+    expect(screen.getByRole("heading", { name: "全部人物" })).toBeVisible();
+  });
+
+  it("keeps the same number through a resort, the folio, archive and return link", () => {
+    const sample = props(false);
+    const peer = { ...person("different"), displayName: "person" };
+    sample.session.memoryBridgeState = { ...bridge, people: [peer, ...bridge.people] };
+    const { rerender } = render(<CompanionPersonScrapbook {...sample} screen="people" />);
+    expect(screen.getByRole("link", { name: /person · 同名人物 2.*当前 Ta/ })).toHaveAttribute("href", "/people/person");
+    sample.session.memoryBridgeState = { ...bridge, people: [...bridge.people, { ...peer, updatedAt: "2026-10-01T12:00:00Z" }] };
+    rerender(<CompanionPersonScrapbook {...sample} Cover={PersonFolio} />);
+    expect(screen.getByRole("heading", { name: "person · 同名人物 2" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "全部经历 · person · 同名人物 2" })).toBeVisible();
+    search = "section=archive";
+    rerender(<CompanionPersonScrapbook {...sample} Cover={PersonFolio} />);
+    expect(screen.getByRole("link", { name: "返回person · 同名人物 2" })).toHaveAttribute("href", "/people/person");
+  });
+
+  it("does not publish partial IME readings and preserves full graphemes in the accessible name", () => {
+    const directory = props(false);
+    const full = "一起在老街照相馆修好第一台胶片相机的朋友👩‍🎨";
+    directory.session.memoryBridgeState = { ...bridge, people: [...bridge.people, { ...person("artist"), displayName: full }] };
+    render(<CompanionPersonScrapbook {...directory} screen="people" />);
+    expect(screen.getByRole("link", { name: new RegExp(full) })).toHaveTextContent(/….*👩‍🎨/u);
+    const box = screen.getByRole("searchbox", { name: "搜索人物" });
+    const old = location.href;
+    try {
+      fireEvent.compositionStart(box);
+      fireEvent.change(box, { target: { value: "laojie" } });
+      expect(location.href).toBe(old);
+      fireEvent.compositionEnd(box, { target: { value: "老街" } });
+      expect(new URL(location.href).searchParams.get("q")).toBe("老街");
+    } finally {
+      history.replaceState(null, "", old);
+    }
+  });
+
+  it("retains a distinguishing grapheme when long names have identical ends", () => {
+    const directory = props(false);
+    const guests = ["甲", "乙"].map(id => ({ ...person(id), displayName: "前天一起拍照的联系人" + id + "在老街认识的朋友" }));
+    directory.session.memoryBridgeState = { ...bridge, people: [...bridge.people, ...guests] };
+    render(<CompanionPersonScrapbook {...directory} screen="people" />);
+    for (const { id, displayName } of guests) {
+      const link = screen.getByRole("link", { name: new RegExp(displayName) });
+      expect(link).toHaveTextContent(id);
+      expect(link).toHaveAttribute("href", "/people/" + id);
+    }
+  });
+
+  it("distinguishes long names even when different pairs vary at different positions", () => {
+    const directory = props(false);
+    const guests = ["甲在北京春季", "乙在北京春季", "甲在北京秋季"].map((part, i) =>
+      ({ ...person("guest" + i), displayName: "前天一起拍照" + part + "认识的朋友同学" }));
+    directory.session.memoryBridgeState = { ...bridge, people: [...bridge.people, ...guests] };
+    render(<CompanionPersonScrapbook {...directory} screen="people" />);
+    const names = guests.map(({ displayName }) =>
+      screen.getByRole("link", { name: new RegExp(displayName) }).querySelector(".cc-name")!.textContent);
+    expect(new Set(names).size).toBe(3);
+    expect(names[1]).toContain("乙");
+    expect(names[2]).toContain("秋");
+  });
+
+  it("keeps both self identities off the cards during an incomplete rebind", () => {
+    const directory = props(false);
+    directory.session.memoryBridgeState = { ...bridge,
+      selfBinding: { ...bridge.selfBinding!, personId: "person" },
+      people: [...bridge.people, { ...person("peer"), displayName: "person", confirmedAt: "2026-10-20T18:00:00Z" }] };
+    render(<CompanionPersonScrapbook {...directory} screen="people" />);
+    expect(screen.queryByText("当前 Ta")).toBeNull();
+    expect(screen.queryByRole("link", { name: /self/ })).toBeNull();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: /person · 同名人物 2.*2026.10.21/ })).toHaveAttribute("href", "/people/peer");
+  });
+
+  it("does not duplicate emoji or invent a date when confirmation time is missing", () => {
+    const directory = props(false);
+    const name = "🐋🐘🐤🐠🐴🐼🐱🐶";
+    directory.session.memoryBridgeState = { ...bridge,
+      people: [...bridge.people, { ...person("peer"), displayName: name, confirmedAt: "" }] };
+    render(<CompanionPersonScrapbook {...directory} screen="people" />);
+    const card = screen.getByRole("link", { name: new RegExp(name) });
+    expect(card).toHaveTextContent(name + "由你确认");
+    expect(card.querySelector("time")).toBeNull();
+  });
+
+  it("removes the ribbon and meeting date on mapping loss and keeps the empty directory actionable", () => {
+    const directory = props(false);
+    const view = () => <CompanionPersonScrapbook {...directory} screen="people" />;
+    const { rerender } = render(view());
+    expect(screen.getByText("当前 Ta")).toBeVisible();
+    directory.session.memoryBridgeState = { ...bridge, mapping: null };
+    rerender(view());
+    expect(screen.queryByText("当前 Ta")).toBeNull();
+    expect(screen.queryByText("最近一次见面")).toBeNull();
+    expect(screen.getByRole("link", { name: "核对我和 Ta" })).toBeVisible();
+    directory.session.memoryBridgeState = { ...bridge, mapping: null, people: [person("self")] };
+    rerender(view());
+    expect(screen.queryByRole("list")).toBeNull();
+    expect(screen.getByRole("link", { name: "新增人物" })).toHaveAttribute("href", "/manage#new-person-name");
+  });
+
+  it("keeps distinct evidence targets on the stationary folder and clears both on identity loss", () => {
+    const ready = props(false);
+    const vm = ready.session.viewModel;
+    vm.person.relationship = [{ ...vm.person.remembered[0], id:"together", kind:"moment", displayedText:"在雨中翻画册" }];
+    const { container, rerender } = render(<CompanionPersonScrapbook {...ready} Cover={PersonFolio} />);
+    expect(screen.getByRole("button",{name:"查看原话 · 最近提到"})).toHaveAttribute("data-person-reading-key","material-remembered");
+    expect(screen.getByRole("button",{name:"查看原话 · 我们一起"})).toHaveAttribute("data-person-reading-key","material-together");
+    expect(container.querySelector("[data-paper-part]")).toBeNull();
+    expect(screen.getByRole("link",{name:/翻开这次复盘/})).toHaveAttribute("data-person-reading-key","meeting-meeting");
+    rerender(<CompanionPersonScrapbook {...ready} Cover={PersonFolio} session={{...ready.session,memoryBridgeState:{...bridge,mapping:null}}} />);
+    expect(screen.queryAllByRole("button",{name:/查看原话/})).toHaveLength(0);
+    expect(screen.queryByText("当前 Ta")).toBeNull();
+    expect(screen.queryByText("在雨中翻画册")).toBeNull();
+    expect(screen.getByText("这里还没有可翻看的内容")).toBeVisible();
+  });
+
+  it("preserves the literal display name and does not deduplicate an unverified excerpt by wording", () => {
+    const ready = props(false);
+    const name = "小组👩‍🎨 · Summer 23";
+    ready.session.memoryBridgeState = { ...bridge, people: [person("self"), { ...person("person"), displayName: name }] };
+    const vm = ready.session.viewModel;
+    vm.recap.history[0].savedExcerpt = vm.person.remembered[0].displayedText;
+    const { container } = render(<CompanionPersonScrapbook {...ready} Cover={PersonFolio} />);
+    expect(container.querySelector(".folio-name h1")?.textContent).toBe(name);
+    expect(screen.getAllByText("正在做画册")).toHaveLength(2);
+    expect(screen.getByRole("link", { name: /翻开这次复盘/ })).toBeVisible();
+  });
+  it("keeps a meeting usable and focused while the other papers are read", () => {
+    const { rerender } = render(<CompanionPersonScrapbook {...props(true)} Cover={PersonFolio} />);
+    const entry = screen.getByRole("link",{name:/翻开这次复盘/});
+    entry.focus();
+    expect(screen.queryByText("这里还没有可翻看的内容")).toBeNull();
+    rerender(<CompanionPersonScrapbook {...props(false)} Cover={PersonFolio} />);
+    expect(entry).toHaveFocus();
+    expect(screen.getByText("很长的已保存摘要。".repeat(12))).toBeVisible();
+    expect(screen.getByText("正在做画册")).toBeVisible();
+  });
   it("filters confirmed names and explains an empty directory search", () => {
     const directory = props(false);
     directory.session.memoryBridgeState = {...bridge, people:[...bridge.people, person("周岚")]};

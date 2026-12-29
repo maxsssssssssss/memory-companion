@@ -28,13 +28,13 @@ export function reconcileNotebookWrite(event: StorageEvent) {
   } catch { /* Storage may be disabled or the record unreadable. */ }
 }
 
-export function clearFormalNotebookDraftsForAccount(accountId: string, storage?: Pick<Storage, "length" | "key" | "removeItem" | "setItem">) {
+export function clearFormalNotebookDraftsForAccount(accountId: string, storage?: Pick<Storage, "length" | "key" | "removeItem" | "setItem">, cutoff?: number) {
   try {
     const target = storage ?? (typeof window === "undefined" ? null : window.localStorage);
     if (!target) return;
     const revoke = () => {
       try {
-        const value = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+        const value = cutoff ? cutoff + ".logout" : Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
         target.setItem(notebookWriterKey(accountId), value);
         lastRotation = value;
         return true;

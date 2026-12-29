@@ -14,6 +14,20 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+it("does not hand a mismatched person question receipt to the conversation", async () => {
+  const frames = [
+    {type: "meta", version: 1, streamId: "11111111-1111-4111-8111-111111111111"},
+    {type: "final", answer: {id: "unexpected", uploadId: "person_ta", question: "上次聊过什么？",
+      answer: "没有找到足够证据确认这个信息。", citedSegmentIds: [], citations: [], createdAt: "2026-08-11T10:00:00.000Z"},
+      source: "non_stream_fallback"},
+    {type: "complete", status: "completed"}
+  ];
+  const api = createDateCompanionApi(async () => new Response(frames.map(frame => JSON.stringify(frame) + "\n").join("")));
+  const events = api.streamPersonQa({personId:"person_ta", question:"这次聊过什么？"});
+  expect((await events.next()).value).toMatchObject({type:"meta"});
+  await expect(events.next()).rejects.toThrow("receipt does not match");
+});
+
 function dayPayload(status: "processing" | "ready" = "ready") {
   return {
     upload: {

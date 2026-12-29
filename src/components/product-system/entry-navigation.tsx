@@ -3,7 +3,9 @@
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { watchQaDraftRevocation } from "../date-companion/companion-qa-drafts";
 import { onSessionChange } from "@/lib/client/session-change";
+import { AuthArrival, type Arrival } from "./auth-arrival";
 import { listenForEntryInput } from "./entry-access";
 import { PRODUCT_CATALOG, type ProductId } from "./product-catalog";
 import { REFLECTION_ROUTES } from "../daily-reflection/reflection-product";
@@ -54,6 +56,7 @@ export function EntryNavigationProvider({ children }: { children: ReactNode }) {
   const [leaving, setLeaving] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const current = useRef(path);
+  useLayoutEffect(watchQaDraftRevocation, []);
   const guarded = isEntryOrProductPath(path) && leaving !== path;
   if (leaving && path !== leaving) setLeaving(null);
   useLayoutEffect(() => { current.current = path; }, [path]);
@@ -76,6 +79,10 @@ export function EntryNavigationProvider({ children }: { children: ReactNode }) {
 }
 
 function EntryRoutes({ children, path }: { children: ReactNode; path: string }) {
+  const arrival = useRef<Arrival | null>(null);
+  useLayoutEffect(() => {
+    if (path !== "/") arrival.current = null;
+  }, [path]);
   const live = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (live.current) return listenForEntryInput(live.current);
@@ -120,7 +127,9 @@ function EntryRoutes({ children, path }: { children: ReactNode; path: string }) 
     <Context.Provider value={context}>
       {(pending || (keepGlass && path === REFLECTION_ROUTES.home) || (keepLetter && path === bookHome)
         || (keepArchive && path === officeHome) || (keepBook && path === libraryHome)) && navigation.surface?.(false)}
-      <div ref={live} className={styles.entryRoute} hidden={pending}>{children}</div>
+      <AuthArrival.Provider value={arrival}>
+        <div ref={live} className={styles.entryRoute} hidden={pending}>{children}</div>
+      </AuthArrival.Provider>
       {/* One clock from Link intent through the public first-read surface. */}
       <div className={styles.entryProgress} role="status" aria-label="正在加载" />
     </Context.Provider>

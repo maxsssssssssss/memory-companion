@@ -1,3 +1,4 @@
+import { sessionFetch } from "./session-change";
 import { createSessionLogout } from "./session-logout";
 import { z } from "zod";
 
@@ -911,7 +912,7 @@ async function parseResponse<Schema extends z.ZodTypeAny>(response: Response, sc
 export function createWorkReviewApi(fetchImpl: typeof fetch = fetch): WorkReviewV2CoreApi {
   const sameOrigin = async (input: RequestInfo | URL, init?: RequestInit) => {
     try {
-      return await fetchImpl(input, { ...init, credentials: "same-origin" });
+      return await sessionFetch(input, { ...init, credentials: "same-origin" }, fetchImpl);
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === "AbortError" || init?.signal?.aborted) throw cause;
       throw new WorkReviewApiError(0, "network_error", { cause });

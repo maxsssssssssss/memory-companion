@@ -66,7 +66,9 @@ function operation(pending: Pending): PreviewOperation {
 export function createFormalNotebookAdapter(options: FormalNotebookOptions): FormalNotebookAdapter {
   const generation = sessionGeneration();
   const login = loginFence();
-  let storageKey = `${FORMAL_NOTEBOOK_DRAFT_NAMESPACE}:${encodeURIComponent(options.accountId)}:${encodeURIComponent(options.relationshipId || "new-relationship")}`;
+  const accountPrefix = `${FORMAL_NOTEBOOK_DRAFT_NAMESPACE}:${encodeURIComponent(options.accountId)}:`;
+  const temporaryKey = accountPrefix + "new-relationship";
+  let storageKey = accountPrefix + encodeURIComponent(options.relationshipId || "new-relationship");
   let activeRelationshipId = options.relationshipId;
   const storage = options.storage === undefined ? storageDefault() : options.storage;
   const request = options.request ?? preparationRequest;
@@ -74,24 +76,42 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
   let writer: string | null = null;
   try { writer = storage?.getItem(writerKey) ?? null; }
   catch { /* Server history is independent of local storage. */ }
+  const sameSession = () => generation === sessionGeneration() && login === loginFence();
   const canWrite = () => {
-    if (!storage || generation !== sessionGeneration() || login !== loginFence()) return false;
+    if (!storage || !sameSession()) return false;
     try { return storage.getItem(writerKey) === writer; }
     catch { return false; }
   };
-  let local = emptyLocal();
-  try {
-    const saved = JSON.parse(storage?.getItem(storageKey) ?? "null") as LocalState | null;
-    if (saved?.schema === 1 && (saved.writer === undefined || saved.writer === writer) && saved.drafts && saved.pending && saved.editVersions) {
-      local = { schema: 1, drafts: saved.drafts, editVersions: saved.editVersions, pending: {} };
-      for (const [key, value] of Object.entries(saved.pending)) {
-        if (value?.key === key && ["POST", "PATCH", "DELETE"].includes(value.method) && typeof value.path === "string"
-          && /^\/(?:[^/?]+(?:\/turns)?)?$/.test(value.path || "/") && value.body?.operationKey === key) {
-          local.pending[key] = { ...value, status: "unknown" };
+  const readLocal = (key: string): LocalState => {
+    const result = emptyLocal();
+    try {
+      const saved = JSON.parse(storage?.getItem(key) ?? "null") as LocalState | null;
+      if (saved?.schema === 1 && (saved.writer === undefined || saved.writer === writer) && saved.drafts && saved.pending && saved.editVersions) {
+        result.drafts = saved.drafts;
+        result.editVersions = saved.editVersions;
+        for (const [id, value] of Object.entries(saved.pending)) {
+          if (value?.key === id && ["POST", "PATCH", "DELETE"].includes(value.method) && typeof value.path === "string"
+            && /^\/(?:[^/?]+(?:\/turns)?)?$/.test(value.path || "/") && value.body?.operationKey === id) {
+            result.pending[id] = { ...value, status: "unknown" };
+          }
         }
       }
+    } catch { /* An unreadable draft does not prevent reading server history. */ }
+    return result;
+  };
+  let local = readLocal(storageKey);
+  // A first POST may have created the relationship before its response was lost.
+  // Only bring over this account's outstanding create, never another relationship.
+  let temporarySnapshot: string | null = null;
+  if (activeRelationshipId && !local.drafts[ownDraftKey(null)]?.input && canWrite()) {
+    const temporary = readLocal(temporaryKey);
+    const first = Object.values(temporary.pending).find(p => p.kind === "send" && !p.discussionId && p.path === "");
+    if (first && !Object.values(local.pending).some(p => !p.discussionId || p.key === first.key)) {
+      local.pending[first.key] = first;
+      local.drafts[ownDraftKey(null)] = temporary.drafts[ownDraftKey(null)] ?? {};
+      try { temporarySnapshot = storage?.getItem(temporaryKey) ?? null; } catch { /* Keep both copies. */ }
     }
-  } catch { /* An unreadable draft does not prevent reading server history. */ }
+  }
   let materials = options.materials ?? {};
   const returning = options.returningDiscussion;
   const resume = returning && returning.id === options.initialDiscussionId &&
@@ -107,22 +127,33 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
   const listeners = new Set<() => void>();
   const controllers = new Map<string, AbortController>();
   const flights = new Map<string, Promise<PreparationView | null>>();
+  // Only IDs, and only for the lifetime of an outstanding catalog read.
+  let detailReads: Set<string> | undefined;
   let disposed = false, loadedOnce = false, epoch = 0, readEpoch = 0, selectedEpoch = 0;
   let poll: ReturnType<typeof setTimeout> | undefined;
+  let storageError = false;
   const persist = () => {
-    if (disposed || state.loggedOut || !storage || !canWrite()) return;
+    if (disposed || state.loggedOut || !sameSession()) return;
+    storageError = true;
+    if (!storage || !canWrite()) return;
     try {
       const snapshot = JSON.stringify({ ...local, writer });
       storage.setItem(storageKey, snapshot);
       // Recheck if another renderer revoked the writer during this write.
       if (storage.getItem(writerKey) !== writer && storage.getItem(storageKey) === snapshot) {
         storage.removeItem(storageKey);
+        return;
+      }
+      storageError = false;
+      if (temporarySnapshot && canWrite() && storage.getItem(temporaryKey) === temporarySnapshot) {
+        storage.removeItem(temporaryKey);
+        temporarySnapshot = null;
       }
     } catch { /* Server saves remain authoritative. */ }
   };
   const publish = (patch: Partial<PreviewSnapshot> = {}) => {
     if (disposed) return;
-    state = { ...state, ...patch, drafts: local.drafts };
+    state = { ...state, ...patch, storageError, drafts: local.drafts };
     listeners.forEach(listener => listener());
   };
   const setOperation = (key: string, patch: Partial<PreviewOperation>) => {
@@ -132,18 +163,11 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
   const adoptCreatedRelationship = (view: PreparationView) => {
     if (disposed || generation !== sessionGeneration() || activeRelationshipId || !view.relationshipId) return;
     activeRelationshipId = view.relationshipId;
-    const priorKey = storageKey;
-    storageKey = `${FORMAL_NOTEBOOK_DRAFT_NAMESPACE}:${encodeURIComponent(options.accountId)}:${encodeURIComponent(activeRelationshipId)}`;
-    if (!canWrite()) return;
-    // A first send may establish the relationship. Move only temporary UI state;
-    // the discussion itself is still read again from the formal API on remount.
-    try {
-      const saved = JSON.parse(storage?.getItem(storageKey) ?? "null") as LocalState | null;
-      if (saved?.schema === 1 && (saved.writer === undefined || saved.writer === writer) && saved.drafts && saved.pending && saved.editVersions) {
-        local = { schema: 1, drafts: { ...saved.drafts, ...local.drafts }, pending: { ...saved.pending, ...local.pending }, editVersions: { ...saved.editVersions, ...local.editVersions } };
-      }
-      persist(); if (canWrite()) storage?.removeItem(priorKey);
-    } catch { persist(); }
+    storageKey = accountPrefix + encodeURIComponent(activeRelationshipId);
+    const saved = readLocal(storageKey);
+    local = { schema: 1, drafts: { ...saved.drafts, ...local.drafts }, pending: { ...saved.pending, ...local.pending }, editVersions: { ...saved.editVersions, ...local.editVersions } };
+    try { temporarySnapshot = storage?.getItem(temporaryKey) ?? null; } catch { /* Keep the original until storage works. */ }
+    persist();
   };
   const sourcesFor = () => {
     const all = new Map<string, PreparationSource>();
@@ -196,7 +220,7 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
     if (state.deletedIds.includes(view.id)) throw new PreviewError("unavailable", "这段讨论已经删除。");
   };
   const accept = (view: PreparationView) => {
-    assertView(view);
+    assertActive(); assertView(view);
     adoptCreatedRelationship(view);
     const prior = state.discussions.find(v => v.id === view.id);
     if (prior && prior.version > view.version) return prior;
@@ -207,6 +231,8 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
   };
   const assertActive = () => {
     if (disposed || state.loggedOut) throw new PreviewError("unavailable", "登录状态已变化，请重新进入准备页。");
+    // Preserve the authorization error contract without using the replacement session's credentials.
+    if (!sameSession()) throw new PreparationRequestError("登录状态已变化，请重新进入准备页。", 401, "unauthorized");
   };
   const clearAccount = (erase = true) => {
     epoch++; readEpoch++; selectedEpoch++; clearTimeout(poll);
@@ -220,27 +246,19 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
   const handleAuth = (error: unknown) => {
     if (!(error instanceof PreparationRequestError) || error.status !== 401) return;
     if (disposed || state.loggedOut || generation !== sessionGeneration()) return;
-    // The shell callback clears every draft for this account. A stale
-    // discussion read may only discard its own in-memory copy.
-    if (pendingLogoutReceipt() || login !== loginFence()) {
-      clearAccount(false);
-      recheckThisDocument();
-      return;
-    }
-    let replaced = false;
-    try { replaced = !!storage && storage.getItem(writerKey) !== writer; }
-    catch {
-      clearAccount();
-      recheckThisDocument();
-      return;
-    }
-    clearAccount();
-    if (!replaced) options.onUnauthorized?.();
+    // A passive 401 hides private UI immediately. Only a confirmed, fenced
+    // logout receipt from the account menu revokes the account's stored drafts.
+    clearAccount(false);
+    if (pendingLogoutReceipt() || login !== loginFence() || storage && !canWrite()) recheckThisDocument();
+    else options.onUnauthorized?.();
   };
   const handleInaccessible = (error: unknown, id?: string | null) => {
     handleAuth(error);
     if (!(error instanceof PreparationRequestError) || ![403, 404].includes(error.status ?? 0)) return;
-    publish({ discussions: id ? state.discussions.filter(view => view.id !== id) : [], error: errorMessage(error) });
+    // Invalidate the revoked projection, but never replace another open
+    // discussion with a late operation's error screen.
+    publish({ discussions: id ? state.discussions.filter(view => view.id !== id) : [],
+      error: id && state.currentDiscussionId !== id ? state.error : errorMessage(error) });
     // Drop old full-text material projections as well as the inaccessible view.
     materials = { ...materials, records: [], clues: [] }; catalog = []; rebuildMaterials();
   };
@@ -249,9 +267,9 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
     if (pending.discussionId) return;
     pending.discussionId = view.id;
     const fresh = ownDraftKey(null), actual = ownDraftKey(view.id);
+    local.drafts = { ...local.drafts, [actual]: { ...local.drafts[fresh], ...local.drafts[actual] } };
+    delete local.drafts[fresh];
     if (selectedEpoch === selection && state.currentDiscussionId === null) {
-      local.drafts = { ...local.drafts, [actual]: { ...local.drafts[fresh], ...local.drafts[actual] } };
-      delete local.drafts[fresh];
       publish({ currentDiscussionId: view.id });
     }
     persist();
@@ -259,7 +277,7 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
   const markReadGeneration = (view: PreparationView) => {
     const owned = Object.values(state.operations).reverse().find(op => op.discussionId === view.id && op.kind === "send");
     if (owned) {
-      if (!controllers.has(owned.key) && !local.pending[owned.key]) setOperation(owned.key, {
+      if (!owned.rejected && !controllers.has(owned.key) && !local.pending[owned.key]) setOperation(owned.key, {
         status: view.generationStatus === "running" ? "running" : view.generationStatus === "failed" ? "failed" : "succeeded",
         message: view.generationMessage
       });
@@ -279,7 +297,7 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
         try {
           const { view } = await request<{ view: PreparationView }>(`/${encodeURIComponent(id)}`);
           if (disposed || epoch !== runEpoch) return;
-          accept(view); markReadGeneration(view);
+          markReadGeneration(accept(view));
         } catch (error) {
           if (!disposed && epoch === runEpoch) handleInaccessible(error, id);
           throw error;
@@ -298,20 +316,40 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
       currentDiscussionId: state.currentDiscussionId === id ? null : state.currentDiscussionId });
     rebuildMaterials();
   };
-  const readReceipt = async (key: string): Promise<PreparationView | null> => {
+  // A stalled recovery GET must not own the controls forever. Timing out a
+  // read says nothing about delivery and never replays the original write.
+  const readForRecovery = async <T,>(path: string) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12_000);
+    try { return await request<T>(path, { signal: controller.signal }); }
+    catch (error) {
+      if (controller.signal.aborted) throw new PreviewError("read_failed", "查询超时，结果还没确认。请稍后再查。");
+      throw error;
+    } finally { clearTimeout(timeout); }
+  };
+  const queryReceipt = async (key: string): Promise<PreparationView | null> => {
     assertActive();
     const token = epoch, selection = selectedEpoch, pending = local.pending[key];
     if (!pending) {
       const op = state.operations[key];
-      if (!op?.discussionId) return null;
-      const { view } = await request<{ view: PreparationView }>(`/${encodeURIComponent(op.discussionId)}`);
+      if (!op?.discussionId || op.rejected) throw new PreviewError("unavailable", "没有可查询的操作。", key);
+      const { view } = await readForRecovery<{ view: PreparationView }>(`/${encodeURIComponent(op.discussionId)}`)
+        .catch(error => { handleAuth(error); throw error; });
       if (epoch !== token || disposed) return null;
-      accept(view); markReadGeneration(view); return view;
+      assertActive();
+      if (view.id !== op.discussionId) throw new PreviewError("unavailable", "未能核对原讨论。", key);
+      const latest = accept(view); markReadGeneration(latest); return latest;
     }
     let receipt: Receipt;
-    try { receipt = await request<Receipt>(`?operationKey=${encodeURIComponent(key)}`); }
+    try { receipt = await readForRecovery<Receipt>(`?operationKey=${encodeURIComponent(key)}`); }
     catch (error) { handleAuth(error); throw error; }
     if (epoch !== token || disposed) return null;
+    assertActive();
+    if (local.pending[key] !== pending) return pending.discussionId ? adapter.getDiscussion(pending.discussionId) : null;
+    if (typeof receipt?.found !== "boolean" || receipt.found && (pending.discussionId && receipt.id !== pending.discussionId
+      || !receipt.deleted && receipt.view?.id !== receipt.id)) {
+      throw new PreviewError("unknown_result", "没有收到完整的保存结果，请重新查询。", key);
+    }
     pending.reconciled = true;
     if (!receipt.found) {
       // A retry may now replay this exact request/key. It never invents a new key.
@@ -321,31 +359,51 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
     if (receipt.deleted) {
       forgetPending(key); deleteLocal(receipt.id); setOperation(key, { discussionId: receipt.id, status: "succeeded", reconciled: true }); return null;
     }
-    assertView(receipt.view); bindDiscussion(pending, receipt.view, selection); accept(receipt.view);
+    assertView(receipt.view); bindDiscussion(pending, receipt.view, selection);
+    const latest = accept(receipt.view);
     const isEmptyCreateWindow = pending.kind === "send" && pending.path === "" && receipt.view.messages.length === 0;
     if (!isEmptyCreateWindow) forgetPending(key); else { pending.status = "unknown"; persist(); }
     setOperation(key, { discussionId: receipt.id, reconciled: true,
       status: isEmptyCreateWindow ? "unknown" : receipt.view.generationStatus === "running" && pending.kind === "send" ? "running"
         : receipt.view.generationStatus === "failed" && pending.kind === "send" ? "failed" : "succeeded",
       message: isEmptyCreateWindow ? "讨论已建立，第一句话的保存结果仍需核对。请用原请求继续。" : receipt.view.generationMessage });
-    return receipt.view;
+    return latest;
   };
-  const execute = (pending: Pending): Promise<PreparationView | null> => {
+  const queries = new Map<string, Promise<PreparationView | null>>();
+  const readReceipt = (key: string) => {
+    const existing = queries.get(key);
+    if (existing) return existing;
+    const query = queryReceipt(key).catch(error => {
+      if (local.pending[key] && sameSession()) setOperation(key, { message: "暂时查不到保存结果，请稍后重新查询。" });
+      throw error;
+    }).finally(() => queries.delete(key));
+    queries.set(key, query);
+    return query;
+  };
+  const execute = (pending: Pending, submitted?: PreviewDraft): Promise<PreparationView | null> => {
     const existing = flights.get(pending.key); if (existing) return existing;
     assertActive();
     const runEpoch = epoch, selection = selectedEpoch, controller = new AbortController();
     controllers.set(pending.key, controller);
-    pending.status = "running"; pending.attempts++; local.pending[pending.key] = pending; persist();
+    pending.status = "running"; pending.attempts++; local.pending[pending.key] = pending;
+    // Transfer one immutable draft revision and the request together, before
+    // yielding. A late response never writes to the current composer.
+    if (submitted && submitted === adapter.readDraft(pending.discussionId)) {
+      const key = ownDraftKey(pending.discussionId);
+      local.drafts = { ...local.drafts, [key]: { ...submitted, input: "", feedback: false, inputSelection: [0, 0] } };
+    }
+    persist();
     publish({ error: null, operations: { ...state.operations, [pending.key]: operation(pending) } });
     const flight = (async () => {
       try {
         const result = await request<{ view?: PreparationView; deleted?: boolean }>(pending.path,
           { method: pending.method, body: JSON.stringify(pending.body), signal: controller.signal });
         if (disposed || epoch !== runEpoch) throw new PreviewError("cancelled", "页面上下文已变化。", pending.key);
+        assertActive();
         if (pending.kind === "delete" && result.deleted && pending.discussionId) {
           forgetPending(pending.key); deleteLocal(pending.discussionId); setOperation(pending.key, { status: "succeeded" }); return null;
         }
-        if (!result.view) throw new PreparationRequestError("暂时没能读到完整结果。", 200, "response_unknown", true);
+        if (!result?.view || pending.discussionId && pending.discussionId !== result.view.id) throw new PreparationRequestError("暂时没能读到完整结果。", 200, "response_unknown", true);
         assertView(result.view); bindDiscussion(pending, result.view, selection); accept(result.view); forgetPending(pending.key);
         setOperation(pending.key, { discussionId: result.view.id,
           status: pending.kind === "send" && result.view.generationStatus === "failed" ? "failed"
@@ -358,16 +416,22 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
       } catch (error) {
         if (disposed || epoch !== runEpoch) throw new PreviewError("cancelled", "页面上下文已变化。", pending.key);
         handleInaccessible(error, pending.discussionId);
+        if (state.loggedOut || !sameSession()) throw new PreviewError("cancelled", "登录状态已变化。", pending.key);
         if (error instanceof PreviewError) throw error;
         const cancelled = controller.signal.aborted;
         const known = error instanceof PreparationRequestError && !error.uncertain;
-        if (known) forgetPending(pending.key);
+        if (known) {
+          if (pending.kind === "send" && pending.input && !adapter.readDraft(pending.discussionId).input) {
+            adapter.writeDraft(pending.discussionId, { input: pending.input, feedback: pending.body.kind === "feedback" });
+          }
+          forgetPending(pending.key);
+        }
         else { pending.status = cancelled ? "cancelled" : "unknown"; local.pending[pending.key] = pending; persist(); }
-        setOperation(pending.key, { status: known ? "failed" : cancelled ? "cancelled" : "unknown", message: errorMessage(error) });
+        setOperation(pending.key, { rejected: known, status: known ? "failed" : cancelled ? "cancelled" : "unknown", message: errorMessage(error) });
         throw new PreviewError(cancelled ? "cancelled" : error instanceof PreparationRequestError && error.versionConflict ? "conflict"
           : known ? "write_failed" : "unknown_result", errorMessage(error), pending.key);
-      } finally { controllers.delete(pending.key); flights.delete(pending.key); }
-    })();
+      }
+    })().finally(() => { controllers.delete(pending.key); flights.delete(pending.key); });
     flights.set(pending.key, flight); return flight;
   };
   const pendingFor = (id: string | null) => Object.values(local.pending).find(p => p.discussionId === id);
@@ -396,12 +460,16 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     async load() {
       assertActive(); const token = ++readEpoch, runEpoch = epoch;
+      const newer = new Set<string>();
+      detailReads = newer;
+      const initialSelection = selectedEpoch;
       const resuming = Boolean(state.sourceRefresh && state.currentDiscussionId === resume?.id);
       let readingReceipts = false;
       publish({ loading: !resuming, sourceRefresh: resuming ? "reading" : undefined, sourceRefreshError: undefined, error: null });
       try {
         const next = await request<PreparationCatalog>();
         if (disposed || token !== readEpoch || runEpoch !== epoch) return state;
+        assertActive();
         if (activeRelationshipId && next.preparations.some(view => view.relationshipId !== activeRelationshipId)) {
           // The previous read point is no longer authorized in this session.
           publish({ discussions: [], availableSources: [], clues: [], sourceRefresh: undefined });
@@ -409,103 +477,161 @@ export function createFormalNotebookAdapter(options: FormalNotebookOptions): For
         }
         if (next.preparations[0]) adoptCreatedRelationship(next.preparations[0]);
         catalog = next.availableSources;
-        const ids = new Set(next.preparations.map(v => v.id));
+        // A newer detail GET owns its row, including its in-flight, failed
+        // and revoked states. Keep the rest of the history from the catalog.
+        const rows = next.preparations.filter(v => !state.deletedIds.includes(v.id) && !newer.has(v.id));
+        const ids = new Set([...rows.map(v => v.id), ...newer]);
         for (const key of Object.keys(local.drafts)) if (key.startsWith("discussion:") && !ids.has(key.slice(11))) {
           delete local.drafts[key]; delete local.editVersions[key];
         }
         persist();
-        const defaultDiscussion = !loadedOnce && selectedEpoch === 0 && options.initialDiscussionId === undefined && !pendingFor(null) ? next.preparations[0]?.id ?? null : null;
+        const defaultDiscussion = !loadedOnce && selectedEpoch === 0 && options.initialDiscussionId === undefined && !pendingFor(null) ? rows[0]?.id ?? null : null;
         const requested = state.currentDiscussionId;
         loadedOnce = true;
         const needsDetail = Boolean(requested && !ids.has(requested) && !state.deletedIds.includes(requested));
         // Editing an owned note can finish while the return read is in flight.
         // On equal versions the fresh access projection still wins (revoked
         // citations need not change a discussion's edit version).
-        const discussions = next.preparations.map(view => {
+        const discussions = rows.map(view => {
           const saved = adapter.getDiscussion(view.id);
           return saved && saved.version > view.version ? saved : view;
         });
-        publish({ discussions, loading: needsDetail, sourceRefresh: undefined,
+        if (newer.size) {
+          discussions.push(...state.discussions.filter(view => newer.has(view.id)));
+          discussions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id));
+        }
+        if (requested && newer.has(requested)) publish({ discussions });
+        else publish({ discussions, loading: needsDetail, sourceRefresh: undefined,
           currentDiscussionId: requested && ids.has(requested) ? requested : defaultDiscussion });
         rebuildMaterials(); discussions.forEach(markReadGeneration); schedulePoll();
         if (requested && needsDetail) await adapter.openDiscussion(requested);
         // The saved key is queried before a caller can repeat an uncertain write.
         readingReceipts = true;
-        for (const pending of Object.values(local.pending)) await readReceipt(pending.key);
+        for (const pending of Object.values(local.pending)) {
+          if (controllers.has(pending.key)) continue;
+          try { await readReceipt(pending.key); }
+          catch (error) {
+            // Receipt transport failure is local to the pending send. Do not
+            // cover the whole notebook or lock a different discussion.
+            if (state.loggedOut || pending.kind !== "send" || error instanceof PreparationRequestError && [401, 403].includes(error.status ?? 0)) throw error;
+          }
+        }
         return state;
       } catch (error) {
         if (!disposed && token === readEpoch && runEpoch === epoch) {
           handleInaccessible(error);
+          // Account/relationship rejection still takes precedence. A stale
+          // transport error must not cover a later selection with a retry.
+          const changedToDraft = resuming && initialSelection !== selectedEpoch && !state.currentDiscussionId;
+          if (!readingReceipts && (changedToDraft || state.currentDiscussionId && newer.has(state.currentDiscussionId))) throw error;
           if (resuming && resume && adapter.getDiscussion(resume.id) && state.currentDiscussionId === resume.id && state.sourceRefresh) {
             publish({ loading: false, sourceRefresh: "error", sourceRefreshError: errorMessage(error) });
           } else publish({ loading: false, sourceRefresh: undefined, error: readingReceipts ? errorMessage(error) : discussionReadError(error) });
         }
         throw error;
+      } finally {
+        if (detailReads === newer) detailReads = undefined;
       }
     },
     getDiscussion: id => state.discussions.find(view => view.id === id) ?? null,
-    setCurrentDiscussion(id) { selectedEpoch++; publish({ currentDiscussionId: id, sourceRefresh: undefined, sourceRefreshError: undefined, error: null }); rebuildMaterials(); },
+    setCurrentDiscussion(id) {
+      selectedEpoch++;
+      publish({ currentDiscussionId: id, loading: !loadedOnce && state.loading, sourceRefresh: undefined, sourceRefreshError: undefined, error: null });
+      rebuildMaterials();
+    },
     async openDiscussion(id) {
       assertActive(); const selection = ++selectedEpoch, token = epoch;
+      detailReads?.add(id);
       publish({ currentDiscussionId: id, loading: true, sourceRefresh: undefined, sourceRefreshError: undefined, error: null });
       try {
         const { view } = await request<{ view: PreparationView }>(`/${encodeURIComponent(id)}`);
-        if (disposed || token !== epoch) throw new PreviewError("cancelled", "页面上下文已变化。");
-        accept(view); markReadGeneration(view);
-        if (selection === selectedEpoch) publish({ loading: false }); return view;
-      } catch (error) { handleInaccessible(error, id); if (selection === selectedEpoch) publish({ loading: false, error: discussionReadError(error) }); throw error; }
+        // A late GET must not replace the grant projection of a newer visit,
+        // even for the same ID and edit version (A → B → A).
+        if (disposed || token !== epoch || selection !== selectedEpoch) throw new PreviewError("cancelled", "页面上下文已变化。");
+        if (view.id !== id) throw new PreviewError("unavailable", "暂时打不开这段讨论。");
+        markReadGeneration(accept(view));
+        if (selection === selectedEpoch) publish({ loading: false });
+        return view;
+      } catch (error) {
+        if (disposed || token !== epoch) throw error;
+        if (selection !== selectedEpoch) {
+          handleAuth(error);
+        } else {
+          handleInaccessible(error, id);
+          if (selection === selectedEpoch) publish({ loading: false, error: discussionReadError(error) });
+        }
+        throw error;
+      }
     },
     updateMaterials(next) { materials = { ...materials, ...next }; rebuildMaterials(); },
     updateContext(context) { publish(context); rebuildMaterials(); },
-    async resumeEditingAfterReview(id, itemId) {
+    async reviewEdit(id, itemId) {
       assertActive();
       const pending = pendingFor(id);
       if (pending) throw new PreviewError("unknown_result", "请先核对上一次操作的保存结果，再继续编辑。", pending.key);
-      const before = adapter.readDraft(id), reviewed = adapter.getDiscussion(id)?.items.find(item => item.id === itemId);
-      if (before.editingId !== itemId || !reviewed) throw new PreviewError("unavailable", "这条编辑已不在当前讨论中，请重新打开它。");
+      const before = adapter.readDraft(id), selection = selectedEpoch;
+      if (before.editingId !== itemId) throw new PreviewError("unavailable", "这条编辑已不在当前讨论中，请重新打开它。");
       const token = epoch;
       let view: PreparationView;
-      try { ({ view } = await request<{ view: PreparationView }>(`/${encodeURIComponent(id)}`)); }
-      catch (error) { handleInaccessible(error, id); throw error; }
-      if (disposed || epoch !== token) throw new PreviewError("cancelled", "页面上下文已变化。");
-      assertView(view); const latest = view.items.find(item => item.id === itemId);
-      accept(view);
+      try { ({ view } = await readForRecovery<{ view: PreparationView }>(`/${encodeURIComponent(id)}`)); }
+      catch (error) {
+        if (selection === selectedEpoch) handleInaccessible(error, id);
+        else handleAuth(error);
+        throw error;
+      }
+      assertActive();
+      if (epoch !== token || selection !== selectedEpoch || view.id !== id || adapter.readDraft(id).editingId !== itemId) {
+        throw new PreviewError("cancelled", "你已切换编辑位置，原草稿没有更改。");
+      }
+      const current = accept(view), latest = current.items.find(item => item.id === itemId);
       if (!latest || latest.status === "removed" || latest.status === "suggested" && latest.sources.some(source => !source.valid)) {
         throw new PreviewError("unavailable", "这条准备已移除或不再可编辑，未保存的文字仍留在编辑草稿中。");
       }
-      if (adapter.readDraft(id).editingId !== itemId) throw new PreviewError("cancelled", "你已切换编辑位置，原草稿没有更改。");
-      if (latest.text !== reviewed.text) throw new PreviewError("conflict", "服务端文字刚有变化，已为你重新读取。请核对这份最新内容后再继续，草稿仍在。");
+      if (current.version <= (local.editVersions[ownDraftKey(id)] ?? -1)) {
+        throw new PreviewError("read_failed", "暂时还没读到更新后的版本。");
+      }
+      return current;
+    },
+    async resumeEditingAfterReview(id, itemId) {
+      const reviewed = adapter.getDiscussion(id)?.items.find(item => item.id === itemId);
+      const view = await adapter.reviewEdit!(id, itemId);
+      if (view.items.find(item => item.id === itemId)?.text !== reviewed?.text) {
+        throw new PreviewError("conflict", "保存的文字又有变化，请再核对一次。你的编辑仍在。");
+      }
       local.editVersions[ownDraftKey(id)] = view.version; persist(); publish(); return view;
     },
     async loadRecord(source) {
       assertActive(); if (!source.valid || !source.href || !source.interactionId) return null;
-      const token = epoch;
+      const token = epoch, selection = selectedEpoch;
       const fromPastClues = materials.clues?.some(clue => clue.sources.some(item => item === source)) ?? false;
       const loaded = await options.readRecord?.(source);
       if (disposed || epoch !== token || !loaded || loaded.id !== source.interactionId) return null;
       if (fromPastClues && !materials.clues?.some(clue => clue.sources.some(item => item.valid && item.id === source.id && item.fingerprint === source.fingerprint && item.quote === source.quote))) return null;
       // Never revive a source invalidated while its full record was loading.
       const latest = sourcesFor().find(item => item.id === source.id);
-      if (!fromPastClues && latest && (!latest.valid || latest.fingerprint !== source.fingerprint)) return null;
+      if (!fromPastClues && (selection !== selectedEpoch || !latest?.valid || latest.interactionId !== source.interactionId ||
+        latest.fingerprint !== source.fingerprint || segmentId(latest) !== segmentId(source))) return null;
       materials = { ...materials, records: [...(materials.records ?? []).filter(record => record.id !== loaded.id), loaded] };
       rebuildMaterials(); return fromPastClues ? loaded : state.availableSources.find(record => record.id === loaded.id) ?? null;
     },
     hasPendingOperation: id => !!pendingFor(id),
-    async send(input: PreviewSendInput) {
+    async send(input: PreviewSendInput, submitted?: PreviewDraft) {
       assertActive();
       if (!input.text.trim() || input.text.trim().length > 6000) throw new PreviewError("invalid", "请填写 1—6000 字的内容。");
       const id = input.discussionId ?? null;
       const body = id ? { operationKey: input.operationKey, expectedVersion: input.expectedVersion ?? adapter.getDiscussion(id)?.version ?? 0, text: input.text.trim(), kind: input.kind ?? "message" }
         : { operationKey: input.operationKey, text: input.text.trim(), interactionIds: input.interactionIds ?? [], allowRetained: input.allowRetained ?? false };
-      const recovered = await recoverMatching(id, "send", body);
-      if (recovered.matched) {
-        if (!recovered.view) throw new PreviewError("unavailable", "讨论已删除。");
-        if (recovered.view.generationStatus === "failed") throw new PreviewError("reply_failed", recovered.view.generationMessage || "消息已保存，但本轮回复没有完成。请继续说。");
-        return recovered.view;
+      const pending = pendingFor(id);
+      if (submitted && submitted !== adapter.readDraft(id)) throw new PreviewError("invalid", "输入已更新，请核对后再发送。");
+      if (pending && pending.key !== input.operationKey) {
+        throw new PreviewError("unknown_result", "上一项操作的结果尚未确定，请先核对。", pending.key);
       }
-      await ensureKnown(id, input.operationKey);
-      const result = await execute({ key: input.operationKey, path: id ? `/${encodeURIComponent(id)}/turns` : "", method: "POST", body,
-        discussionId: id, kind: "send", input: input.text.trim(), status: "running", attempts: 0 });
+      if (pending && (pending.kind !== "send" || signature(pending.body) !== signature(body))) {
+        throw new PreviewError("invalid", "重试时不能改变原来的内容。", pending.key);
+      }
+      const result = pending ? await (flights.get(pending.key) ?? adapter.retryOperation(pending.key))
+        : await execute({ key: input.operationKey, path: id ? `/${encodeURIComponent(id)}/turns` : "", method: "POST", body,
+          discussionId: id, kind: "send", input: input.text, status: "running", attempts: 0 }, submitted);
       if (!result) throw new PreviewError("unavailable", "讨论已删除。"); return result;
     },
     async mutate(id: string, input: PreviewMutation) {

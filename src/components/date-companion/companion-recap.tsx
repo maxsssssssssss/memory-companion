@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type {
   DateCompanionMutationState,
@@ -32,6 +32,14 @@ import { formatTimestamp, type TranscriptChapterPresentation } from "./companion
 import { BookRecap, bookItemCopy, bookMeetingTitle, bookRetentionReason, type BookItem } from "./book-recap";
 import { BookMemory, BookPanelsProvider } from "./book-panels";
 import styles from "./date-companion.module.css";
+import { rememberRetentionSettings } from "./people-settings-path";
+
+// Restore only this browser entry, account generation, relationship and meeting.
+// Neither the reviewed material nor a grant is retained across a settings visit.
+let settingsOrigin: { key: string; scope: string; interaction: string } | undefined;
+function currentEntryKey() {
+  return (window as Window & {navigation?:{currentEntry?:{key:string}}}).navigation?.currentEntry?.key;
+}
 
 export type CompanionParticipantMutation = DcSpeakerReviewMutation;
 
@@ -44,9 +52,14 @@ export type CompanionRecapItemMutation = {
 
 type CompanionRecapProps = {
   relationshipName?: string;
+  accountId?: string;
+  relationshipId?: string;
+  onReread?: () => Promise<void>;
   chapters?: TranscriptChapterPresentation[];
   initialSegmentId?: string | null;
   bookHomeHref?: string;
+  archiveHref?: string;
+  readingScope?: string;
   onReturnToSourceOrigin?: () => void;
   interaction: InteractionVM | null;
   items: RecapItemVM[];
@@ -214,10 +227,13 @@ function automaticDisposition(
 }
 
 export function CompanionRecap({
+  accountId, relationshipId, onReread,
   relationshipName,
   chapters,
   initialSegmentId,
   bookHomeHref,
+  archiveHref,
+  readingScope,
   onReturnToSourceOrigin,
   interaction,
   items,
@@ -242,11 +258,23 @@ export function CompanionRecap({
   const [editingText, setEditingText] = useState("");
   const [rememberVoiceGroupId, setRememberVoiceGroupId] = useState<string | null>(null);
 
+  const [viewedBatch,setViewedBatch] = useState<string>();
+  const [returnToMemory] = useState(() => typeof window !== "undefined" && !!settingsOrigin &&
+    settingsOrigin.scope === readingScope && settingsOrigin.interaction === interaction?.relationshipInteractionId &&
+    settingsOrigin.key === currentEntryKey());
+  useEffect(() => {
+    if (returnToMemory) {
+      settingsOrigin = undefined;
+      void onMemoryRefresh?.();
+    }
+  }, [returnToMemory]);
   const [longTermDraftId, setLongTermDraftId] = useState<string | null>(null);
   const includeLongTerm = Boolean(interaction && longTermDraftId === interaction.id);
   const [localOperation, setLocalOperation] = useState<"finalize" | "sync" | "refresh" | "participants" | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localErrorOperation, setLocalErrorOperation] = useState<"finalize" | "sync" | "refresh" | "participants" | null>(null);
+  const [rechecking,setRechecking] = useState(false);
+  const [comparison,setComparison] = useState<string>();
   const [subjectSuggestionState, setSubjectSuggestionState] = useState<SubjectSuggestionState>({ status: "idle" });
   const subjectRequest = useRef<AbortController | null>(null);
 
@@ -304,9 +332,11 @@ export function CompanionRecap({
     setEditingText("");
     setRememberVoiceGroupId(null);
     setLongTermDraftId(null);
+    setViewedBatch(undefined);
     setSubjectSuggestionState({ status: "idle" });
     setLocalError(null);
     setLocalErrorOperation(null);
+    setComparison(undefined);
   }, [interaction?.id]);
 
   const editable = Boolean(onFinalize);
@@ -372,7 +402,7 @@ export function CompanionRecap({
     } satisfies CompanionRecapItemMutation;
   }), [confirmed, editedTexts, manuallyExcludedIds, roleForSource, validItems]);
   const keptCount = finalizeItems.filter((item) => item.disposition === "kept").length;
-  const saving = mutationState.status === "saving" || memoryMutationState.status === "saving" || localOperation !== null;
+  const saving = rechecking || mutationState.status === "saving" || memoryMutationState.status === "saving" || localOperation !== null;
   const mutationError = mutationState.status === "error"
     ? mutationState.message
     : memoryMutationState.status === "error"
@@ -383,10 +413,42 @@ export function CompanionRecap({
     : memoryMutationState.status === "error" && memoryMutationState.operation === "sync"
       ? memoryMutationState.message
       : null;
-  const pageError = memorySyncError
+  const participantError = localErrorOperation === "participants" ? localError : null;
+  const pageError = participantError ? null : memorySyncError
     ? mutationState.status === "error" ? mutationState.message : null
     : localError || mutationError;
-  const canFinalize = Boolean(onFinalize) && !confirmed && keptCount > 0 && !saving;
+  const canFinalize = Boolean(onFinalize) && !confirmed && keptCount > 0 && !saving && !participantError;
+  async function reread(operation: "participants" | "finalize" | "sync") {
+    if (!onReread || saving || operationLock.current) return;
+    operationLock.current = true;
+    setRechecking(true);
+    try {
+      const choices = operation === "participants" ? Object.values(segmentEdits?.groups ?? {}).flatMap(rows =>
+        rows.map(row => {
+          const line = segmentSources.get(row.sourceSegmentId);
+          return line && line.contentDigest === row.contentDigest ?
+            formatTimestamp(line.startSeconds) + " " + (row.role === "self" ? "我" : "Ta") : "";
+        }).filter(Boolean)).join("、") : "";
+      await onReread();
+      setLocalError(null);
+      setLocalErrorOperation(null);
+      setViewedBatch(undefined);
+      setLongTermDraftId(null);
+      setSubjectSuggestionState({status:"idle"});
+      if (operation === "participants") {
+        setRoleEdits(null);
+        setSegmentEdits(null);
+        setComparison("已重新读取，当前显示已保存的身份。上次本机选择为" + (choices || "暂不确定") + "。如要修改，请重新核对。");
+      }
+      if (operation === "sync") await onMemoryRefresh?.();
+    } catch {
+      setLocalError("未读到最新结果，现有选择仍在。请检查网络后再试。");
+      setLocalErrorOperation(operation);
+    } finally {
+      operationLock.current = false;
+      setRechecking(false);
+    }
+  }
   const enrollmentEligibleGroups = useMemo(() => speakers.flatMap((speaker) => {
     const participant = participants.find((candidate) => candidate.speakerId === speaker.id);
     return roles[speaker.id] === "companion"
@@ -434,7 +496,7 @@ export function CompanionRecap({
       && automaticDisposition(item, knownRole) === "kept")
     .map(item => item.id) : [];
   const subjectEditable = Boolean(
-    longTermReady && (confirmed
+    longTermReady && interaction?.sourceState !== "explicitly_deleted" && (confirmed
       ? keptCount > 0 && (memoryStatus === "not_queued" || relationshipReconfirmationRequired)
       : previewItemIds.length > 0)
   );
@@ -456,11 +518,12 @@ export function CompanionRecap({
     assignments: participantAssignments.filter(a => confirmedSpeakers.has(a.speakerId))
   } satisfies DcSubjectDraftPreview) : null;
   const subjectScope = JSON.stringify([subjectInteractionId, subjectInteractionVersion, subjectMappingVersion,
-    mapping?.selfPersonId, mapping?.companionPersonId, confirmed, previewKey]);
+    mapping?.selfPersonId, mapping?.companionPersonId, readyMemoryBridge?.setting.version, confirmed, previewKey, readingScope]);
   const requestSubjectPreview = useCallback(() => {
     if (!subjectEditable || !subjectInteractionId || subjectMappingVersion === undefined || subjectRequest.current) return;
     const controller = new AbortController();
     subjectRequest.current = controller;
+    setViewedBatch(undefined);
     setSubjectSuggestionState({ status: "loading", scope: subjectScope });
     void loadDateCompanionSubjectSuggestions({
       interactionId: subjectInteractionId,
@@ -501,7 +564,12 @@ export function CompanionRecap({
     setSubjectSuggestionState({ status: "idle" });
     // Only an opted-in draft follows changes to the selected material. A saved
     // recap starts this same loader exclusively from its explicit preview button.
-    if (previewKey) requestSubjectPreview();
+    if (previewKey || includeLongTerm && subjectSuggestionState.status === "error") {
+      // A failed preview cleared the checkbox. A later edit must not silently
+      // start a fresh attempt on the user's behalf.
+      if (subjectSuggestionState.status === "error") setLongTermDraftId(null);
+      else requestSubjectPreview();
+    }
     return cancelSubjectRequest;
   }, [previewKey, requestSubjectPreview, cancelSubjectRequest]);
   const currentSubjectState = subjectEditable && subjectSuggestionState.status !== "idle"
@@ -533,10 +601,28 @@ export function CompanionRecap({
     if (mutation.disposition !== "kept") return [];
     return validItems.find((candidate) => candidate.id === mutation.id)?.sources.map((source) => source.id) ?? [];
   })), [finalizeItems, validItems]);
+  // One original passage can support several retained items. The server
+  // confirms one selection per snapshot but groups the proposal by passage.
+  const proposals = subjectSuggestionBatch?.suggestions ?? [];
+  const proposedIds = proposals.flatMap(row => row.evidenceSnapshotIds);
+  const assigned = proposals.filter(row => row.proposedSubject !== "unknown").length;
+  const unassigned = proposals.length - assigned;
   const automaticSubjectsComplete = Boolean(
-    subjectSuggestionBatch
+    subjectSuggestionBatch && keptEvidenceSnapshotIds.size > 0
+    && proposedIds.length === keptEvidenceSnapshotIds.size
+    && suggestedSubjectByEvidenceId.size === keptEvidenceSnapshotIds.size
+    && proposals.every(row => row.evidenceSnapshotIds.length > 0)
     && memoryAdmissionSelections.length === keptEvidenceSnapshotIds.size
+    && (!relationshipReconfirmationRequired || assigned > 0)
   );
+  const batchKey = subjectSuggestionBatch && JSON.stringify([subjectScope,subjectSuggestionBatch.confirmationFingerprint]);
+  const previewFailed = currentSubjectState?.status === "error";
+  const meeting = [interaction?.recordingDate, relationshipName?.trim() || "Ta"].filter(Boolean).join(" · ");
+  const grantSummary = subjectSuggestionBatch && automaticSubjectsComplete
+    ? <><strong>{meeting} · 保留的 {keptCount} 条复盘内容</strong>
+        <small>共 {proposals.length} 段原话，{assigned > 0 && `确认其中 ${assigned} 段的归属。`}{unassigned > 0 &&
+          `${assigned ? "另 " : ""}${unassigned} 段按「暂不确定」提交，不关联人物。`}本场保留内容都会参与长期记忆筛选。</small></>
+    : null;
   const subjectSuggestionConfirmation = subjectSuggestionBatch ? {
     batchId: subjectSuggestionBatch.batchId,
     evidenceDigest: subjectSuggestionBatch.evidenceDigest,
@@ -559,7 +645,7 @@ export function CompanionRecap({
         ].join(":")
       }
     : undefined;
-  const memoryAdmission = longTermReady && mapping && subjectSuggestionConfirmation && automaticSubjectsComplete
+  const memoryAdmission = longTermReady && mapping && batchKey && viewedBatch === batchKey && subjectSuggestionConfirmation && automaticSubjectsComplete
     ? {
         mappingVersion: mapping.version,
         subjectSuggestionConfirmation,
@@ -578,13 +664,20 @@ export function CompanionRecap({
     if (saving || operationLock.current) return;
     operationLock.current = true;
     setLocalOperation(operation);
+    if (operation === "participants") setComparison(undefined);
     setLocalError(null);
     setLocalErrorOperation(null);
     try {
       await action();
     } catch (error) {
-      setLocalError(error instanceof Error && error.message.trim() ? error.message : "暂时没有保存成功，请稍后再试。");
+      const message = error instanceof Error && /[\u3400-\u9fff]/.test(error.message) ? error.message : "尚未确认保存结果，请重新读取。";
+      setLocalError(message);
       setLocalErrorOperation(operation);
+      if ((operation === "sync" || operation === "finalize") && /变化|别处|无法访问|不符合|已失效/.test(message)) {
+        setSubjectSuggestionState({status:"idle"});
+        setViewedBatch(undefined);
+        setLongTermDraftId(null);
+      }
     } finally {
       operationLock.current = false;
       setLocalOperation(null);
@@ -607,7 +700,7 @@ export function CompanionRecap({
     setEditingText(editedTexts[item.id] ?? (item.displayedText || item.proposedText));
   }
   function applyEdit() {
-    if (!editingItemId || !editingText.trim() || !editable || confirmed || saving) return;
+    if (!editingItemId || !editingText.trim() || editingText.trim().length > 10_000 || !editable || confirmed || saving) return;
     setEditedTexts((current) => ({ ...current, [editingItemId]: editingText.trim() }));
     setEditingItemId(null);
   }
@@ -623,14 +716,18 @@ export function CompanionRecap({
     });
     if (editingItemId === item.id) setEditingItemId(null);
   }
-  function finalize() {
+  function finalize(onlyThisTime = false) {
     if (!onFinalize || !canFinalize) return;
-    void runMutation("finalize", () => includeLongTerm && memoryAdmission
+    if (onlyThisTime || !memoryAdmission) {
+      cancelSubjectRequest();
+      setLongTermDraftId(null);
+    }
+    void runMutation("finalize", () => !onlyThisTime && includeLongTerm && memoryAdmission
       ? onFinalize(participantAssignments, finalizeItems, voiceEnrollmentIntents, memoryAdmission)
       : onFinalize(participantAssignments, finalizeItems, voiceEnrollmentIntents));
   }
 
-  const participantReviewPanel = (
+  const participantReviewPanel = () => (
     <details
       className={`${styles.contentPanel} ${styles.participantPanel}`}
       data-panel-state={confirmed ? "confirmed" : editable ? "current" : "readonly"}
@@ -690,10 +787,16 @@ export function CompanionRecap({
                     {!reviewed && <ul className={styles.participantSamples} data-speaker-samples="">
                       {speaker.samples.map((sample) => <li key={sample}>“{sample}”</li>)}
                     </ul>}
-                    {!reviewed && sources.length > 0 && groupLines.length > 1 && <details>
-                      <summary>查看本组全部 {groupLines.length} 段转写</summary>
-                      <ol>{groupLines.map(line => <li key={line.id}><time>{formatTimestamp(line.startSeconds)}</time>　{line.text}</li>)}</ol>
-                    </details>}
+                    {!reviewed && groupLines.length > 1 && <SpeakerLines lines={groupLines}/>}
+                    {!confirmed && editable && (sources.length > 0 || groupLines.length > 0) && (
+                      <small data-review-range="">
+                        {!sources.length
+                          ? `本组共 ${groupLines.length} 段，本次复盘未引用。可在完整文字稿中查看。`
+                          : groupLines.length && sources.every(source => groupLines.some(line => line.id === source.segmentIds[0]))
+                          ? `本组共 ${groupLines.length} 段，其中 ${sources.length} 段用于本次复盘，可在这里逐段核对。${groupLines.length > sources.length ? "其余内容请看完整文字稿。" : ""}`
+                          : `本机没有完整转写。本次复盘引用的 ${sources.length} 段原话可逐段核对。`}
+                      </small>
+                    )}
                     {reviewed ? (
                       <div className={styles.segmentReview}>
                         <b>逐段核对</b>
@@ -768,23 +871,31 @@ export function CompanionRecap({
           </div>
         ) : <div className={styles.emptyState}><div><b>没有可核对的说话人</b><span>{unassignedTranscriptCount > 0 ? "文字稿没有稳定的说话人标记。" : "文字稿中没有识别到可用内容。"}</span></div></div>}
         {onSaveSegmentReview && !confirmed && segmentEdits?.scope === roleScope && Object.keys(segmentEdits.groups).length > 0 && (
-          <button type="button" className={styles.secondaryButton} disabled={saving}
+          <button type="button" className={styles.secondaryButton} disabled={saving || Boolean(participantError && onReread)}
             onClick={() => void runMutation("participants", () => onSaveSegmentReview(participantAssignments.filter(a =>
               confirmedSpeakers.has(a.speakerId))))}>保存分段核对，继续留作草稿</button>
         )}
-        {localErrorOperation === "participants" && localError && <p role="alert">{localError}</p>}
+        {participantError && <ReviewFeedback key={participantError} error>
+          <p>{participantError} 选择仍保留在本机。重读后可对照上次选择。</p>
+          {onReread && <button className={styles.secondaryButton} type="button" disabled={saving}
+            onClick={()=>void reread("participants")}>{rechecking?"正在读取…":"重新读取已保存的身份"}</button>}
+        </ReviewFeedback>}
+        {!participantError && comparison && <ReviewFeedback>{comparison}</ReviewFeedback>}
       </div>
     </details>
   );
 
-  const memoryControls = (
-    <>
-    {!confirmed && editable && longTermReady ? (
+  const memoryChoice = !confirmed && editable && longTermReady ? (
       <label className={styles.longTermChoice} data-memory-consent="">
-        <input checked={includeLongTerm} disabled={saving} onChange={(event) => setLongTermDraftId(event.currentTarget.checked ? interaction?.id ?? null : null)} type="checkbox" />
+        <input checked={includeLongTerm && !previewFailed} disabled={saving} onChange={(event) => {
+          if (event.currentTarget.checked && previewFailed) requestSubjectPreview();
+          else setLongTermDraftId(event.currentTarget.checked ? interaction?.id ?? null : null);
+        }} type="checkbox" />
         <span><b>这次也整理进长期记忆</b><small>勾选后，先为本次保留且已核对说话人的内容生成归属建议。</small></span>
       </label>
-    ) : null}
+    ) : null;
+  const memoryControls = (
+    <>
     {!confirmed && includeLongTerm && longTermReady && !previewItemIds.length ? (
       <p role="status">保留一条已核对说话人的内容，即可查看归属建议。</p>
     ) : null}
@@ -795,7 +906,7 @@ export function CompanionRecap({
         {!saving && onMemoryRefresh ? <button className={styles.secondaryButton} onClick={() => void runMutation("refresh", onMemoryRefresh)} type="button">{localOperation === "refresh" ? "正在查看…" : "查看整理结果"}</button> : null}
       </div>
     ) : null}
-    {confirmed && subjectEditable && onMemorySync && subjectInteractionId && subjectMappingVersion !== undefined ? (
+    {(confirmed && onMemorySync || previewFailed) && subjectEditable && subjectInteractionId && subjectMappingVersion !== undefined ? (
       <button type="button" className={styles.secondaryButton} disabled={saving}
         aria-disabled={currentSubjectState?.status === "loading" || Boolean(subjectSuggestionBatch)}
         onClick={() => {
@@ -808,20 +919,24 @@ export function CompanionRecap({
     {currentSubjectState?.status === "loading" ? <p role="status">{confirmed ? "正在核对本次保留的内容。" : "正在整理内容归属；你仍可先完成本次复盘。"}</p> : null}
     {currentSubjectState?.status === "error" ? <p className={styles.inlineError} role="alert">{currentSubjectState.message}</p> : null}
     {subjectEditable && subjectSuggestionBatch ? (
-      <div className={styles.subjectReview} role="note">
+      <div className={styles.subjectReview} role="note" data-grant="">
+        {grantSummary ?? <p>当前归属与保留内容不符，不能确认。请重新核对人物和来源。</p>}
         {subjectSuggestionBatch.status === "degraded" ? <p>无法确认归属的内容会保持“暂不确定”，不会自动关联人物。</p> : null}
         <small>{confirmed
-          ? "翻看不会授权长期保存；点击下方整理按钮后，才会接受这些归属并开始长期整理。"
+          ? "点击下方整理按钮，才会接受这些归属并提交整场整理。返回复盘可暂不整理。"
           : includeLongTerm
             ? "完成复盘时会接受这些归属；真正长期保留哪些内容，仍受现有安全规则约束。"
             : "目前只是在查看内容归属。勾选长期记忆并完成复盘后，才会接受这些归属并开始长期整理。"}</small>
       </div>
     ) : null}
     {relationshipReconfirmationRequired ? <p className={styles.boundaryNote} role="note">这段长期关系记录之前已被清理；重新启用后会按你确认的归属继续整理。</p> : memoryStatus === "needs_review" ? <p className={styles.boundaryNote} role="note">{memoryReview?.kind === "evidence_review_required" ? "这次原话来源已经变化，暂时不能继续长期整理。" : "人物设置已经变化，需要重新确认后才能继续长期整理。"}</p> : null}
-    {memorySyncError ? <p className={styles.inlineError} role="alert">{memorySyncError}</p> : null}
+    {memorySyncError ? <div className={styles.inlineError} role="alert">{memorySyncError}
+      {onReread && <button disabled={saving} type="button" onClick={()=>void reread("sync")}>重新读取记录与归属</button>}
+    </div> : null}
     {confirmed && longTermReady && onMemorySync && (subjectSuggestionBatch || memoryStatus === "retryable_failed") ? (
       <button
         className={styles.secondaryButton}
+        data-start-memory=""
         disabled={saving || (memoryStatus !== "retryable_failed" && !automaticSubjectsComplete)}
         onClick={() => void runMutation("sync", async () => {
           if (memoryStatus === "retryable_failed") return onMemorySync();
@@ -855,16 +970,18 @@ export function CompanionRecap({
         .map(option => option.label.replace(/^关于\s*/,"")) : [],
     };
   });
-  const sources = validItems.flatMap(item => item.sources);
+  const sources = useMemo(()=>validItems.flatMap(item => item.sources),[validItems]);
   let bookMemoryStatus: string = MEMORY_STATUS_COPY[memoryStatus];
   if (!memoryReady) {
     bookMemoryStatus = memoryBridgeState.status === "error" ? "人物设置暂时未能读取" : "正在读取人物设置…";
   } else if (!longTermReady) {
     bookMemoryStatus = readyMemoryBridge?.setting.enabled ? "人物归属尚待核对" : "长期整理未开启";
   } else if (!confirmed && includeLongTerm && memoryStatus === "not_queued") {
-    bookMemoryStatus = memoryAdmission ? "已选择随本次复盘整理" : "已选择长期整理，尚待核对归属";
+    bookMemoryStatus = previewFailed ? "建议未生成，本场未提交整理" :
+      memoryAdmission ? "已查看建议，尚未提交" : subjectSuggestionBatch ? "请先查看本场归属" : "尚未确认归属";
   }
   const memory = validItems.length > 0 && <BookMemory meetingTitle={meetingTitle} items={retainedItems}
+    restoreVisit={returnToMemory} onViewed={setViewedBatch} batchKey={batchKey || undefined}
     suggestedSubjects={suggestedSubjectByEvidenceId} status={memoryStatus}
     onDismiss={() => {
       if (confirmed && subjectRequest.current) {
@@ -877,20 +994,59 @@ export function CompanionRecap({
     controls={<>
       {memoryBridgeState.status === "error" && onMemoryRefresh && <button type="button" disabled={saving}
         onClick={() => void runMutation("refresh", onMemoryRefresh)}>重新读取人物设置</button>}
-      {memoryReady && !longTermReady && <Link href="/date-companion/a/people">查看人物设置</Link>}
+      {memoryReady && !longTermReady && <Link href="/date-companion/a/people?section=manage#retention-title" scroll={false}
+        onClick={event=>{
+          if (!accountId || !relationshipId || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          const key=currentEntryKey();
+          if (key && readingScope && subjectInteractionId) settingsOrigin={key,scope:readingScope,interaction:subjectInteractionId};
+          rememberRetentionSettings(event,accountId,relationshipId);
+        }}>查看人物设置</Link>}
       {memoryControls}
     </>}/>;
   return (
     <BookPanelsProvider interaction={interaction} meetingTitle={meetingTitle} chapters={chapters} initialSegmentId={initialSegmentId} onReturnToSourceOrigin={onReturnToSourceOrigin} sources={sources} speakerLabel={speakerLabel}>
-      <BookRecap interaction={interaction} entries={entries} groups={GROUPS}
+      <BookRecap interaction={interaction} archiveHref={archiveHref} readingScope={readingScope} entries={entries} groups={GROUPS}
         confirmed={confirmed} editable={editable} saving={saving} participantReviewComplete={participantReviewComplete}
         participantPanel={speakers.length || unassignedTranscriptCount ? participantReviewPanel : null}
         hasTranscript={Boolean(interaction?.transcript.length || sources.length)} homeHref={bookHomeHref}
-        question={questionControl} observation={proactiveObservation} memory={memory}
+        question={questionControl} observation={proactiveObservation} memory={memory} memoryChoice={validItems.length>0 && memoryChoice}
+        onReread={onReread ? ()=>void reread("finalize") : undefined}
+        retryFinalize={localErrorOperation==="finalize" || mutationState.status==="error" && mutationState.operation==="finalize"}
         canFinalize={canFinalize} submitting={localOperation==="finalize" || mutationState.status==="saving" && mutationState.operation==="finalize"}
-        error={pageError} memoryNote={includeLongTerm ? (memoryAdmission ? "这次也会整理进长期记忆。" : "长期整理还未就绪，本次复盘仍可完成。") : "仅保存在本次复盘。"}
+        error={pageError} memoryNote={memoryAdmission ? "已查看归属，完成时将提交本场整理。" : "仅保存在本次复盘。"}
+        admissionNotice={includeLongTerm && longTermReady && <>
+          {memoryAdmission ? <>{grantSummary}
+            <small>{SUBJECT_OPTIONS.map(option => option.label.replace(/^关于\s*/,"") + " " +
+              proposals.filter(row=>row.proposedSubject===option.subject).length).join("　")}</small>
+            <b>完成本次复盘即确认上述范围并提交整理。</b></> :
+            <span role="status">{previewFailed ? "归属建议未生成，已取消本场长期整理。" :
+              subjectSuggestionBatch ? "请查看内容与归属，再决定是否长期整理。" :
+              previewItemIds.length ? "正在生成建议，尚未授权。" : "暂无已核对并保留的原话。"}
+              现在完成只保存本次，不会自动补办。</span>}
+          {previewFailed && <button disabled={saving} type="button" onClick={requestSubjectPreview}>重新生成建议</button>}
+          <button disabled={!canFinalize || !!editingItemId} type="button" onClick={()=>finalize(true)}>仅完成本次</button>
+        </>}
         speakerLabel={speakerLabel} editingId={editingItemId} editingText={editingText} onEdit={editItem} onText={setEditingText}
-        onApply={applyEdit} onCancel={()=>setEditingItemId(null)} onChangeRetention={changeRetention} onFinalize={finalize}/>
+        onApply={applyEdit} onCancel={()=>setEditingItemId(null)} onChangeRetention={changeRetention} onFinalize={()=>finalize()}/>
     </BookPanelsProvider>
   );
+}
+
+function ReviewFeedback({children,error=false}:{children:ReactNode;error?:boolean}) {
+  const ref=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    const el=ref.current;
+    if (!el) return;
+    el.focus({preventScroll:true});
+    el.scrollIntoView?.({block:"nearest",behavior:"instant"});
+  },[]);
+  return <div data-review-feedback="" ref={ref} role={error?"alert":"status"} tabIndex={-1}>{children}</div>;
+}
+
+function SpeakerLines({lines}:{lines:InteractionVM["transcript"]}) {
+  const [open,setOpen]=useState(false);
+  return <details onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary>查看本组全部 {lines.length} 段转写</summary>
+    {open && <ol>{lines.map(line => <li key={line.id}><time>{formatTimestamp(line.startSeconds)}</time>　{line.text}</li>)}</ol>}
+  </details>;
 }

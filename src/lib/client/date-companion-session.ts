@@ -1,5 +1,6 @@
 "use client";
 
+import { hasSessionRecovery } from "./session-change";
 import { confirmLogout } from "./session-logout";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -88,6 +89,7 @@ function withdrawalNotifications(): BroadcastChannel | null {
   catch { return null; }
 }
 const MAX_PERSON_QA_HISTORY_ITEMS = 40;
+const MAX_RECORDING_QA_HISTORY_ITEMS = 100;
 const DEFAULT_MEMORY_BRIDGE_POLL_TIMEOUT_MS = 120_000;
 const TOY_RECEIPT_RECOVERY_LOOKUP_ATTEMPTS = 3;
 const DEFAULT_TOY_RECOVERY_POLL_TIMEOUT_MS = 120_000;
@@ -143,15 +145,16 @@ export type DateCompanionSessionSnapshot = {
   viewModel: DateCompanionViewModel;
   uploadState: UploadState;
   activeQaMode: DateCompanionQaMode;
-  currentQaState: QaState;
+  currentQaState: QaState & { historyUnavailable?: boolean };
   currentQaHistory: QuestionAnswer[];
-  qaState: QaState;
+  qaState: QaState & { historyUnavailable?: boolean };
   qaHistory: QuestionAnswer[];
   qaWithheldHistoryCount?: number;
   relationshipState: DateCompanionRelationshipState;
   mutationState: DateCompanionMutationState;
   searchState: DateCompanionSearchState;
   memoryBridgeState: DateCompanionMemoryBridgeState;
+  peerWithdrawalRevision?: number;
   memoryMutationState: DateCompanionMemoryMutationState;
 };
 
@@ -166,6 +169,8 @@ export type DateCompanionCache = {
 };
 
 export type DateCompanionSessionOptions = {
+  /** The shared sign-in route must not restore a private space on its way to another one. */
+  identityOnly?: boolean;
   api?: DateCompanionApi;
   cache?: DateCompanionCache;
   storage?: Storage;
@@ -187,7 +192,7 @@ export type DateCompanionCurrentQaAvailability =
 
 export type DateCompanionSessionValue = DateCompanionSessionSnapshot & {
   ensureRelationshipDetailsLoaded(options?: { timeoutMs?: number }): Promise<void>;
-  readSavedMeeting(interactionId: string): Promise<void>;
+  readSavedMeeting(interactionId: string, refresh?: boolean): Promise<void>;
   readProcessingProgress(): Promise<void>;
   sourceSpeakerLabel(source: DateCompanionSpeakerReadingSource, companionName?: string | null): string | undefined;
   retryInteractionDetail(): Promise<void>;
@@ -205,7 +210,7 @@ export type DateCompanionSessionValue = DateCompanionSessionSnapshot & {
   ): Promise<ToyIngestionReceipt | null>;
   retryRead(): Promise<void>;
   refreshRelationship(): Promise<void>;
-  createRelationship(displayName?: string): Promise<void>;
+  createRelationship(displayName?: string, checkOnly?: boolean): Promise<void>;
   updateParticipants(
     interactionId: string,
     version: number,
@@ -244,7 +249,7 @@ export type DateCompanionSessionValue = DateCompanionSessionSnapshot & {
   activateQaMode(mode: DateCompanionQaMode): void;
   ensureMemoryBridgeLoaded(force?: boolean): Promise<void>;
   checkOpenQaCatalog(signal: AbortSignal): Promise<void>;
-  createConfirmedPerson(displayName: string): Promise<void>;
+  createConfirmedPerson(displayName: string, intentKey?: string): Promise<void>;
   savePersonMapping(input: {
     selfPersonId: string;
     companionPersonId: string;
@@ -279,15 +284,24 @@ export type DateCompanionUploadOptions = Readonly<{
   onIngestionReceipt?(receipt: ToyIngestionReceipt): Promise<void> | void;
 }>;
 
-const defaultCache: DateCompanionCache = {
-  saveDay: saveLocalDayPayload,
-  readDay: readLocalDayPayload,
-  listDays: listLocalDayIndex,
-  deleteDay: deleteLocalDayPayload,
-  readQaHistory: readLocalQaHistory,
-  appendQaHistory: appendLocalQaHistory,
-  clearQaHistory: clearLocalQaHistory
-};
+// A sibling login can replace the shared legacy pointer between a request
+// and its receipt. Keep all seven cache operations on this editor's owner.
+function defaultCache(account: () => string | null): DateCompanionCache {
+  const owner = () => {
+    const id = account();
+    if (!id) throw new Error("请先重新确认当前账号。");
+    return id;
+  };
+  return {
+    saveDay: payload => saveLocalDayPayload(payload, owner()),
+    readDay: id => readLocalDayPayload(id, owner()),
+    listDays: () => listLocalDayIndex(owner()),
+    deleteDay: id => deleteLocalDayPayload(id, owner()),
+    readQaHistory: id => readLocalQaHistory(id, owner()),
+    appendQaHistory: (id, answer) => appendLocalQaHistory(id, answer, owner()),
+    clearQaHistory: id => clearLocalQaHistory(id, owner())
+  };
+}
 
 const memoryStorage = new Map<string, string>();
 
@@ -333,13 +347,27 @@ function isAbortError(error: unknown): boolean {
 }
 
 function errorMessage(error: unknown, fallback: string): string {
+  if (error instanceof TypeError && /failed to fetch|networkerror|load failed|fetch failed|network request failed/i.test(error.message)) {
+    return "未能连上服务，请检查网络后重新读取结果。";
+  }
   if (error instanceof DateCompanionApiError) return error.message;
   if (error instanceof Error && error.message.trim()) return error.message;
   return fallback;
 }
 
+// On guarded pages sessionFetch covers the screen and verifies /me. If
+// that session is still valid, show the failed read with its normal retry.
+// Restarting authentication for a single rejected read would loop forever.
+function readRequiresLogin(error: unknown) {
+  return error instanceof DateCompanionApiError && error.status === 401 && !hasSessionRecovery();
+}
+
 function relationshipActionErrorMessage(error: unknown, fallback: string): string {
-  if (!(error instanceof DateCompanionApiError)) return errorMessage(error, fallback);
+  if (!(error instanceof DateCompanionApiError)) {
+    return error instanceof TypeError ? errorMessage(error, fallback) : fallback;
+  }
+  if (error.status === 403) return "访问权限已变化，请重新读取。";
+  if (error.status === 503) return "服务暂时不可用，请稍后重新读取。";
   if (error.status === 409) return "内容已经在别处更新，请重新读取后再试。";
   if (error.status === 404) return "这段记录不存在，或已经无法访问。";
   if (error.status === 400 || error.status === 422) return "这项内容还不符合保存条件，请核对人物和原话来源。";
@@ -710,6 +738,17 @@ function personQaCitationSourcesResolve(
     }) && answer.citedSegmentIds.every(id => answer.citations?.some(citation => citation.sourceSegmentIds.includes(id)));
 }
 
+// Preserve explicit paragraph breaks and avoid inserting an artificial
+// Western word space between two sentences in Chinese.
+function appendQaSentence(previous: string, sentence: string) {
+  if (!previous) return sentence.trimStart();
+  if (previous.endsWith("\n") || sentence.startsWith("\n")) {
+    return previous.trimEnd() + "\n" + sentence.trimStart();
+  }
+  const join = /[。！？；」』”]/u.test(previous.slice(-1)) ? "" : " ";
+  return previous + join + sentence;
+}
+
 function failedQa(question: string, error: unknown, streamCode: string | null): QaState {
   const code = streamCode ?? (error instanceof DateCompanionApiError ? error.code : null);
   if (code === "qa_scope_changed" || (error instanceof DateCompanionApiError && [403, 404, 409].includes(error.status))) {
@@ -745,6 +784,7 @@ type PersonQaTarget = {
 };
 
 export class DateCompanionSessionController {
+  private readonly identityOnly: boolean;
   private readonly api: DateCompanionApi;
   private readonly cache: DateCompanionCache;
   private readonly storage: Storage;
@@ -779,6 +819,7 @@ export class DateCompanionSessionController {
   private relationshipController: AbortController | null = null;
   private mutationController: AbortController | null = null;
   private searchController: AbortController | null = null;
+  private scopeChannel: BroadcastChannel | null = null;
   private memoryController: AbortController | null = null;
   private memoryMutationController: AbortController | null = null;
   private activeUploadId: string | null = null;
@@ -799,13 +840,17 @@ export class DateCompanionSessionController {
   private memoryRequestVersion = 0;
   private memoryMutationRequestVersion = 0;
   private activePersonQaHistoryKey: string | null = null;
+  // Mark receipts, never own their contents. Only the active, authorized
+  // snapshot can supply these turns while the browser refuses writes.
+  private readonly unsavedQa = new WeakSet<QuestionAnswer>();
   private activePersonQaSourceSignature: string | null = null;
   private initialized = false;
   private disposed = false;
 
   constructor(options: DateCompanionSessionOptions = {}) {
+    this.identityOnly = options.identityOnly ?? false;
     this.api = options.api ?? createDateCompanionApi();
-    this.cache = options.cache ?? defaultCache;
+    this.cache = options.cache ?? defaultCache(() => this.authenticatedUserId());
     this.storage = currentStorage(options.storage);
     this.pollIntervalMs = Math.max(0, options.pollIntervalMs ?? 1_200);
     this.memoryBridgePollTimeoutMs = Math.max(
@@ -898,9 +943,11 @@ export class DateCompanionSessionController {
       ...(qaScopeChanged ? { currentQaState: { status: "idle" as const } } : {}),
       // Reading a historical recap must not change the recording being processed.
       // Its question history nevertheless belongs to the page the reader opened.
-      currentQaHistory: qaUploadId
-        ? this.cache.readQaHistory(qaUploadId).filter((answer) => answer.uploadId === qaUploadId)
-        : []
+      currentQaHistory: qaUploadId ? this.visibleSessionTurns(
+        this.cache.readQaHistory(qaUploadId).filter(answer => answer.uploadId === qaUploadId),
+        qaScopeChanged ? [] : this.snapshot.currentQaHistory.filter(answer => answer.uploadId === qaUploadId),
+        MAX_RECORDING_QA_HISTORY_ITEMS
+      ) : []
     });
     this.checkActiveRecordingQa?.();
   }
@@ -1205,8 +1252,25 @@ export class DateCompanionSessionController {
     }
   }
 
-  private appendPersonQaHistory(target: PersonQaTarget, answer: QuestionAnswer): QuestionAnswer[] {
-    if (!personQaCitationSourcesResolve(answer, target.personId, this.scopedPersonQaSources(), target.withdrawalVersion)) return this.snapshot.qaHistory;
+  private visibleSessionTurns(saved: QuestionAnswer[], current: QuestionAnswer[], limit = MAX_PERSON_QA_HISTORY_ITEMS) {
+    if (!current.some(item => this.unsavedQa.has(item))) return saved;
+    // Retain the order of confirmed turns when storage becomes writable again.
+    // Only insert memory-only turns from this scope, never deleted disk rows.
+    const merged = saved.slice();
+    let before = merged.length;
+    for (let i = current.length - 1; i >= 0; i--) {
+      const item = current[i];
+      const index = merged.findIndex(entry => entry.id === item.id);
+      if (index >= 0) before = index;
+      else if (this.unsavedQa.has(item)) merged.splice(before, 0, item);
+    }
+    return merged.slice(-limit);
+  }
+
+  private appendPersonQaHistory(target: PersonQaTarget, answer: QuestionAnswer) {
+    const sources = this.scopedPersonQaSources();
+    const valid = (item: QuestionAnswer) => personQaCitationSourcesResolve(item, target.personId, sources, target.withdrawalVersion);
+    if (!valid(answer)) return { answers: this.snapshot.qaHistory };
     const next = [
       ...this.readStoredPersonAnswers(target.historyKey, target.personId).filter((item) => item.id !== answer.id),
       answer
@@ -1214,9 +1278,17 @@ export class DateCompanionSessionController {
     try {
       this.storage.setItem(target.historyKey, JSON.stringify(next));
     } catch {
-      // The current answer remains visible even when local history storage is blocked.
+      this.unsavedQa.add(answer);
+      // A quota failure must not replace earlier unsaved turns with a stale disk snapshot.
+      // Reuse only the current scoped, visible history and recheck every source below.
+      if (this.activePersonQaHistoryKey === target.historyKey) {
+        const visible = [...this.snapshot.qaHistory.filter(item => item.id !== answer.id), answer];
+        return { answers: visible.slice(-MAX_PERSON_QA_HISTORY_ITEMS).filter(valid), historyUnavailable: true };
+      }
+      return { answers: next.filter(valid), historyUnavailable: true };
     }
-    return next.filter(item => personQaCitationSourcesResolve(item, target.personId, this.scopedPersonQaSources(), target.withdrawalVersion));
+    const earlier = this.visibleSessionTurns(next.slice(0, -1), this.snapshot.qaHistory);
+    return { answers: [...earlier, answer].slice(-MAX_PERSON_QA_HISTORY_ITEMS).filter(valid) };
   }
 
   private syncPersonQaHistory(force = false) {
@@ -1236,9 +1308,11 @@ export class DateCompanionSessionController {
         || this.activePersonQaSourceSignature !== nextSourceSignature
       )
     ) this.cancelQa();
+    const sameCatalog = this.activePersonQaHistoryKey === nextKey && this.activePersonQaSourceSignature === nextSourceSignature;
     this.activePersonQaHistoryKey = nextKey;
     this.activePersonQaSourceSignature = nextSourceSignature;
-    const saved = target ? this.readStoredPersonAnswers(target.historyKey, target.personId) : [];
+    const stored = target ? this.readStoredPersonAnswers(target.historyKey, target.personId) : [];
+    const saved = target && sameCatalog ? this.visibleSessionTurns(stored, this.snapshot.qaHistory) : stored;
     const scoped = this.scopedPersonQaSources();
     const visible = target ? saved.filter(item => personQaCitationSourcesResolve(item, target.personId, scoped, target.withdrawalVersion)) : [];
     const legacyCount = target ? this.readStoredPersonAnswers(target.historyKey.replace(/:v2$/, ":v1"), target.personId).length : 0;
@@ -1460,7 +1534,7 @@ export class DateCompanionSessionController {
       this.applyRelationshipView(view);
     } catch (error) {
       if (isAbortError(error) || version !== this.relationshipRequestVersion) return;
-      if (error instanceof DateCompanionApiError && error.status === 401) {
+      if (readRequiresLogin(error)) {
         this.expireAuthentication();
         return;
       }
@@ -1482,12 +1556,12 @@ export class DateCompanionSessionController {
     this.detailReadVersion += 1;
   }
 
-  private readRelationshipDetails(interactionId: string | null, timeoutMs?: number): Promise<void> {
+  private readRelationshipDetails(interactionId: string | null, timeoutMs?: number, refresh = false): Promise<void> {
     const view = this.relationshipView;
     const userId = this.authenticatedUserId();
     if (!view || !userId) return Promise.resolve();
     const target = interactionId ? view.interactions.find((item) => item.id === interactionId) : null;
-    if (interactionId && (!target || "recapItems" in target)
+    if (interactionId && (!target || !refresh && "recapItems" in target)
       || !interactionId && this.snapshot.relationshipDetailsLoaded) {
       this.cancelDetailRead();
       this.update({ detailReadState: { status: "ready" } });
@@ -1536,7 +1610,7 @@ export class DateCompanionSessionController {
         this.update({ detailReadState: { status: "ready" } });
       } catch (error) {
         if (!isCurrent() || isAbortError(error)) return;
-        if (error instanceof DateCompanionApiError && error.status === 401) {
+        if (readRequiresLogin(error)) {
           this.expireAuthentication();
           return;
         }
@@ -1561,7 +1635,20 @@ export class DateCompanionSessionController {
 
   readonly ensureRelationshipDetailsLoaded = (options?: { timeoutMs?: number }) => this.readRelationshipDetails(null, options?.timeoutMs);
 
-  readonly readSavedMeeting = (id: string) => this.readRelationshipDetails(id);
+  readonly readSavedMeeting = async (id: string, refresh = false) => {
+    const view = this.relationshipView;
+    await this.readRelationshipDetails(id, undefined, refresh);
+    if (!refresh) return;
+    const detail = this.snapshot.detailReadState;
+    if (!view || this.relationshipView?.relationship.id !== view.relationship.id ||
+        this.relationshipView === view || detail.status !== "ready") {
+      throw new Error("这次没有读到最新记录，请重新读取。");
+    }
+    const mutation = this.snapshot.mutationState;
+    if (mutation.status === "error" && (mutation.operation === "participants" || mutation.operation === "finalize")) {
+      this.update({ mutationState: { status: "idle" } });
+    }
+  };
 
   readonly sourceSpeakerLabel = (
     source: DateCompanionSpeakerReadingSource,
@@ -1699,7 +1786,7 @@ export class DateCompanionSessionController {
           !this.isCurrentScopedUpload(version, uploadId, toyRecoveryScope)
           || isAbortError(error)
         ) return;
-        if (error instanceof DateCompanionApiError && error.status === 401) {
+        if (readRequiresLogin(error)) {
           this.expireAuthentication();
           return;
         }
@@ -1774,7 +1861,7 @@ export class DateCompanionSessionController {
       });
     } catch (error) {
       if (!this.isCurrentScopedUpload(version, uploadId, toyRecoveryScope)) return;
-      if (error instanceof DateCompanionApiError && error.status === 401) {
+      if (readRequiresLogin(error)) {
         this.expireAuthentication();
         return;
       }
@@ -1910,7 +1997,7 @@ export class DateCompanionSessionController {
         }
         return;
       }
-      if (error instanceof DateCompanionApiError && error.status === 401) {
+      if (readRequiresLogin(error)) {
         this.expireAuthentication();
         return;
       }
@@ -1972,7 +2059,7 @@ export class DateCompanionSessionController {
     } catch (error) {
       if (isAbortError(error) || !this.isCurrentUpload(version, uploadId)) return;
 
-      if (error instanceof DateCompanionApiError && error.status === 401) {
+      if (readRequiresLogin(error)) {
         this.expireAuthentication();
         return;
       }
@@ -2056,7 +2143,10 @@ export class DateCompanionSessionController {
         this.expireAuthentication();
         return;
       }
-      const message = relationshipActionErrorMessage(error, "这次修改没有保存");
+      const uncertain = !(error instanceof DateCompanionApiError) || error.status >= 500;
+      const message = uncertain && (operation === "finalize" || operation === "participants")
+        ? (error instanceof DateCompanionApiError ? "服务暂时不可用，尚未确认是否保存。" : "连接中断，尚未确认是否保存。")
+        : relationshipActionErrorMessage(error, "这次修改没有保存");
       this.update({
         mutationState: {
           status: "error",
@@ -2197,7 +2287,7 @@ export class DateCompanionSessionController {
       this.syncPersonQaHistory(true);
     } catch (error) {
       if (isAbortError(error) || version !== this.memoryRequestVersion) return;
-      if (error instanceof DateCompanionApiError && error.status === 401) {
+      if (readRequiresLogin(error)) {
         this.expireAuthentication();
         return;
       }
@@ -2315,11 +2405,13 @@ export class DateCompanionSessionController {
     const version = this.memoryMutationRequestVersion;
     const controller = new AbortController();
     this.memoryMutationController = controller;
+    const before = this.snapshot.memoryBridgeState;
     if (operation === "mapping") this.invalidatePersonSourceCatalog();
     this.update({ memoryMutationState: { status: "saving", operation, ...(targetId ? { targetId } : {}) } });
     try {
       const result = await mutate(controller.signal);
       if (this.disposed || version !== this.memoryMutationRequestVersion) return;
+      if (operation === "mapping" || operation === "retention") this.notifyScopeChange(operation);
       if (!result?.skipRefresh) await this.ensureMemoryBridgeLoaded(true);
       if (this.disposed || version !== this.memoryMutationRequestVersion) return;
       this.update({ memoryMutationState: { status: "idle" } });
@@ -2330,16 +2422,43 @@ export class DateCompanionSessionController {
         return;
       }
       if (operation === "purge") {
+        // A missing response is not a receipt. Retire access to the old sources
+        // and revalidate once, without replaying a destructive request.
+        if (!(error instanceof DateCompanionApiError && error.status === 409)) {
+          this.invalidatePersonSourceCatalog();
+          this.notifyScopeChange("purge");
+          await this.ensureMemoryBridgeLoaded(true);
+          if (this.disposed || version !== this.memoryMutationRequestVersion) return;
+        }
         this.update({ memoryMutationState: { status: "idle" } });
         throw error;
       }
       if (
-        operation === "mapping"
+        operation === "mapping" || operation === "retention"
         || error instanceof DateCompanionApiError && error.status === 409
       ) {
+        // A lost reply can still mean a committed setting. Re-read before accepting another intent.
         await this.ensureMemoryBridgeLoaded(true);
+        if (this.disposed || version !== this.memoryMutationRequestVersion) return;
       }
-      const message = relationshipActionErrorMessage(error, "这项设置暂时没有保存成功，请稍后再试。");
+      const latest = this.snapshot.memoryBridgeState;
+      let message = relationshipActionErrorMessage(error, "这项设置暂时没有保存成功，请稍后再试。");
+      if (operation === "mapping" && error instanceof DateCompanionApiError && error.code === "person_mapping_change_requires_review") {
+        message = "这段关系已有整理中的记录或长期资料，暂时不能更换关系。请先查看整理情况。";
+      } else if (operation === "retention" && latest.status === "ready" && !(error instanceof DateCompanionApiError && error.status === 409)) {
+        message = "未收到保存回执。重新核对后，当前设置为" + (latest.setting.enabled ? "开启。" : "关闭。");
+      } else if (operation === "create_person" && error instanceof TypeError) {
+        message = "网络连接中断，请稍后重试。";
+      }
+      if (before.status === "ready" && latest.status === "ready") {
+        if (operation === "mapping" && before.selfBinding?.personId !== latest.selfBinding?.personId &&
+          latest.mapping?.selfPersonId !== latest.selfBinding?.personId) {
+          message = "本人绑定已变化，当前关系尚未同步。请把“我”选回原来的人物，再确认原来的关系。";
+        }
+        if (operation === "mapping" && (latest.mapping?.version !== before.mapping?.version ||
+          latest.selfBinding?.version !== before.selfBinding?.version)) this.notifyScopeChange(operation);
+        if (operation === "retention" && latest.setting.version !== before.setting.version) this.notifyScopeChange(operation);
+      }
       this.update({
         memoryMutationState: {
           status: "error",
@@ -2354,13 +2473,12 @@ export class DateCompanionSessionController {
     }
   }
 
-  readonly createConfirmedPerson = async (displayName: string): Promise<void> => {
+  readonly createConfirmedPerson = async (displayName: string, intentKey?: string): Promise<void> => {
     const normalizedName = displayName.normalize("NFKC").trim();
     if (!normalizedName) return;
     await this.runMemoryMutation("create_person", async (signal) => {
-      const idempotencyKey = typeof globalThis.crypto?.randomUUID === "function"
-        ? globalThis.crypto.randomUUID()
-        : `date-companion-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const idempotencyKey = intentKey ?? globalThis.crypto?.randomUUID?.()
+        ?? `date-companion-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const candidate = await this.api.createPersonCandidate({ idempotencyKey, displayName: normalizedName }, signal);
       if (candidate.status === "confirmed" && candidate.explicitlyConfirmed && candidate.confirmedAt) return;
       await this.api.confirmPerson(candidate.id, candidate.version, signal);
@@ -2386,9 +2504,26 @@ export class DateCompanionSessionController {
       this.update({ memoryMutationState: { status: "error", operation: "mapping", message } });
       throw new Error(message);
     }
+    const changesSelf = bridge.selfBinding?.personId !== input.selfPersonId || bridge.selfBinding.status !== "active";
+    const mappingMatches = bridge.mapping?.status === "confirmed" && bridge.mapping.selfPersonId === input.selfPersonId &&
+      bridge.mapping.companionPersonId === input.companionPersonId && bridge.mapping.relationshipType === input.relationshipType;
+    // These are separate writes. A frozen mapping cannot follow an identity change.
+    // Still allow restoring the exact existing mapping after an interrupted update.
+    if (changesSelf && !mappingMatches && bridge.review.interactions.some(item =>
+      ["pending", "processing", "retryable_failed", "completed"].includes(item.status))) {
+      const message = "已有整理记录，暂时不能更换本人绑定。请保留原来的我和 Ta。";
+      this.update({ memoryMutationState: { status: "error", operation: "mapping", message } });
+      throw new Error(message);
+    }
     await this.runMemoryMutation("mapping", async (signal) => {
-      if (bridge.selfBinding?.personId !== input.selfPersonId || bridge.selfBinding.status !== "active") {
+      if (changesSelf) {
         await this.api.setSelfBinding(input.selfPersonId, bridge.selfBinding?.version ?? 0, signal);
+        if (signal.aborted) return;
+        const current = this.snapshot.memoryBridgeState;
+        if (current.status !== "ready" || current.mapping?.version !== bridge.mapping?.version ||
+          current.mapping?.id !== bridge.mapping?.id || this.relationshipView?.relationship.id !== relationshipId) {
+          throw new Error("当前关系已变化，请重新核对后再保存。");
+        }
       }
       await this.api.updatePersonMapping(relationshipId, {
         ...input,
@@ -2450,12 +2585,42 @@ export class DateCompanionSessionController {
   readonly previewRetainedMemory = async (signal?: AbortSignal): Promise<WithdrawalImpact> => {
     const relationshipId = this.relationshipView?.relationship.id;
     if (!relationshipId) throw new Error("当前关系尚未确认。");
-    return this.api.previewRetainedMemory(relationshipId, signal);
+    const account = this.authenticatedUserId();
+    try {
+      return await this.api.previewRetainedMemory(relationshipId, signal);
+    } catch (error) {
+      if (!signal?.aborted && !this.disposed && this.authenticatedUserId() === account &&
+        this.relationshipView?.relationship.id === relationshipId && error instanceof DateCompanionApiError && error.status === 401) {
+        this.expireAuthentication();
+      }
+      throw error;
+    }
   };
 
-  readonly refreshWithdrawalScope = (scope: { accountId: string; relationshipId: string }) => {
+  watchWithdrawalScope() {
+    const channel = withdrawalNotifications();
+    this.scopeChannel = channel;
+    if (channel) channel.onmessage = event => {
+      if (event.data && typeof event.data === "object") this.refreshWithdrawalScope(event.data);
+    };
+  }
+
+  private notifyScopeChange(kind: "mapping" | "retention" | "purge") {
+    const accountId = this.authenticatedUserId();
+    const relationshipId = this.relationshipView?.relationship.id;
+    if (!accountId || !relationshipId) return;
+    try { this.scopeChannel?.postMessage({ accountId, relationshipId, kind }); }
+    catch { /* On restricted browsers the version check remains authoritative. */ }
+  }
+
+  readonly refreshWithdrawalScope = (scope: { accountId: string; relationshipId: string; kind?: string }) => {
     if (scope.accountId !== this.authenticatedUserId() || scope.relationshipId !== this.relationshipView?.relationship.id) return;
-    this.invalidatePersonSourceCatalog();
+    // Retire a peer's outdated preview before the new identity can be confirmed.
+    if (scope.kind === "mapping") this.update({ memoryBridgeState: { status: "loading" } });
+    else if (scope.kind !== "retention") {
+      this.update({ peerWithdrawalRevision: (this.snapshot.peerWithdrawalRevision ?? 0) + 1 });
+      this.invalidatePersonSourceCatalog();
+    }
     void this.ensureMemoryBridgeLoaded(true);
   };
 
@@ -2468,10 +2633,7 @@ export class DateCompanionSessionController {
       receipt = await this.api.purgeRetainedMemory(relationshipId, previewVersion, signal);
       if (signal.aborted) return;
       this.invalidatePersonSourceCatalog();
-      // Notify other tabs without persisting questions, source text or draft data.
-      const channel = withdrawalNotifications();
-      try { channel?.postMessage({ accountId, relationshipId }); } catch { /* Visible readers also recheck the catalog. */ }
-      finally { channel?.close(); }
+      this.notifyScopeChange("purge");
     });
     if (!receipt) throw new Error("尚未收到撤回回执。");
     return receipt;
@@ -2495,6 +2657,7 @@ export class DateCompanionSessionController {
 
       this.setActiveUser(user.id);
       this.update({ auth: { status: "authenticated", user } });
+      if (this.identityOnly) return;
       await this.loadRelationship();
       if (this.snapshot.auth.status !== "authenticated") return;
       let persisted = this.readPersistedSession(user.id);
@@ -2578,7 +2741,7 @@ export class DateCompanionSessionController {
       this.update({
         auth: {
           status: "error",
-          message: error instanceof DateCompanionApiError
+          message: !this.identityOnly && error instanceof DateCompanionApiError
             ? error.message
             : "暂时无法确认登录状态，请稍后刷新重试。"
         }
@@ -2622,6 +2785,7 @@ export class DateCompanionSessionController {
   private async restoreAuthenticatedUser(user: AuthUser): Promise<void> {
     this.setActiveUser(user.id);
     this.update({ auth: { status: "authenticated", user } });
+    if (this.identityOnly) return;
     await this.loadRelationship();
     if (this.snapshot.auth.status !== "authenticated") return;
     let persisted = this.readPersistedSession(user.id);
@@ -2700,12 +2864,14 @@ export class DateCompanionSessionController {
     const controller = this.beginAuthentication();
     try {
       const user = await request(controller.signal);
-      if (this.authController !== controller) return;
+      if (controller.signal.aborted || this.authController !== controller) return;
       await this.restoreAuthenticatedUser(user);
     } catch (error) {
-      if (isAbortError(error)) return;
+      if (isAbortError(error) || controller.signal.aborted || this.authController !== controller) return;
       if (error instanceof DateCompanionApiError && error.status === 401) this.setActiveUser(null);
-      const message = error instanceof DateCompanionApiError ? error.message : fallbackMessage;
+      const message = error instanceof DateCompanionApiError
+        ? this.identityOnly ? error.code : error.message
+        : fallbackMessage;
       this.update({ auth: { status: "error", message } });
     } finally {
       if (this.authController === controller) this.authController = null;
@@ -3083,7 +3249,7 @@ export class DateCompanionSessionController {
           status: "failed",
           uploadId: failedReceipt?.uploadId,
           failedReceipt,
-          message: errorMessage(error, "上传失败"),
+          message: error instanceof DateCompanionApiError ? error.code : errorMessage(error, "上传失败"),
           failureStage: "upload",
           ...(failedReceipt ? { serverDataRetained: true } : {})
         }
@@ -3108,7 +3274,7 @@ export class DateCompanionSessionController {
       if (jobStatus) this.update({ uploadState: { ...state, jobStatus, progress: payload.job?.progress } });
     } catch (error) {
       if (isAbortError(error) || !this.isCurrentUpload(version, id) || this.snapshot.uploadState !== state) return;
-      if (error instanceof DateCompanionApiError && error.status === 401) this.expireAuthentication();
+      if (readRequiresLogin(error)) this.expireAuthentication();
       else this.update({ uploadState: { ...state, statusMessage: "这次进度暂时没有读到，可以再查一次。" } });
     }
   };
@@ -3172,7 +3338,7 @@ export class DateCompanionSessionController {
             && !this.isCurrentScopedUpload(version, uploadId, toyScope)
           ) return;
           if (isToyRelationshipMismatch(error)) return;
-          if (error instanceof DateCompanionApiError && error.status === 401) {
+          if (readRequiresLogin(error)) {
             this.expireAuthentication();
             return;
           }
@@ -3209,9 +3375,11 @@ export class DateCompanionSessionController {
     }
   };
 
-  readonly createRelationship = async (displayName?: string): Promise<void> => {
-    if (!this.authenticatedUserId()) return;
-    if (this.snapshot.relationshipState.status === "ready") return;
+  readonly createRelationship = async (displayName?: string, checkOnly = false): Promise<void> => {
+    const account = this.authenticatedUserId();
+    const previous = this.snapshot.relationshipState;
+    if (!account || previous.status === "ready" || previous.status === "creating") return;
+    const verifying = checkOnly || (previous.status === "absent" && previous.creation?.checkRequired);
     this.relationshipController?.abort();
     this.relationshipRequestVersion += 1;
     const version = this.relationshipRequestVersion;
@@ -3219,7 +3387,25 @@ export class DateCompanionSessionController {
     const controller = this.relationshipController;
     this.update({ relationshipState: { status: "creating" } });
 
+    const current = () => !this.disposed && version === this.relationshipRequestVersion &&
+      !controller.signal.aborted && this.authenticatedUserId() === account;
+    const verify = async () => {
+      const list = await this.api.listRelationships(controller.signal);
+      if (!current()) return;
+      const active = list.find(row => row.status === "active");
+      if (!active) {
+        this.update({ relationshipState: { status: "absent", creation: {
+          message: "刚才没能建立关系。称呼已保留，可以重试。", checkRequired: false
+        } } });
+        return;
+      }
+      const view = await this.api.getRelationshipView(active.id, controller.signal);
+      if (!current()) return;
+      if (view.relationship.id !== active.id || view.relationship.status !== "active") throw new Error();
+      this.applyRelationshipView(view);
+    };
     try {
+      if (verifying) return await verify();
       const normalizedName = displayName?.trim();
       const created = await this.api.createRelationship(
         normalizedName ? { displayName: normalizedName } : {},
@@ -3237,9 +3423,17 @@ export class DateCompanionSessionController {
         this.expireAuthentication();
         return;
       }
-      this.update({
-        relationshipState: { status: "error", message: relationshipActionErrorMessage(error, "暂时无法建立这段关系") }
-      });
+      if (!current()) return;
+      if (!verifying) {
+        try { return await verify(); }
+        catch (readError) {
+          if (!current()) return;
+          if (readError instanceof DateCompanionApiError && readError.status === 401) return this.expireAuthentication();
+        }
+      }
+      this.update({ relationshipState: { status: "absent", creation: {
+        message: "还无法确认关系是否已建立。请先重新读取，称呼会保留在这里。", checkRequired: true
+      } } });
     } finally {
       if (this.relationshipController === controller) this.relationshipController = null;
     }
@@ -3405,6 +3599,7 @@ export class DateCompanionSessionController {
         } else {
           await this.api.deleteInteraction(interactionId, interaction.version, signal);
         }
+        if (!signal.aborted) this.notifyScopeChange("purge");
         this.clearStaleLocalUpload(interaction.sourceUploadId);
         if (this.currentPayload?.upload.id === interaction.sourceUploadId) {
           this.currentPayload = null;
@@ -3597,7 +3792,7 @@ export class DateCompanionSessionController {
             currentQaState: {
               status: "streaming",
               question: normalizedQuestion,
-              committedText: [currentText, event.text].filter(Boolean).join(" ")
+              committedText: appendQaSentence(currentText, event.text)
             }
           });
         } else if (event.type === "final") {
@@ -3618,10 +3813,20 @@ export class DateCompanionSessionController {
 
       if (!finalAnswer || !streamCompleted) throw new Error(streamErrorCode ?? "问答没有返回完整答案");
       if (!isCurrentQuestion()) return null;
-      this.cache.appendQaHistory(uploadId, finalAnswer);
-      const currentQaHistory = this.cache.readQaHistory(uploadId).filter((answer) => answer.uploadId === uploadId);
+      let currentQaHistory: QuestionAnswer[];
+      let historyUnavailable: true | undefined;
+      try {
+        this.cache.appendQaHistory(uploadId, finalAnswer);
+        const saved = this.cache.readQaHistory(uploadId).filter(answer => answer.uploadId === uploadId);
+        currentQaHistory = this.visibleSessionTurns(saved, [...readableHistory, finalAnswer], MAX_RECORDING_QA_HISTORY_ITEMS);
+      } catch {
+        // Receipt was already confirmed. A full disk isn't a reason to ask twice.
+        this.unsavedQa.add(finalAnswer);
+        historyUnavailable = true;
+        currentQaHistory = [...readableHistory.filter(item => item.id !== finalAnswer!.id), finalAnswer].slice(-MAX_RECORDING_QA_HISTORY_ITEMS);
+      }
       this.update({
-        currentQaState: { status: "complete", answer: finalAnswer },
+        currentQaState: { status: "complete", answer: finalAnswer, historyUnavailable },
         currentQaHistory
       });
       return finalAnswer;
@@ -3695,7 +3900,7 @@ export class DateCompanionSessionController {
             qaState: {
               status: "streaming",
               question: normalizedQuestion,
-              committedText: [currentText, event.text].filter(Boolean).join(" ")
+              committedText: appendQaSentence(currentText, event.text)
             }
           });
         } else if (event.type === "final") {
@@ -3720,10 +3925,10 @@ export class DateCompanionSessionController {
         this.snapshot.activeQaMode !== "person" ||
         this.currentPersonQaTarget()?.historyKey !== target.historyKey
       ) return null;
-      const qaHistory = this.appendPersonQaHistory(target, finalAnswer);
+      const history = this.appendPersonQaHistory(target, finalAnswer);
       this.update({
-        qaState: { status: "complete", answer: finalAnswer },
-        qaHistory
+        qaState: { status: "complete", answer: finalAnswer, historyUnavailable: history.historyUnavailable },
+        qaHistory: history.answers
       });
       return finalAnswer;
     } catch (error) {
@@ -3760,6 +3965,8 @@ export class DateCompanionSessionController {
   };
 
   dispose() {
+    this.scopeChannel?.close();
+    this.scopeChannel = null;
     this.disposed = true;
     this.initialized = false;
     this.authController?.abort();
@@ -3776,11 +3983,8 @@ export function useDateCompanionSession(options: DateCompanionSessionOptions = {
 
   useEffect(() => {
     void controller.initialize();
-    const channel = withdrawalNotifications();
-    if (channel) channel.onmessage = event => {
-      if (event.data && typeof event.data === "object") controller.refreshWithdrawalScope(event.data);
-    };
-    return () => { channel?.close(); controller.dispose(); };
+    controller.watchWithdrawalScope();
+    return () => controller.dispose();
   }, [controller]);
 
   return {

@@ -156,7 +156,7 @@ async function registerFixtureUser(baseURL: string, email: string) {
 
 async function login(page: Page, email: string) {
   await page.goto("/date-companion", { timeout: 20_000, waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: "登录，回到你的私人空间。" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "欢迎回来" })).toBeVisible();
   await page.getByLabel("邮箱").fill(email);
   await page.getByLabel("密码").fill(password);
   await page.getByRole("button", { name: "登录" }).click();
@@ -184,7 +184,7 @@ async function enterCompanionAndCreateRelationship(page: Page) {
     reused: boolean;
   };
   expect(payload.reused).toBe(false);
-  await expect(page.getByRole("heading", { name: /今天，有什么\s*值得留在心里？/u })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^和.+的见面$/u })).toBeVisible();
   return payload.relationship.id;
 }
 
@@ -700,7 +700,7 @@ test("Toy response loss survives page close and resumes the existing Date Compan
       && response.request().method() === "DELETE"
     );
     await page.goto("/date-companion/a", { timeout: 20_000, waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: /今天，有什么\s*值得留在心里？/u })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^和.+的见面$/u })).toBeVisible();
     const recoveredReceiptResponse = await recoveredReceiptResponsePromise;
     const recoveredReceipt = await recoveredReceiptResponse.json() as {
       ingestionReceipt: UploadReceipt["ingestionReceipt"];

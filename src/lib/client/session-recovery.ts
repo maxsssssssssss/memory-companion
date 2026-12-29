@@ -17,6 +17,10 @@ export function watchSession(
     if (root.hasAttribute("data-session-shield")) return;
     focus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     root.setAttribute("data-session-shield", "");
+    // Hiding a surface does not silence an already playing private clip.
+    for (const media of document.querySelectorAll<HTMLMediaElement>("audio, video")) {
+      if (!media.paused) media.pause();
+    }
   };
   const reveal = (restore: boolean) => {
     if (retry.open) retry.close();
@@ -118,6 +122,7 @@ export function watchSession(
   }, { signal });
 
   return {
+    get revision() { return revision; },
     bind(value: string | null) {
       if (!value) return false;
       if (revision && value !== revision) { expire(); return false; }

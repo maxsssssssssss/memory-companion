@@ -29,6 +29,7 @@ export type CompanionUploadPresentation = {
   cleanupWarningMessage?: string;
   failureStage?: "upload" | "read" | "processing" | "cache" | "relationship_import";
   hasReceipt?: boolean;
+  toyUnavailable?: boolean;
   uploadId?: string;
   fileName?: string;
   recordingDate?: string;
@@ -63,6 +64,29 @@ const MAX_CLIENT_FILE_BYTES = 300 * 1024 * 1024;
 function localDateValue(date = new Date()) {
   const offsetDate = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
   return offsetDate.toISOString().slice(0, 10);
+}
+
+function useLocalToday() {
+  const [today, setToday] = useState(() => localDateValue());
+  useEffect(() => {
+    let midnight: ReturnType<typeof setTimeout>;
+    const refresh = () => {
+      clearTimeout(midnight);
+      const now = new Date();
+      setToday(localDateValue(now));
+      const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      midnight = setTimeout(refresh, tomorrow.getTime() - now.getTime());
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearTimeout(midnight);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+  return today;
 }
 
 function clientFileSelectionError(file: File): string | null {
@@ -103,6 +127,9 @@ export function CompanionHome({
   onResolveToyReceipt,
   onUpload
 }: CompanionHomeProps) {
+  const today = useLocalToday();
+  const selectionRevision = useRef(0);
+  const submittedRevision = useRef(0);
   const submitLatchRef = useRef(false);
   const previousUploadStatusRef = useRef(uploadState.status);
   const savedForm = bookHomeForm(book.scopeKey);
@@ -120,7 +147,8 @@ export function CompanionHome({
   useEffect(() => {
     const previousStatus = previousUploadStatusRef.current;
     previousUploadStatusRef.current = uploadState.status;
-    if (uploadState.status === "ready" && previousStatus !== "ready") {
+    if (uploadState.status === "ready" && previousStatus !== "ready"
+      && submittedRevision.current === selectionRevision.current) {
       setBookFormOpen(false);
       setFile(null);
       setToySelection(null);
@@ -129,6 +157,7 @@ export function CompanionHome({
   }, [uploadState.status]);
 
   const selectFile = (nextFile: File | null) => {
+    selectionRevision.current++;
     setToySelection(null);
     if (!nextFile) {
       setFile(null);
@@ -146,6 +175,7 @@ export function CompanionHome({
   };
 
   const selectToyRecording = (selection: ToySyncSelection) => {
+    selectionRevision.current++;
     setBookFormOpen(true);
     const validationError = clientFileSelectionError(selection.file);
     if (validationError) {
@@ -161,7 +191,11 @@ export function CompanionHome({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!file || !effectiveRecordingDate || busy || submitLatchRef.current) return;
+    if (!file || !effectiveRecordingDate || effectiveRecordingDate > localDateValue()
+      || busy || submitLatchRef.current || (activeToySelection && uploadState.toyUnavailable)) return;
+    const revision = selectionRevision.current;
+    submittedRevision.current = revision;
+    setFileError(null);
     submitLatchRef.current = true;
     let toyAttempt: ToySyncUploadAttempt | null = null;
     let toyReceiptRecorded = false;
@@ -192,6 +226,7 @@ export function CompanionHome({
           : undefined
       );
       if (!toyReceiptRecorded) await toyAttempt?.finish(receiptReceived);
+      if (revision !== selectionRevision.current) return;
       if (activeToySelection && receiptReceived) {
         setFile(current => current === file ? null : current);
         setToySelection(current => current?.file === file ? null : current);
@@ -202,6 +237,7 @@ export function CompanionHome({
       }
     } catch {
       await toyAttempt?.finish(false).catch(() => undefined);
+      if (revision !== selectionRevision.current) return;
       if (activeToySelection && toyAttempt) {
         setToySelection((current) => current?.duplicateKey === activeToySelection.duplicateKey
           ? { ...current, recordingDateLocked: true }
@@ -213,17 +249,43 @@ export function CompanionHome({
     }
   };
 
+  const recordingResult = (uploadId: string) => {
+    const saved = book.calendar?.find(row => row.sourceUploadId === uploadId && !row.failed && !row.loading);
+    if (saved) return {
+      status: "ready" as const,
+      href: book.href("/date-companion/a/recap?interaction=" + encodeURIComponent(saved.id))
+    };
+    // The session starts polling as soon as the server acknowledges a file.
+    // An uploaded or queued receipt alone does not confirm active processing.
+    if (uploadState.uploadId === uploadId && uploadState.status === "processing"
+      && (!uploadState.jobStatus || ["uploaded", "waiting"].includes(uploadState.jobStatus))) return;
+    if (currentInteraction && (currentInteraction.sourceUploadId ?? currentInteraction.id) === uploadId) {
+      return {
+        status: currentInteraction.status,
+        href: currentInteraction.status === "ready" ? book.currentRecapHref : undefined
+      };
+    }
+    if (uploadState.uploadId === uploadId && uploadState.status === "processing") return { status: "processing" as const };
+  };
+
   return <BookHome book={book} currentInteraction={currentInteraction} uploadState={uploadState}
-    file={file} fileError={fileError} recordingDate={effectiveRecordingDate} dateMax={localDateValue()}
+    file={file} fileError={fileError} recordingDate={effectiveRecordingDate} dateMax={today}
     toySelection={activeToySelection} open={bookFormOpen} onOpenChange={setBookFormOpen}
     onSelectFile={selectFile} onDate={setRecordingDate} onSubmit={submit}
     statusLabel={statusCopy(uploadState)} onRetryRead={onRetryRead}
     homeContent={homeContent} participantNotice={participantNotice} participantReviewHref={participantReviewHref} relationshipName={displayName}
     onOpenSource={onOpenSource}
-    renderToy={toySyncEnabled && accountId && relationshipId ? (close) => <ToyAudioSync
+    renderToy={toySyncEnabled && accountId && relationshipId ? (close, focusFile) => <ToyAudioSync
       key={`${accountId}:date_companion:${relationshipId}`} accountId={accountId} relationshipId={relationshipId}
       busy={busy} destination="date_companion" mode="select"
       paperLoading
+      receptionUnavailable={uploadState.toyUnavailable}
+      recordingResult={recordingResult}
+      onManualUpload={() => {
+        if (activeToySelection) selectFile(null);
+        setBookFormOpen(true);
+        focusFile();
+      }}
       onSelect={selection => { selectToyRecording(selection); close(); }}
       onResolveReceipt={onResolveToyReceipt} runtime={toySyncRuntime} selectedDuplicateKey={toySelection?.duplicateKey}
     /> : undefined} />;

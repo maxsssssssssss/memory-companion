@@ -1,4 +1,5 @@
-import { bindSessionRevision, duringRevocation, invalidationCount, loginFence, sessionGeneration } from "./session-change";
+import { bindDraftSession, loggedInSince, now } from "./draft-revocation";
+import { bindSessionRevision, duringRevocation, hasSessionRecovery, invalidationCount, loginFence, sessionGeneration } from "./session-change";
 
 type LogoutState = "failed" | "cancelled" | "timeout" | "network" | "expired" | "replaced" | "unknown" | "superseded";
 
@@ -52,6 +53,11 @@ export function createSessionLogout(request: (input: string, init: RequestInit) 
     if (ticket === read && !signal?.aborted && response.ok) {
       const next = response.headers.get(header);
       if (epoch !== sessionGeneration() || !bindSessionRevision(next)) throw new LogoutFailure("superseded");
+      if (hasSessionRecovery() && user && typeof user === "object" && "id" in user && typeof user.id === "string") {
+        const current = () => epoch === sessionGeneration() && ticket === read && !signal?.aborted;
+        await bindDraftSession(user.id, current);
+        if (!current()) throw new LogoutFailure("superseded");
+      }
       revision = next;
     }
     return user;
@@ -93,6 +99,8 @@ export function createSessionLogout(request: (input: string, init: RequestInit) 
 
   async function revokeSession(expected: string, signal: AbortSignal | undefined,
     validate: (response: Response) => Promise<unknown>, current: () => boolean, login: string | null) {
+    const started = now();
+    const guarded = hasSessionRecovery();
     let failure: LogoutFailure | undefined;
     try {
       await bounded(8000, signal, async deadline => {
@@ -125,6 +133,23 @@ export function createSessionLogout(request: (input: string, init: RequestInit) 
       // identity sample. Recovery rechecks after the revocation lock exits.
       if (login !== loginFence() || notices !== invalidationCount()) throw new LogoutFailure("replaced");
       if (failure) throw new LogoutFailure("expired", failure);
+      // With asymmetric notification permissions, both the broadcast and
+      // the login fence may be missing. Sample again after the first reply
+      // arrived, before deleting drafts on behalf of a live product screen.
+      if (guarded) {
+        let final: Response;
+        try {
+          final = await bounded(4000, signal, deadline =>
+            request("/api/auth/me", { method: "GET", cache: "no-store", signal: deadline }));
+          await final.body?.cancel();
+        } catch (cause) {
+          throw new LogoutFailure(current() ? "unknown" : "superseded", cause);
+        }
+        const newLogin = await loggedInSince(started);
+        if (!current()) throw new LogoutFailure("superseded");
+        if (newLogin || login !== loginFence() || notices !== invalidationCount() || final.ok) throw new LogoutFailure("replaced");
+        if (final.status !== 401) throw new LogoutFailure("unknown");
+      }
       return;
     }
     const actual = check.headers.get(header);

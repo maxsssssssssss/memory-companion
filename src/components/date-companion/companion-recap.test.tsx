@@ -180,7 +180,7 @@ describe("CompanionRecap", () => {
     openSpeakers();
     fireEvent.click(screen.getByRole("button",{name:"混有不同声音，逐段核对"}));
     expect(screen.getByRole("button",{name:"完成本次复盘"})).toBeDisabled();
-    const selects = screen.getAllByRole("combobox");
+    const selects = within(screen.getByRole("dialog", {name:"核对说话人"})).getAllByRole("combobox");
     expect(selects.every(el=>(el as HTMLSelectElement).value==="unresolved")).toBe(true);
     fireEvent.click(screen.getByRole("button",{name:"保存分段核对，继续留作草稿"}));
     await waitFor(()=>expect(onSaveSegmentReview).toHaveBeenCalledWith([{speakerId:"speaker_1",role:"unresolved",reviewedSegments:[]}]));
@@ -637,6 +637,8 @@ describe("CompanionRecap", () => {
     const memory = openMemory();
     fireEvent.click(screen.getByRole("checkbox", { name: /这次也整理进长期记忆/u }));
     expect(await screen.findByRole("alert")).toHaveTextContent("仍可完成本次复盘");
+    expect(screen.getByRole("checkbox",{name:/这次也整理进长期记忆/})).not.toBeChecked();
+    expect(screen.getByRole("button",{name:"仅完成本次"})).toBeEnabled();
     expect(screen.getByRole("button", { name: "完成本次复盘" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "完成本次复盘" }));
     await waitFor(() => expect(onFinalize).toHaveBeenCalledWith(
@@ -689,6 +691,7 @@ describe("CompanionRecap", () => {
       />
     );
 
+    fireEvent.click(screen.getByLabelText("更多本次复盘工具"));
     expect(screen.getByRole("button", { name: "翻看长期记忆" })).toBeVisible();
     expect(screen.queryByText("等待整理")).not.toBeInTheDocument();
   });
@@ -1044,7 +1047,9 @@ describe("CompanionRecap", () => {
     openItem();
     expect(screen.getByRole("button", { name: "修改" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "这条不留下" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Ta 说起了什么/ }));
     expect(itemCard("mentioned-1")).toHaveAttribute("data-disposition", "excluded");
+    fireEvent.click(screen.getByRole("button", { name: /这次值得记住/ }));
     fireEvent.click(screen.getByRole("button", { name: "修改" }));
     const editor = screen.getByRole("textbox", { name: "修改摘要" });
     fireEvent.change(editor, { target: { value: "用户修改后的内容" } });

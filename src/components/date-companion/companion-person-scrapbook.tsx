@@ -2,17 +2,21 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type MouseEvent } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type MouseEvent } from "react";
+import { FolioStatus, type PersonFolioProps } from "./person-folio";
 import type { DateCompanionPersonArchiveState } from "@/lib/client/date-companion-people";
 import type { DateCompanionSessionValue } from "@/lib/client/date-companion-session";
 import { PERSON_MATERIAL_READ_TIMEOUT_MS } from "@/lib/client/date-companion-read-deadline";
-import type { DateCompanionConfirmedPerson, InteractionVM } from "@/lib/domain/date-companion";
+import type { InteractionVM } from "@/lib/domain/date-companion";
 import { bookMeetingTitle } from "./book-recap";
 import { CompanionPersonReader } from "./companion-person-reader";
 import { usePersonBookNavigation } from "./person-book-navigation";
 import { claimPersonBookEntry, hasPersonBookEntry } from "./person-book-entrance";
-import { PaperChoiceInk, usePaperChoiceMotion } from "./paper-state-motion";
-import { confirmedDirectory, currentScrapbookPerson, personScrapbookContent, scrapbookReaderKey, type ScrapbookMaterial } from "./companion-person-scrapbook-model";
+import { PersonIndex } from "./person-index";
+import { indexReader, type Filter } from "./person-index-model";
+import { rememberSettings } from "./people-settings-path";
+import { PersonDirectory, returnToDirectory } from "./person-directory";
+import { personIdentities, personScrapbookContent, scrapbookReaderKey, type ScrapbookMaterial } from "./companion-person-scrapbook-model";
 // These two visual stylesheets and their relative assets are shared with the calibrated
 // scrapbook. Next emits the assets locally; the independent fixture app is never imported.
 import "./person-scrapbook/featured.css";
@@ -20,6 +24,7 @@ import "./person-scrapbook/panels.css";
 import "./companion-person-scrapbook.css";
 
 type Props = {
+  Cover?: ComponentType<PersonFolioProps>;
   screen: "people" | "person";
   accountId: string;
   relationshipId: string | null;
@@ -33,11 +38,7 @@ type Props = {
   meetingHref: (id: string) => string;
 };
 
-const filterNames = { all: "全部", meeting: "历次见面", recent: "最近提到", shared: "共同经历", promise: "明确约定", archive: "人物档案", suggestion:"续聊建议" } as const;
-type Filter = keyof typeof filterNames;
 const dotted = (iso: string) => iso.slice(0, 10).replaceAll("-", ".");
-const normalize = (value: string) => value.normalize("NFKC").trim().toLocaleLowerCase("zh-CN");
-const nameOf = (person: DateCompanionConfirmedPerson) => person.displayName?.trim() || "未命名人物";
 const arrow = <span aria-hidden="true" className="pa-arrow"> →</span>;
 const mobileQuery = "(max-width:760px)";
 function listenWidth(callback: () => void) {
@@ -48,18 +49,12 @@ function listenWidth(callback: () => void) {
 function isMobile() { return window.matchMedia(mobileQuery).matches; }
 function isDesktopServer() { return false; }
 
-function setQueryParam(key: string, value: string) {
-  const url = new URL(window.location.href);
-  if (value) url.searchParams.set(key, value);
-  else url.searchParams.delete(key);
-  window.history.replaceState(null, "", url.pathname + url.search + url.hash);
-}
-
 function Retry({ message, retry }: { message: string; retry: () => void }) {
   return <div className="scrap-warning" role="alert"><span>{message}</span><button type="button" onClick={retry}>重新读取</button></div>;
 }
 
-export function PersonScrapbookLoading() {
+export function PersonScrapbookLoading({ folio = false }: { folio?: boolean }) {
+  if (folio) return <FolioStatus><p role="status">正在翻开人物剪贴册…</p></FolioStatus>;
   return <section className="person-scrapbook scrap-loading" aria-label="人物">
     <div className="scrap-pagebar"><p role="status">正在翻开人物剪贴册…</p></div>
     <div className="scrap-feature" aria-hidden="true"><div className="scrap-board" data-has-lead="true" data-has-meeting="false">
@@ -69,43 +64,14 @@ export function PersonScrapbookLoading() {
   </section>;
 }
 
-function Directory({ session, personHref, managementHref }: Pick<Props, "session" | "personHref" | "managementHref">) {
-  const params = useSearchParams();
-  const query = params?.get("q") ?? "";
-  const people = confirmedDirectory(session.memoryBridgeState);
-  const currentId = currentScrapbookPerson(session.memoryBridgeState);
-  const listed = people.map(person => {
-    const name = nameOf(person);
-    const duplicates = people.filter(other => nameOf(other) === name);
-    const label = duplicates.length > 1 ? name + " · 同名人物 " + (duplicates.findIndex(other => other.id === person.id) + 1) : name;
-    return { person, name, label };
-  }).filter(entry => normalize(entry.label).includes(normalize(query)));
-  const last = session.viewModel.recap.history.filter(m => m.persistenceStatus === "confirmed" && m.sourceState !== "explicitly_deleted")
-    .sort((a, b) => b.recordingDate.localeCompare(a.recordingDate))[0];
-  return <section className="pa-page pa-directory" aria-labelledby="person-directory-title">
-    <div className="pa-head"><div><h1 id="person-directory-title">全部人物</h1><p>由你确认的 {people.length} 位人物</p></div>
-      <Link className="pa-quiet" href={managementHref("people").split("#")[0] + "#new-person-name"}>新增人物 ＋</Link></div>
-    {!currentId && <p className="scrap-warning">当前关系的人物尚待核对。 <Link href={managementHref("people")}>核对我和 Ta</Link></p>}
-    {people.length > 0 && <label className="pa-search"><span>搜索人物</span><input type="search" value={query}
-      onChange={e => setQueryParam("q", e.currentTarget.value)} placeholder="输入人物称呼" /></label>}
-    {listed.length ? <ul className="pa-people">{listed.map(({ person, name, label }) =>
-      <li key={person.id}><Link className="person-directory-link" href={personHref(person.id)}>
-        <span className="pa-person-mark" aria-hidden="true">{Array.from(name)[0]}</span>
-        <span className="pa-person-label"><span className="pa-person-name">{label}</span>
-          <small>{person.id === currentId && last ? "最近一次见面　" + dotted(last.recordingDate) : "由你确认　" + dotted(person.confirmedAt)}</small></span>
-        {person.id === currentId && <span className="pa-current">当前 Ta</span>}{arrow}
-      </Link></li>)}</ul> : <div className="pa-empty"><h2>{people.length ? "没有找到这位人物" : "还没有已确认的人物"}</h2>
-        {people.length ? <button type="button" onClick={() => setQueryParam("q", "")}>清除搜索</button> : <p>确认一位人物后，可以从这里翻看这个人的记录。</p>}</div>}
-    <div className="pa-directory-foot"><Link className="pa-row-link" href={managementHref("privacy")}>人物设置与数据管理 {arrow}</Link></div>
-  </section>;
-}
-
 type SourceButton = (material: ScrapbookMaterial, trigger: HTMLButtonElement, detail: number) => void;
-function SourceLink({ material, onSource, className }: { material: ScrapbookMaterial; onSource: SourceButton; className: string }) {
+function SourceLink({ material, onSource, className, context }: { material: ScrapbookMaterial; onSource: SourceButton; className: string; context?: string }) {
   const direct = material.archiveEntry ? material.archiveEntry.sourceOrigin === "direct_conversation" :
     material.sources.length > 0 && material.sources.every(s => s.presentation === "direct_quote" && (!s.sourceOrigin || s.sourceOrigin === "direct_conversation"));
+  const label = direct ? "查看原话" : "查看依据";
   return <button type="button" className={className} data-person-reading-key={"material-" + material.id}
-    onClick={e => onSource(material, e.currentTarget, e.detail)}>{direct ? "查看原话" : "查看依据"}{arrow}</button>;
+    aria-label={context ? label + " · " + context : undefined}
+    onClick={e => onSource(material, e.currentTarget, e.detail)}>{label}{arrow}</button>;
 }
 
 type MeetingLinkProps = { meeting: InteractionVM; href: (id: string) => string; remember: (trigger: HTMLElement) => void; className: string };
@@ -148,7 +114,8 @@ function MaterialReadStatus({ details, archive, recovered, archiveHref }: {
   </div>;
 }
 
-function Featured({ data, onSource, meetingHref, remember, archiveHref, manageHref, pending, complete, emptyConfirmed, entryScope }: {
+function Featured({ data, name, onSource, meetingHref, remember, archiveHref, manageHref, pending, complete, emptyConfirmed, entryScope }: {
+  name: string;
   data: Content; onSource: SourceButton; meetingHref: Props["meetingHref"]; remember: MeetingLinkProps["remember"];
   archiveHref: string; manageHref: string; pending: boolean; complete: boolean; emptyConfirmed: boolean; entryScope: string;
 }) {
@@ -248,7 +215,6 @@ function Featured({ data, onSource, meetingHref, remember, archiveHref, manageHr
       if (startFrame.current === frame) startFrame.current = null;
     };
   }, [entryPath, entryScope, data.person, lead?.id, shared?.id, latest?.id, narrow, leadSlot]);
-  const name = nameOf(data.person!);
   const longName = Array.from(name).length > 9;
   const parts = longName ? /^(.+?)(（[^（）]+）|\([^()]+\))$/u.exec(name) : null;
   const byline = (item: ScrapbookMaterial) => <div className="scrap-byline"><time dateTime={item.date}>{dotted(item.date)}</time>
@@ -285,113 +251,27 @@ function Featured({ data, onSource, meetingHref, remember, archiveHref, manageHr
   </div>;
 }
 
-// Reserve the intrinsic size of the current API's finite error messages, rather
-// than fixing a height or clipping a longer explanation on a narrow screen.
-const searchStatusReserve = [
-  "本次检索未完成。内容已经在别处更新，请重新读取后再试。",
-  "本次检索未完成。这段记录不存在，或已经无法访问。",
-  "本次检索未完成。这项内容还不符合保存条件，请核对人物和原话来源。",
-  "本次关系材料检索已完成，查到 999 条匹配材料。"
-];
-
-
-function searchFailureText(message: string) {
-  // Transport errors are not user-facing explanations. Do not guess their
-  // cause, but keep meaningful Chinese business errors supplied by the API.
-  const detail = message.trim();
-  return detail !== "搜索没有完成" && /[\u3400-\u9fff]/.test(detail) && !/Failed to fetch|NetworkError|Load failed|Network request failed|fetch failed/i.test(detail)
-    ? "本次检索未完成。" + detail
-    : "关系材料检索未完成。";
-}
-
-function Archive({ data, name, sectionHref, managementHref, filter, query, onSource, meetingHref, remember, session, complete, scope }: {
-  data: Content; name: string; sectionHref: string; managementHref: Props["managementHref"];
-  filter: Filter; query: string; onSource: SourceButton; meetingHref: Props["meetingHref"];
-  remember: MeetingLinkProps["remember"]; session: DateCompanionSessionValue; complete: boolean; scope: string;
-}) {
-  const [failed, setFailed] = useState<{ id: string; message: string; target: "open" | "done" } | null>(null);
-  const options: Filter[] = data.isCurrent ? ["all", "meeting", "recent", "shared", "promise", "archive"] : ["all", "archive"];
-  if (data.isCurrent && data.materials.some(m => m.kind === "suggestion")) options.push("suggestion");
-  const selected = options.includes(filter) ? filter : "all";
-  const filterRail = useRef<HTMLDivElement>(null);
-  const choice = usePaperChoiceMotion({ container: filterRail, value: selected, scope });
-  const needle = normalize(query);
-  const search = session.searchState;
-  const isSearch = data.isCurrent && search.status !== "idle" && search.query === query.trim();
-  const searchPhase = isSearch ? search.status : "idle";
-  const searching = searchPhase === "loading";
-  const searchIds = new Set(isSearch && search.status === "ready" ? search.results.map(r => r.id) : []);
-  const searchCount = data.materials.filter(m => searchIds.has(m.promise?.originatingRecapItemId ?? m.id)).length;
-  const expandedResults = isSearch && search.status === "ready";
-  const searchMessage = isSearch && search.status === "error" ? searchFailureText(search.message)
-    : searching ? "正在检索关系材料…"
-    : expandedResults ? `关系材料匹配 ${searchCount} 条，已合并到下方结果。`
-    : "";
-  const matches = [
-    ...data.meetings.map(meeting => ({ kind: "meeting" as const, id: meeting.relationshipInteractionId!,
-      date: meeting.recordingDate, text: bookMeetingTitle(meeting), summary: meeting.savedExcerpt, meeting })),
-    ...data.materials.map(material => ({ kind: material.kind, id: material.id,
-      date: material.date, text: material.text, summary: material.archiveEntry?.title, material }))
-  ].filter(row => !needle ||
-    normalize([row.text, row.summary, row.date, dotted(row.date), filterNames[row.kind]].join(" ")).includes(needle) ||
-    row.kind !== "meeting" && searchIds.has(row.material.promise?.originatingRecapItemId ?? row.id))
-    .sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
-  const rows = selected === "all" ? matches : matches.filter(row => row.kind === selected);
-  const saving = session.mutationState.status === "saving";
-  async function changePromise(material: ScrapbookMaterial) {
-    const promise = material.promise;
-    if (!data.isCurrent || !promise || saving) return;
-    const retry = failed?.id === promise.id;
-    const target = retry ? failed.target : promise.status === "done" ? "open" : "done";
-    try { await session.updatePromise(promise.id, promise.version, target, { reconcile: retry }); setFailed(null); }
-    catch (error) { setFailed({ id: promise.id, target, message: error instanceof Error ? error.message : "约定状态暂时没有保存，请重试。" }); }
-  }
-  function submitSearch(event: FormEvent) {
-    event.preventDefault();
-    if (data.isCurrent && query.trim() && !searching) void session.searchRelationship(query.trim());
-  }
-  return <section className="pa-page pa-archive" aria-labelledby="person-history-title">
-    <Link className="pa-back" href={sectionHref}>← 返回{name}</Link>
-    <div className="pa-head"><div><h1 id="person-history-title">全部经历</h1>
-      <p>{data.isCurrent ? name + "的已确认材料与本段关系已保存的见面" : name + "的可追溯人物档案"}</p></div></div>
-    <form className="pa-search" onSubmit={submitSearch}>
-      <label htmlFor="person-history-search">筛选已读经历</label>
-      <input id="person-history-search" type="search" value={query} placeholder="关键词或日期"
-        onChange={e => setQueryParam("q", e.target.value)} />
-      {data.isCurrent && <button type="submit" data-search-submit="" aria-disabled={!query.trim() || searching}
-        aria-busy={searching}>{searchPhase === "error" ? "重试检索" : "检索关系材料"}</button>}
-    </form>
-    {data.isCurrent && <div className="scrap-search-status" data-search-phase={searchPhase}>
-      {searchStatusReserve.map(message => <div className="scrap-search-reserve" aria-hidden="true" key={message}>{message}</div>)}
-      <div id="person-history-search-status" role="status" aria-atomic="true"><p>{searchMessage}</p></div>
-    </div>}
-    {data.isCurrent && <div ref={filterRail} className="pa-filters" role="group" aria-label="按内容筛选">{options.map(key =>
-      <button type="button" key={key} data-paper-choice-value={key} aria-pressed={selected === key}
-        onClick={event => { if (choice.choose(key, event.detail)) setQueryParam("filter", key === "all" ? "" : key); }}>{filterNames[key]}</button>)}
-      <PaperChoiceInk inkRef={choice.ink} /></div>}
-    <div className="pa-order"><h2 id="person-history-results" tabIndex={-1} aria-live="polite">{filterNames[selected]} · {expandedResults ? "匹配" : needle ? "已读匹配" : "已读"} {rows.length} 条</h2><span>按记录日期，从近到远</span></div>
-    {rows.length ? <ol className="pa-timeline">{rows.map(row => <li key={row.kind + row.id}>
-      <time dateTime={row.date}>{dotted(row.date)}</time>
-      <div className="pa-entry"><small>{row.kind === "meeting" ? "已保存的复盘" : filterNames[row.kind]}{row.kind === "promise" && row.material.promise && (row.material.promise.status === "done" ? " · 已完成" : " · 仍在继续")}</small>
-        {row.kind === "meeting" ? <><h2>{row.text}</h2>{row.summary && <p>{row.summary}</p>}</> :
-          <>{row.material.archiveEntry && row.summary && row.summary !== row.text && <h2>{row.summary}</h2>}<p className="pa-entry-main">{row.text}</p></>}</div>
-      <div className="pa-entry-actions">{row.kind === "meeting" ?
-        <MeetingLink meeting={row.meeting} href={meetingHref} remember={remember} className="pa-text" /> :
-        <><SourceLink material={row.material} onSource={onSource} className="pa-text" />
-          {row.material.promise && <button type="button" className="pa-text pa-secondary" disabled={saving} onClick={() => void changePromise(row.material)}>
-            {failed?.id === row.material.promise.id ? "重试保存" : row.material.promise.status === "done" ? "恢复为仍在继续" : "标为已完成"}</button>}
-          {failed?.id === row.id && <span role="alert">{failed.message}</span>}</>}</div>
-    </li>)}</ol> : <div className="pa-empty"><h2>{matches.length ? "匹配的记录在其他分类" : needle ? "已读经历中没有匹配记录" : complete ? "这一栏还没有记录" : "当前还没有读到这一栏的记录"}</h2></div>}
-    {data.isCurrent && <div className="pa-directory-foot"><Link className="pa-row-link" href={managementHref("records")}>管理相处记录 {arrow}</Link></div>}
-  </section>;
-}
-
 export function CompanionPersonScrapbook(props: Props) {
-  const { session, screen, relationshipId, personId, archiveState } = props;
+  const { session, screen, relationshipId, personId, archiveState, Cover } = props;
   const params = useSearchParams();
   const pathname = usePathname();
-  const query = params?.get("q") ?? "";
+  const scope = JSON.stringify([props.accountId, relationshipId, personId]);
+  const raw = params?.get("q") ?? "";
+  const owner = typeof window === "undefined" ? null : history.state?.personSearchScope
+    ?? history.state?.personIndex?.scope ?? history.state?.personBookReader?.scope;
+  const query = owner && owner !== scope ? "" : raw;
   const sourceParams = new URLSearchParams(params?.toString());
+  if (raw && !query) sourceParams.delete("q");
+  useLayoutEffect(() => {
+    if (!personId || !raw || params?.get("section") !== "archive") return;
+    if (!query) {
+      const url = new URL(location.href);
+      url.searchParams.delete("q");
+      history.replaceState(null, "", url);
+    } else if (!owner) {
+      history.replaceState({ ...history.state, personSearchScope: scope }, "");
+    }
+  }, [personId, scope, owner, query, raw, params]);
   for (const key of ["personSource", "personFull", "resumeMeeting"]) sourceParams.delete(key);
   const pageHref = pathname + (sourceParams.size ? "?" + sourceParams : "");
   const section = sourceParams.get("section");
@@ -411,7 +291,6 @@ export function CompanionPersonScrapbook(props: Props) {
   const pending = archiveState.status === "loading" || archiveState.status === "idle" || details?.status === "loading" || details?.status === "idle";
   const complete = (!data.isCurrent || session.relationshipDetailsLoaded) && archiveState.status === "ready";
   const hasError = details?.status === "error" || archive.status === "error";
-  const scope = JSON.stringify([props.accountId, relationshipId, personId]);
   const presentation = useRef<{ scope: string; held: boolean; data: Content } | null>(null);
   if (!presentation.current || presentation.current.scope !== scope) presentation.current = { scope, held: false, data };
   // Only the exceptional, partially-read composition keeps its paper positions.
@@ -445,31 +324,48 @@ export function CompanionPersonScrapbook(props: Props) {
     url.searchParams.set("returnTo", returnUrl.pathname + returnUrl.search);
     return url.pathname + url.search + url.hash;
   };
-  if (state.status === "error") return <div className="person-scrapbook"><Retry message={state.message} retry={() => void session.ensureMemoryBridgeLoaded(true)} /></div>;
-  if (state.status !== "ready") return <PersonScrapbookLoading />;
-  if (screen === "people") return <div className="person-scrapbook"><Directory {...props} /></div>;
-  if (!data.person || archiveState.status === "not_found") return <div className="person-scrapbook"><section className="pa-page">
+  const folio = Boolean(Cover && screen === "person" && !section);
+  if (state.status === "error") {
+    const retry = <Retry message={state.message} retry={() => void session.ensureMemoryBridgeLoaded(true)} />;
+    return folio ? <FolioStatus>{retry}</FolioStatus> : <div className="person-scrapbook">{retry}</div>;
+  }
+  if (state.status !== "ready") return <PersonScrapbookLoading folio={folio} />;
+  if (screen === "people") return <PersonDirectory {...props} />;
+  if (!data.person || archiveState.status === "not_found") return <FolioStatus>
     <Link className="pa-back" href={props.directoryHref}>← 全部人物</Link><h1>{personId ? "没有找到这位人物" : "当前关系的人物尚待核对"}</h1>
     <p>{personId ? "这位人物不存在、尚未确认，或不属于当前账号。" : "先核对这段关系中的我和 Ta，再翻开对应的剪贴册。"}</p>
-    {!personId && <Link href={props.managementHref("people")}>核对我和 Ta</Link>}</section></div>;
+    {!personId && <Link href={props.managementHref("people")}>核对我和 Ta</Link>}</FolioStatus>;
   const detailHref = props.personHref(data.person.id);
   const archiveUrl = new URL(detailHref, "http://localhost");
   archiveUrl.searchParams.set("section", "archive");
-  const name = nameOf(data.person);
+  const { name, label, suffix } = personIdentities(state.people)(data.person);
   const archiveHref = archiveUrl.pathname + archiveUrl.search;
-  return <div className="person-scrapbook" data-person-book-id={section ? undefined : data.person.id}>
-    {section === "archive" ? <Archive data={data} name={name} sectionHref={detailHref} managementHref={props.managementHref}
-      filter={(params?.get("filter") || "all") as Filter} query={query} onSource={onSource} session={session}
-      meetingHref={meetingHref} remember={nav.rememberMeeting} complete={complete} scope={scope} /> : <>
+  const reader = nav.sourceId && section === "archive" ? indexReader(data, nav.sourceId) : undefined;
+  const status = <MaterialReadStatus key={"status-"+scope} details={details} archive={archive} archiveHref={archiveHref}
+    recovered={!section && presentation.current.held && complete && !hasError} />;
+  return <div className="person-scrapbook" data-flight-status={hasError ? "error" : complete ? "ready" : "pending"} data-person-book-id={section ? undefined : data.person.id}>
+    {section === "archive" ? <PersonIndex key={scope} data={data} name={name} suffix={suffix} sectionHref={detailHref}
+      manage={props.managementHref("records")} filter={(params?.get("filter") || "all") as Filter} query={query}
+      session={session} meetingHref={meetingHref} remember={nav.rememberMeeting} openSource={nav.openSource}
+      complete={complete} scope={scope} arrival={nav.indexArrival} sourceItem={reader?.material.id} status={status} /> : Cover ?
+      <Cover key={scope} name={name} suffix={suffix} current={displayed.isCurrent}
+        lead={displayed.materials.find(m => m.kind === "recent") ?? displayed.materials.find(m => m.kind === "archive")}
+        shared={displayed.materials.find(m => m.kind === "shared")} latest={displayed.meetings[0]}
+        source={(material, context) => <SourceLink className="folio-link" material={material} onSource={onSource} context={context} />}
+        reopen={meeting => <MeetingLink className="folio-link" meeting={meeting} href={meetingHref} remember={nav.rememberMeeting} />}
+        directory={props.directoryHref} onDirectory={event => returnToDirectory(event, props.accountId, relationshipId, data.person!.id)}
+        archive={archiveHref} manage={props.managementHref("privacy")}
+        onSettings={event => rememberSettings(event, props.accountId, relationshipId, data.person!.id)}
+        pending={pending} complete={complete && !hasError} /> : <>
       <div className="scrap-pagebar"><Link href={props.directoryHref}>← 全部人物</Link></div>
-      <Featured key={scope} data={displayed} onSource={onSource} meetingHref={meetingHref} remember={nav.rememberMeeting}
+      <Featured key={scope} data={displayed} name={label} onSource={onSource} meetingHref={meetingHref} remember={nav.rememberMeeting}
         archiveHref={archiveHref} manageHref={props.managementHref("privacy")} pending={pending} complete={complete}
         emptyConfirmed={complete && !data.materials.length && !data.meetings.length}
         entryScope={entryScope} /></>}
-    <MaterialReadStatus key={scope} details={details} archive={archive} archiveHref={archiveHref}
-      recovered={presentation.current.held && complete && !hasError} />
-    {nav.sourceId && <CompanionPersonReader material={data.materials.find(m => scrapbookReaderKey(m) === nav.sourceId)} fullId={nav.fullId}
-      session={session} personId={data.person.id} personName={name} currentPerson={data.isCurrent}
+    {section !== "archive" && status}
+    {nav.sourceId && <CompanionPersonReader binding={reader?.binding}
+      material={section === "archive" ? reader?.material : data.materials.find(m => scrapbookReaderKey(m) === nav.sourceId)} fullId={nav.fullId}
+      session={session} personId={data.person.id} personName={label} currentPerson={data.isCurrent}
       onFull={nav.openFull} onBack={nav.backReader} entry={nav.sourceEntry} />}
   </div>;
 }

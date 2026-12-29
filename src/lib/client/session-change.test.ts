@@ -1,5 +1,6 @@
+import { projectRequest } from "@/components/work-review/work-project-read";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { acknowledgeLocalLogout, bindSessionRevision, duringRevocation, onSessionChange, pendingLogoutReceipt } from "./session-change";
+import { sessionFetch, acknowledgeLocalLogout, bindSessionRevision, duringRevocation, onSessionChange, pendingLogoutReceipt } from "./session-change";
 import { createFormalNotebookAdapter } from "./date-companion-notebook";
 import { PreparationRequestError } from "./date-companion-preparation-api";
 import { createSessionLogout } from "./session-logout";
@@ -267,4 +268,55 @@ it("does not let a stale discussion overwrite or erase a draft before the login 
     localStorage.removeItem(old.storageKey);
     localStorage.removeItem(key + ":login");
   }
+});
+
+it("only binds requests to the same-origin business API and checks a stale writer immediately", async () => {
+  const transport = vi.fn<typeof fetch>().mockResolvedValue(result("one"));
+  const headers = { "content-type": "application/json" };
+  await sessionFetch("/api/date-companion/preparations", { method: "POST", headers }, transport);
+  const sent = new Headers(transport.mock.calls[0][1]?.headers);
+  expect(sent.get("content-type")).toBe("application/json");
+  expect(sent.get("x-session-revision")).toBe("one");
+  expect(Object.keys(headers)).toEqual(["content-type"]);
+  for (const url of ["/api/auth/me", "/api/auth/logout", "//example.test/api/example"]) {
+    await sessionFetch(url, {}, transport);
+    expect(new Headers(transport.mock.calls.at(-1)?.[1]?.headers).has("x-session-revision")).toBe(false);
+  }
+  transport.mockResolvedValue(result("", 401));
+  request.mockResolvedValue(result("two"));
+  await sessionFetch("/api/daily-reflections", { method: "POST" }, transport);
+  await settle();
+  expect(retire).toHaveBeenCalledOnce();
+});
+
+it("rechecks a successful revocation if a new login cannot signal via either channel", async () => {
+  const transport = vi.fn().mockResolvedValueOnce(result("one")).mockResolvedValueOnce(result("one"))
+    .mockResolvedValueOnce(result("", 401)).mockResolvedValueOnce(result("two"));
+  const api = createSessionLogout((path, init) => transport(path, init));
+  await api.identify(undefined, r => r.json());
+  await expect(api.logout(undefined, async () => {})).rejects.toMatchObject({ state: "replaced" });
+  expect(transport.mock.calls.map(call => call[0])).toEqual([
+    "/api/auth/me", "/api/auth/logout", "/api/auth/me", "/api/auth/me"
+  ]);
+});
+
+it("conditions office preparation writes on the displayed session", async () => {
+  await projectRequest("/api/work-reviews/projects/sample/preparations", "POST", {});
+  expect(new Headers(request.mock.calls[0][1]?.headers).get("x-session-revision")).toBe("one");
+});
+
+it("pauses playing private media on the first shield and never resumes it automatically", async () => {
+  const audio = document.createElement("audio");
+  Object.defineProperty(audio, "paused", { value: false });
+  const pause = vi.spyOn(audio, "pause").mockImplementation(() => {});
+  const play = vi.spyOn(audio, "play").mockResolvedValue(undefined);
+  document.body.append(audio);
+  try {
+    peer();
+    expect(shielded()).toBe(true);
+    expect(pause).toHaveBeenCalledOnce();
+    await settle();
+    expect(shielded()).toBe(false);
+    expect(play).not.toHaveBeenCalled();
+  } finally { audio.remove(); }
 });

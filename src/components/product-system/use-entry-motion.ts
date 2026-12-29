@@ -160,8 +160,14 @@ function bindCard(card: HTMLElement, reduced: MediaQueryList, signal: AbortSigna
   };
 }
 
-export function useEntryMotion(accountId: string, daily: boolean, work: boolean) {
+export function useEntryMotion(accountId: string, daily: boolean, work: boolean,
+  arrive?: (home: HTMLElement) => void | (() => void)
+) {
   const root = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const home = root.current;
+    if (home && arrive) return arrive(home);
+  }, [accountId, daily, work, arrive]);
   useLayoutEffect(() => {
     const home = root.current;
     if (!home || !window.matchMedia) return;
@@ -171,7 +177,7 @@ export function useEntryMotion(accountId: string, daily: boolean, work: boolean)
     const cards = Array.from(home.querySelectorAll<HTMLElement>("a[data-product]"));
     const resets = cards.map(card => bindCard(card, reduced, signal));
     const arrivals: Animation[] = [];
-    if (firstVisit() && !reduced.matches && !document.hidden && typeof home.animate === "function") {
+    if (firstVisit() && !home.hasAttribute("data-spreading") && !reduced.matches && !document.hidden && typeof home.animate === "function") {
       const easing = "cubic-bezier(.22,.75,.25,1)";
       const heading = home.querySelector("h1")!;
       arrivals.push(heading.animate([{ opacity: .72 }, { opacity: 1 }], { duration: 210, easing }));

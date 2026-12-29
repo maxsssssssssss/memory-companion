@@ -72,10 +72,10 @@ function readyState(withMapping = true): Extract<DateCompanionMemoryBridgeState,
 
 function renderPeople(state: DateCompanionMemoryBridgeState = readyState()) {
   const actions = {
-    onCreatePerson: vi.fn(async () => undefined),
+    onCreatePerson: vi.fn(async (_name: string, _intent?: string) => undefined),
     onSaveMapping: vi.fn(async () => undefined),
     onSetRetention: vi.fn(async () => undefined),
-    onPreviewWithdrawal: vi.fn(async () => ({preview: {version: "scope-v1", totalCount: 2, retainedCount: 1, processingCount: 1}})),
+    onPreviewWithdrawal: vi.fn(async (_signal: AbortSignal) => ({preview: {version: "scope-v1", totalCount: 2, retainedCount: 1, processingCount: 1}})),
     onPurge: vi.fn(async (_version: string) => ({ purgeId: "w1", usageStopped: true as const, status: "completed", totalCount: 2, retainedCount: 1, processingCount: 1, completedCount: 2, failedCount: 0, retryable: false, updatedAt: "2026-11-24T12:00:00Z" })),
     onRetry: vi.fn(async () => undefined),
     onRefresh: vi.fn(async () => undefined)
@@ -85,6 +85,111 @@ function renderPeople(state: DateCompanionMemoryBridgeState = readyState()) {
 }
 
 describe("CompanionPeople", () => {
+  it("describes the account setting once and opens single records only for the verified pair", () => {
+    const actions = renderPeople();
+    const control = screen.getByRole("switch");
+    const copy = screen.getByText(/适用于整个账号/);
+    expect(copy).toBeVisible();
+    expect(copy).toHaveTextContent(/每次.*确认人物和内容归属.*已提交.*继续.*仍会保留.*不会补收/);
+    expect(control).toHaveAccessibleDescription(copy.textContent!);
+    expect(screen.getByRole("link", { name: "管理单场记录" }))
+      .toHaveAttribute("href", "/date-companion/a/people/person_companion?section=records");
+    expect(actions.onSetRetention).not.toHaveBeenCalled();
+    expect(actions.onPurge).not.toHaveBeenCalled();
+  });
+
+  it("offers an in-form way to add the other person and returns to it on cancel without choosing roles", () => {
+    const state = readyState(false);
+    state.people = [person("first", "林澄")];
+    const actions = renderPeople(state);
+    expect(screen.queryByRole("link", { name: "管理单场记录" })).toBeNull();
+    const next = screen.getByRole("button", { name: "继续新增人物" });
+    fireEvent.click(next);
+    const field = screen.getByLabelText("新增人物");
+    expect(field).toHaveFocus();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(next).toHaveFocus();
+    expect(screen.getByLabelText("我")).toHaveValue("");
+    expect(screen.getByLabelText("Ta")).toHaveValue("");
+    expect(actions.onCreatePerson).not.toHaveBeenCalled();
+    expect(actions.onSaveMapping).not.toHaveBeenCalled();
+  });
+
+  it("does not take another person's settings visit into the current record list", () => {
+    const state = readyState();
+    const actions = {
+      onCreatePerson: vi.fn(), onSaveMapping: vi.fn(), onSetRetention: vi.fn(), onPreviewWithdrawal: vi.fn(),
+      onPurge: vi.fn(), onRetry: vi.fn(), onRefresh: vi.fn()
+    };
+    const back = { paired: true, originPerson: "person_other", href: "/other", label: "返回人物", follow: vi.fn() };
+    const view = render(<CompanionPeople {...actions} state={state} mutationState={{status:"idle"}} back={back} />);
+    expect(screen.queryByRole("link", { name: "管理单场记录" })).toBeNull();
+    view.rerender(<CompanionPeople {...actions} state={state} mutationState={{status:"idle"}} back={{...back, originPerson: "person_companion"}} />);
+    expect(screen.getByRole("link", { name: "管理单场记录" })).toHaveAccessibleDescription(
+      "与 林澄 的相处记录 移除一场会删除这次复盘和本机稿。仍保留的录音和文字稿也会一并删除。"
+    );
+    view.rerender(<CompanionPeople {...actions} state={state} mutationState={{status:"idle"}} active={false} />);
+    expect(screen.queryByRole("link", { name: "管理单场记录" })).toBeNull();
+  });
+
+  it("does not submit a second press begun during a save, even after the reply arrives", async () => {
+    const actions = renderPeople();
+    let resolve!: () => void;
+    actions.onSetRetention.mockImplementationOnce(() => new Promise<undefined>(done => { resolve = () => done(undefined); }));
+    const control = screen.getByRole("switch");
+    fireEvent.click(control);
+    fireEvent.pointerDown(control);
+    resolve();
+    await waitFor(() => expect(control).toHaveAttribute("aria-disabled", "false"));
+    fireEvent.pointerUp(control);
+    fireEvent.click(control, {detail:1});
+    expect(actions.onSetRetention).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(control);
+    fireEvent.pointerUp(control);
+    fireEvent.click(control, {detail:1});
+    await waitFor(() => expect(actions.onSetRetention).toHaveBeenCalledTimes(2));
+  });
+
+  it("accepts a second physical touch on a newly verified version even when clicks are grouped", async () => {
+    const state = readyState();
+    const actions = renderPeople();
+    const control = screen.getByRole("switch");
+    const press = () => fireEvent(control, Object.assign(new Event("pointerdown", {bubbles:true}),{pointerType:"touch"}));
+    press();
+    fireEvent.click(control, {detail:1});
+    await waitFor(() => expect(control).toHaveAttribute("aria-disabled","false"));
+    press();
+    fireEvent.click(control, {detail:2});
+    expect(actions.onSetRetention).toHaveBeenCalledTimes(1);
+    const view = render(<CompanionPeople mutationState={{ status:"idle" }} state={state} {...actions} />);
+    const next = within(view.container).getByRole("switch");
+    fireEvent(next,Object.assign(new Event("pointerdown",{bubbles:true}),{pointerType:"touch"}));
+    fireEvent.click(next,{detail:1});
+    await waitFor(() => expect(next).toHaveAttribute("aria-disabled","false"));
+    view.rerender(<CompanionPeople mutationState={{status:"idle"}} state={{...state,setting:{...setting,enabled:false,version:1}}} {...actions}/>);
+    fireEvent(next,Object.assign(new Event("pointerdown",{bubbles:true}),{pointerType:"touch"}));
+    fireEvent.click(next,{detail:2});
+    await waitFor(() => expect(actions.onSetRetention).toHaveBeenLastCalledWith(true));
+  });
+
+  it("does not carry a held confirmation across replacement of a withdrawal preview", async () => {
+    const actions = renderPeople();
+    let reject!: (error:Error) => void;
+    actions.onPurge.mockImplementationOnce(() => new Promise((_,fail) => { reject = fail; }));
+    fireEvent.click(screen.getByRole("button", {name:"查看撤回影响"}));
+    const confirm = await screen.findByRole("button", {name:"确认撤回长期资料"});
+    fireEvent.click(confirm);
+    fireEvent.pointerDown(confirm);
+    reject(new DateCompanionApiError({status:409,code:"withdrawal_preview_stale",
+      details:{preview:{version:"revised",totalCount:3,retainedCount:2,processingCount:1}}}));
+    await screen.findByText(/范围已变化/);
+    fireEvent.pointerUp(confirm);
+    fireEvent.click(confirm,{detail:1});
+    expect(actions.onPurge).toHaveBeenCalledTimes(1);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(actions.onPurge).toHaveBeenLastCalledWith("revised"));
+  });
+
   afterEach(() => { window.history.replaceState(null,"",window.location.pathname); });
   beforeEach(() => {
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
@@ -133,7 +238,9 @@ describe("CompanionPeople", () => {
   it("keeps retention and destructive purge separate with an explicit dialog", async () => {
     const actions = renderPeople();
 
-    fireEvent.click(screen.getByRole("switch", { name: "已开启" }));
+    const control = screen.getByRole("switch", { name: "允许未来使用已确认内容", checked: true });
+    expect(control).toHaveAccessibleDescription(/适用于整个账号.*已有资料仍会保留/);
+    fireEvent.click(control);
     await waitFor(() => expect(actions.onSetRetention).toHaveBeenCalledWith(false));
     expect(actions.onPurge).not.toHaveBeenCalled();
 
@@ -165,6 +272,7 @@ describe("CompanionPeople", () => {
 
   it("keeps retryable processing in the trust area and invokes only its explicit retry", async () => {
     const actions = renderPeople();
+    fireEvent.click(screen.getByRole("button", { name: "查看整理情况" }));
     expect(screen.getByText("整理未完成，可重试")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /重新整理 · .*年/ }));
     await waitFor(() => expect(actions.onRetry).toHaveBeenCalledWith("interaction_1"));
@@ -193,5 +301,102 @@ describe("CompanionPeople", () => {
     expect(screen.getByRole("heading", { name: "确认当前这段关系" })).toBeVisible();
     expect(screen.getByLabelText("我")).toHaveValue("");
     expect(screen.getByRole("button", { name: "新增并确认" })).toBeDisabled();
+  });
+
+  it("preserves a draft choice across adding and cancelling, and clears it on explicit discard", () => {
+    const actions = renderPeople();
+    const edit = screen.getByRole("button", { name: "修改" });
+    fireEvent.click(edit);
+    fireEvent.change(screen.getByLabelText("Ta"), { target: { value: "person_other" } });
+    const add = screen.getByRole("button", { name: "新增人物" });
+    fireEvent.click(add);
+    const name = screen.getByLabelText("新增人物");
+    fireEvent.change(name, { target: { value: "  临时称呼" } });
+    fireEvent.compositionStart(name);
+    fireEvent.submit(name.closest("form")!);
+    fireEvent.compositionEnd(name);
+    fireEvent.click(add);
+    expect(name).toHaveValue("");
+    expect(screen.getByLabelText("Ta")).toHaveValue("person_other");
+    fireEvent.click(edit);
+    fireEvent.click(edit);
+    expect(screen.getByLabelText("Ta")).toHaveValue("person_companion");
+    expect(actions.onCreatePerson).not.toHaveBeenCalled();
+    expect(actions.onSaveMapping).not.toHaveBeenCalled();
+  });
+
+  it("does not expose a previous relation after the active self binding changes", async () => {
+    const state = readyState();
+    const actions = renderPeople({ ...state, selfBinding: null });
+    expect(screen.getByRole("switch")).toBeEnabled();
+    expect(screen.getByRole("button", { name: "查看撤回影响" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "查看整理情况" })).toBeDisabled();
+    expect(screen.queryByText("与林澄的相处记录")).toBeNull();
+    expect(actions.onPreviewWithdrawal).not.toHaveBeenCalled();
+  });
+
+  it("keeps the trusted setting in flight, rejecting a second activation and the trailing double click", async () => {
+    const actions = renderPeople();
+    let resolve!: () => void;
+    actions.onSetRetention.mockImplementationOnce(() => new Promise<undefined>(done => { resolve = () => done(undefined); }));
+    const control = screen.getByRole("switch");
+    fireEvent.click(control);
+    fireEvent.click(control);
+    expect(control).toBeChecked();
+    expect(control).toHaveAttribute("aria-disabled", "true");
+    resolve();
+    await waitFor(() => expect(control).toHaveAttribute("aria-disabled", "false"));
+    fireEvent.click(control, { detail: 2 });
+    expect(actions.onSetRetention.mock.calls).toEqual([[false]]);
+  });
+
+  it("keeps the creation intent across an uncertain receipt but not a new submission", async () => {
+    const actions = renderPeople();
+    actions.onCreatePerson.mockRejectedValueOnce(new Error("回执中断"));
+    const add = screen.getByRole("button", { name: "新增人物" });
+    const enter = () => {
+      fireEvent.click(add);
+      fireEvent.change(screen.getByLabelText("新增人物"), { target: { value: "同名" } });
+    };
+    const submit = () => fireEvent.click(screen.getByRole("button", { name: "新增并确认" }));
+    enter();
+    submit();
+    await screen.findByText("回执中断");
+    submit();
+    await waitFor(() => expect(add).toHaveAttribute("aria-expanded", "false"));
+    enter();
+    submit();
+    await waitFor(() => expect(add).toHaveAttribute("aria-expanded", "false"));
+    const keys = actions.onCreatePerson.mock.calls.map(([, key]) => key);
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[1]);
+  });
+
+  it("does not roll a repeated click into withdrawal and can interrupt a disclosure without writes", async () => {
+    const actions = renderPeople();
+    const sync = screen.getByRole("button", { name: "查看整理情况" });
+    for (let i = 0; i < 6; i++) fireEvent.click(sync);
+    expect(sync).toHaveAttribute("aria-expanded", "false");
+    expect(document.getElementById("sync-records")).toHaveAttribute("inert");
+    fireEvent.click(screen.getByRole("button", { name: "查看撤回影响" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认撤回长期资料" }), { detail: 2 });
+    expect(actions.onPurge).not.toHaveBeenCalled();
+    expect(actions.onRetry).not.toHaveBeenCalled();
+  });
+
+  it("cancels the preview and rejects the late read without revealing confirmation", async () => {
+    const actions = renderPeople();
+    const original = await actions.onPreviewWithdrawal(new AbortController().signal);
+    let release!: () => void;
+    actions.onPreviewWithdrawal.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(original); }));
+    fireEvent.click(screen.getByRole("button", { name: "查看撤回影响" }));
+    expect(screen.queryByText("确认撤回长期资料")).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(actions.onPreviewWithdrawal.mock.calls.at(-1)![0].aborted).toBe(true);
+    release();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(actions.onPurge).not.toHaveBeenCalled();
   });
 });

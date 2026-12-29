@@ -11,6 +11,7 @@ import {
   type SourceRefVM
 } from "@/lib/domain/date-companion";
 
+import { CompanionAuthEntry } from "./companion-auth-entry";
 import { DateCompanionShell } from "./date-companion-shell";
 import { clearQaDrafts } from "./companion-qa-drafts";
 
@@ -309,7 +310,7 @@ describe("DateCompanionShell", () => {
   it("shows a private-space loading state while authentication is being checked", () => {
     mockedUseDateCompanionSession.mockReturnValue(makeSession());
 
-    render(<DateCompanionShell entry="login" />);
+    render(<CompanionAuthEntry />);
 
     expect(screen.getByRole("status")).toHaveTextContent("正在确认你的私人空间…");
     expect(screen.queryByLabelText("邮箱")).not.toBeInTheDocument();
@@ -319,20 +320,20 @@ describe("DateCompanionShell", () => {
     const session = makeSession({ auth: { status: "anonymous" } });
     mockedUseDateCompanionSession.mockReturnValue(session);
 
-    render(<DateCompanionShell entry="login" />);
+    render(<CompanionAuthEntry />);
 
     expect(screen.getByLabelText("邮箱")).toBeInTheDocument();
     expect(screen.getByLabelText("密码")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "注册" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "注册" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /演示/ })).not.toBeInTheDocument();
   });
 
   it("keeps registration reachable, translates failures, and clears the error when switching modes", () => {
     const session = makeSession({ auth: { status: "anonymous" } });
     mockedUseDateCompanionSession.mockReturnValue(session);
-    const { rerender } = render(<DateCompanionShell entry="login" />);
+    const { rerender } = render(<CompanionAuthEntry />);
 
-    fireEvent.click(screen.getByRole("tab", { name: "注册" }));
+    fireEvent.click(screen.getByRole("button", { name: "注册" }));
     expect(screen.getByLabelText("昵称（可选）")).toBeInTheDocument();
     expect(screen.getByLabelText("邀请码")).toBeInTheDocument();
 
@@ -340,13 +341,14 @@ describe("DateCompanionShell", () => {
       ...session,
       auth: { status: "error", message: "invalid_invite_code" }
     });
-    rerender(<DateCompanionShell entry="login" />);
+    rerender(<CompanionAuthEntry />);
     expect(screen.getByRole("alert")).toHaveTextContent("邀请码不正确，请重新输入。");
-    expect(screen.getByRole("tab", { name: "注册" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("heading", { name: "创建账号" })).toBeVisible();
 
-    fireEvent.click(screen.getByRole("tab", { name: "登录" }));
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
     expect(session.clearAuthError).toHaveBeenCalledTimes(2);
-    expect(screen.queryByLabelText("邀请码")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("邀请码")).toBeDisabled();
+    expect(screen.getByLabelText("邀请码").closest("[inert]")).toBeTruthy();
   });
 
   it.each([
@@ -357,10 +359,44 @@ describe("DateCompanionShell", () => {
   ])("shows a safe registration message for %s", (message, expected) => {
     const session = makeSession({ auth: { status: "error", message } });
     mockedUseDateCompanionSession.mockReturnValue(session);
-    render(<DateCompanionShell entry="login" />);
+    render(<CompanionAuthEntry />);
 
-    fireEvent.click(screen.getByRole("tab", { name: "注册" }));
+    fireEvent.click(screen.getByRole("button", { name: "注册" }));
     expect(screen.getByRole("alert")).toHaveTextContent(expected);
+  });
+
+  it("keeps the pending form mounted, excludes duplicate requests and recovers only non-secret fields", async () => {
+    let resolve!: () => void;
+    const register = vi.fn(() => new Promise<void>(done => { resolve = done; }));
+    const session = makeSession({ auth: { status: "anonymous" }, register });
+    mockedUseDateCompanionSession.mockReturnValue(session);
+    const view = render(<CompanionAuthEntry />);
+    fireEvent.click(screen.getByRole("button", { name: "注册" }));
+    const paper = screen.getByRole("form");
+    const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    type("邮箱", "reader@example.test");
+    type("密码", "password-123");
+    type("邀请码", "invitation");
+    type("昵称（可选）", "小林");
+    fireEvent.submit(paper);
+    mockedUseDateCompanionSession.mockReturnValue({ ...session, auth: { status: "checking" } });
+    view.rerender(<CompanionAuthEntry />);
+    expect(screen.getByRole("form")).toBe(paper);
+    expect(screen.getByRole("button", { name: "注册中…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "登录" })).toBeDisabled();
+    fireEvent.submit(paper);
+    expect(register).toHaveBeenCalledTimes(1);
+    mockedUseDateCompanionSession.mockReturnValue({ ...session, auth: { status: "error", message: "invalid_invite_code" } });
+    await act(async () => { resolve(); });
+    view.rerender(<CompanionAuthEntry />);
+    expect(screen.getByRole("form")).toBe(paper);
+    expect(screen.getByLabelText("邮箱")).toHaveValue("reader@example.test");
+    expect(screen.getByLabelText("昵称（可选）")).toHaveValue("小林");
+    expect(screen.getByLabelText("密码")).toHaveValue("");
+    expect(screen.getByLabelText("邀请码")).toHaveValue("");
+    expect(screen.getByLabelText("邀请码")).toHaveFocus();
+    expect(screen.getByLabelText("邀请码")).toHaveAccessibleDescription("邀请码不正确，请重新输入。");
+    expect(screen.getByLabelText("邮箱")).not.toHaveAttribute("aria-invalid");
   });
 
   it("uses the shared fail-closed state when an authenticated session expires", () => {
@@ -383,7 +419,7 @@ describe("DateCompanionShell", () => {
       }
     }));
 
-    render(<DateCompanionShell entry="login" />);
+    render(<CompanionAuthEntry />);
 
     expect(screen.getByRole("status")).toHaveTextContent("正在进入你的空间…");
     await waitFor(() => expect(routerMocks.replace).toHaveBeenCalledWith("/"));
@@ -404,7 +440,7 @@ describe("DateCompanionShell", () => {
       auth: { status: "authenticated", user: { id: "user-1", email: "user@example.com" } }
     }));
     routerMocks.searchParams = new URLSearchParams({ returnTo });
-    render(<DateCompanionShell entry="login" />);
+    render(<CompanionAuthEntry />);
     await waitFor(() => expect(routerMocks.replace).toHaveBeenCalledWith(returnTo));
   });
 
@@ -419,7 +455,7 @@ describe("DateCompanionShell", () => {
       auth: { status: "authenticated", user: { id: "user-1", email: "user@example.com" } }
     }));
     routerMocks.searchParams = new URLSearchParams({ returnTo });
-    render(<DateCompanionShell entry="login" />);
+    render(<CompanionAuthEntry />);
     await waitFor(() => expect(routerMocks.replace).toHaveBeenCalledWith("/"));
   });
 
@@ -472,8 +508,8 @@ describe("DateCompanionShell", () => {
     render(<DateCompanionShell entry="companion" screen="home" />);
 
     expect(screen.getByRole("link", { name: "首页" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByText("小林")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /今天，有什么/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", {name:"当前称呼 小林，查看全部人物"})).toHaveAttribute("href","/date-companion/a/people?section=directory");
+    expect(screen.getByRole("heading", { name: "和小林的见面" })).toBeInTheDocument();
     expect(screen.queryByText("Ta 最近在准备考试")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "问问 Ta" }));
     expect(screen.getByRole("textbox", { name: "你的问题" })).toBeEnabled();
@@ -514,6 +550,30 @@ describe("DateCompanionShell", () => {
     } finally {
       window.history.replaceState(null,"","/");
     }
+  });
+
+  it("does not reinstate a denied title when another meeting leaves the recent three", () => {
+    const recent = (id:string):InteractionVM => ({
+      ...readyInteraction(), title:id, fileName:id + ".m4a", detailLoaded:false,
+      relationshipInteractionId:id, persistenceStatus:"confirmed"
+    });
+    const model = emptyDateCompanionViewModel();
+    model.recap.history = ["first","second","denied"].map(recent);
+    const session = makeSession({
+      auth:{status:"authenticated",user:{id:"user-1",email:"user@example.com"}},
+      relationshipState:{status:"ready",relationship:{id:"r",displayName:"小林",participantState:"confirmed",version:1}},
+      viewModel:model,
+      detailReadState:{status:"error",interactionId:"denied",targetUnavailable:true,message:"无法访问。"}
+    });
+    mockedUseDateCompanionSession.mockReturnValue(session);
+    const page = () => <DateCompanionShell entry="companion" screen="home"/>;
+    const {container,rerender} = render(page());
+    expect(container.querySelector("[data-interaction-id]")).toHaveAttribute("data-interaction-id","second");
+    model.recap.history = ["earlier","first","denied"].map(recent);
+    mockedUseDateCompanionSession.mockReturnValue({...session,detailReadState:{status:"idle"}});
+    rerender(page());
+    expect(container.querySelector("[data-interaction-id]")).toHaveAttribute("data-interaction-id","first");
+    expect(container.querySelector('[href*="denied"]')).toBeNull();
   });
 
   it("shows a single detail reading sheet only after matching the requested book record", () => {
@@ -708,7 +768,7 @@ describe("DateCompanionShell", () => {
     fireEvent.click(screen.getByRole("button", {name:"连接玩偶"}));
     expect(screen.getByTestId("date-companion-toy-sync")).toHaveTextContent("account-toy");
     fireEvent.click(screen.getByRole("button", {name:"关闭连接玩偶"}));
-    fireEvent.click(screen.getByRole("button", {name:"上传这次相处的录音"}));
+    fireEvent.click(screen.getByRole("button", {name:"上传录音"}));
     expect(screen.getByRole("form", { name: "上传相处录音" })).toBeInTheDocument();
 
     const firstAccountFile = new File(["audio"], "first-account.wav", {
@@ -1322,6 +1382,7 @@ describe("DateCompanionShell", () => {
 
     render(<DateCompanionShell entry="companion" screen="recap" />);
 
+    fireEvent.click(screen.getByLabelText("更多本次复盘工具"));
     expect(screen.getByRole("button", { name: "问问这次相处" })).toBeVisible();
     expect(screen.getByRole("button", { name: "问问 Ta" })).toBeVisible();
 

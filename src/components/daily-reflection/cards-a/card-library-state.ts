@@ -1,3 +1,4 @@
+import { storeDailyReading } from "@/lib/client/draft-revocation";
 import { z } from "zod";
 
 import type { DailyReflectionWorkingCardDetailView } from "@/lib/domain/daily-reflection-api";
@@ -48,7 +49,7 @@ export function readCardLibrarySession(accountId?: string) {
 
 export function storeCardLibrarySession(accountId: string | undefined, value: CardLibrarySession) {
   if (accountId) {
-    try { sessionStorage.setItem(sessionKey(accountId), JSON.stringify(value)); }
+    try { storeDailyReading(sessionKey(accountId), JSON.stringify(value)); }
     catch { /* Keep the in-memory reading state if storage is unavailable. */ }
   }
 }

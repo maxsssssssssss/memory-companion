@@ -121,56 +121,8 @@
   line-height: 1.65;
 }
 
-/* Login */
-.loginRoot {
-  position: relative;
-  display: grid;
-  min-height: 100vh;
-  min-height: 100svh;
-  grid-template-columns: minmax(0, 1fr) minmax(420px, 560px);
-  overflow: hidden;
-  isolation: isolate;
-}
-.loginAtmosphere { position: absolute; z-index: -1; inset: 0; overflow: hidden; pointer-events: none; }
-.loginAtmosphere span { position: absolute; display: block; border-radius: 50%; filter: blur(4px); }
-.loginAtmosphere span:first-child { width: min(46vw, 720px); aspect-ratio: 1; left: -12vw; top: -28vh; background: rgba(224, 170, 160, .34); }
-.loginAtmosphere span:last-child { width: min(34vw, 560px); aspect-ratio: 1; right: -10vw; bottom: -25vh; background: rgba(165, 183, 157, .24); }
-.loginBrand {
-  display: grid;
-  width: min(calc(100% - 72px), 800px);
-  align-content: center;
-  justify-self: end;
-  padding: 54px clamp(42px, 5vw, 86px) 54px 0;
-}
-.wordmark { display: inline-flex; width: fit-content; align-items: center; gap: 12px; }
-.wordmarkMark {
-  display: grid;
-  width: 42px;
-  height: 42px;
-  place-items: center;
-  border-radius: 14px;
-  background: var(--dc-ink);
-  color: #fff9f6;
-  font-family: Georgia, serif;
-  font-size: 12px;
-  letter-spacing: .05em;
-}
-.wordmark b { font-size: 14px; letter-spacing: .02em; }
-.privateReady { display: flex; width: fit-content; align-items: center; margin-top: clamp(40px, 7vh, 76px); gap: 9px; color: var(--dc-muted); font-size: 12px; font-weight: 700; letter-spacing: .04em; }
-.privateReady i { width: 7px; height: 7px; border-radius: 50%; background: var(--dc-sage); box-shadow: 0 0 0 6px rgba(111, 130, 110, .12); }
-.loginBrand h1 { max-width: 720px; margin-top: 21px; font-family: "Noto Serif SC", "Songti SC", Georgia, serif; font-size: clamp(48px, 4.5vw, 66px); font-weight: 500; letter-spacing: -.052em; line-height: 1.16; text-wrap: balance; }
-.loginBrand > p { max-width: 590px; margin-top: 20px; color: var(--dc-muted); font-size: clamp(14px, 1.2vw, 17px); line-height: 1.75; }
-.loginStage { display: grid; min-width: 0; place-items: center; padding: clamp(28px, 4vw, 54px); border-left: 1px solid var(--dc-line); background: rgba(255, 255, 255, .32); backdrop-filter: blur(24px); }
-.loginCard { width: min(100%, 440px); padding: clamp(30px, 3.4vw, 42px); border: 1px solid rgba(255, 255, 255, .72); border-radius: 24px; background: rgba(255, 253, 250, .86); box-shadow: 0 30px 72px -56px rgba(64, 48, 43, .72); }
+/* Relationship setup */
 .eyebrow { color: var(--dc-rose); font-size: 10px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
-.authModeTabs { display: grid; grid-template-columns: repeat(2, 1fr); padding: 4px; gap: 4px; border: 1px solid var(--dc-line); border-radius: 15px; background: rgba(248, 240, 236, .72); }
-.authModeTabs button { min-height: 44px; border: 0; border-radius: 11px; background: transparent; color: var(--dc-muted); font-size: 12px; font-weight: 750; }
-.authModeTabs button[aria-selected="true"] { background: var(--dc-ink); color: #fff9f6; box-shadow: 0 7px 18px -14px rgba(64, 48, 43, .85); }
-.authModeTabs button:disabled { cursor: wait; opacity: .65; }
-.authModePanel { min-width: 0; }
-.loginCard h2 { margin-top: 22px; font-family: "Noto Serif SC", "Songti SC", Georgia, serif; font-size: clamp(34px, 3vw, 44px); font-weight: 500; letter-spacing: -.042em; }
-.authModePanel > p { margin-top: 9px; color: var(--dc-muted); font-size: 13px; line-height: 1.65; }
-.loginForm { display: grid; margin-top: 24px; gap: 13px; }
 .field { display: grid; gap: 7px; color: #725f5a; font-size: 12px; font-weight: 700; }
 .field input {
   width: 100%;
@@ -194,11 +146,8 @@
 .primaryButton { display: flex; align-items: center; justify-content: space-between; padding: 0 20px; border: 0; background: var(--dc-ink); color: #fff9f6; }
 .primaryButton:disabled { opacity: .5; }
 .secondaryButton { padding: 0 20px; border: 1px solid var(--dc-line); background: rgba(255,255,255,.56); color: var(--dc-ink); }
-.loginError,
 .inlineError { padding: 10px 12px; border-radius: 12px; background: #f5dfd8; color: #804e43; font-size: 11px; line-height: 1.55; }
-.loginBoundary { display: block; margin-top: 15px; color: var(--dc-faint); font-size: 11px; line-height: 1.55; text-align: center; }
 
-/* Module selection */
 
 /* Authenticated companion shell */
 .companionPage {
@@ -363,22 +312,10 @@
   .page { padding-top: 28px; }
 }
 
-@media (max-width: 999px) {
-  .loginRoot { display: block; min-height: 100dvh; overflow-y: auto; }
-  .loginBrand { width: min(calc(100% - 32px), 480px); align-content: start; justify-self: center; padding: max(20px, env(safe-area-inset-top)) 0 18px; }
-  .privateReady { margin-top: 22px; }
-  .loginBrand h1 { max-width: 440px; margin-top: 15px; font-size: 38px; line-height: 1.18; }
-  .loginBrand > p { max-width: 440px; margin-top: 10px; font-size: 13px; line-height: 1.58; }
-  .loginStage { place-items: start center; padding: 0 16px calc(24px + env(safe-area-inset-bottom)); border-top: 0; border-left: 0; background: transparent; backdrop-filter: none; }
-  .loginCard { width: min(100%, 480px); padding: 24px; border-radius: 20px; box-shadow: 0 24px 54px -48px rgba(64, 48, 43, .66); }
-}
-
 @media (max-width: 720px) {
   .relationshipSetupPage { padding: 20px 12px; }
   .relationshipSetupCard { padding: 34px 24px; border-radius: 36px 14px 36px 14px; }
   .relationshipSetupCard h1 { font-size: 41px; }
-  .loginBrand h1 { font-size: 34px; }
-  .loginCard { padding: 22px 20px; border-radius: 18px; }
   .topBar { width: calc(100% - 24px); min-height: calc(64px + env(safe-area-inset-top)); }
   .topBarNote { display: none; }
   .shell { width: calc(100% - 20px); padding-bottom: 42px; }
@@ -402,13 +339,8 @@
 }
 
 /* V1.5 Current Refined Semantic: color-only production theme */
-.wordmarkMark { background: var(--dc-brand-primary); color: var(--dc-on-brand); }
-.relationshipSetupCard,
-.loginCard { border-color: var(--dc-border-subtle); background: color-mix(in srgb, var(--dc-surface-input) 88%, transparent); box-shadow: 0 34px 90px -62px var(--dc-shadow-color); }
+.relationshipSetupCard { border-color: var(--dc-border-subtle); background: color-mix(in srgb, var(--dc-surface-input) 88%, transparent); box-shadow: 0 34px 90px -62px var(--dc-shadow-color); }
 .relationshipSetupMark { background: var(--dc-surface-relationship); color: var(--dc-brand-emotional-text); }
-.loginAtmosphere span:first-child { background: color-mix(in srgb, var(--dc-brand-emotional) 14%, transparent); }
-.loginAtmosphere span:last-child { background: color-mix(in srgb, var(--dc-accent-sage) 10%, transparent); }
-.loginStage { border-color: var(--dc-border-subtle); background: color-mix(in srgb, var(--dc-surface-tool) 62%, transparent); }
 .eyebrow { color: var(--dc-brand-emotional-text); }
 .field { color: var(--dc-text-secondary); }
 .field input,
@@ -651,3 +583,8 @@
 
 .companionPage[data-screen="prepare"][data-chat-compact="true"] .topBar { display: none; }
 .companionPage[data-screen="prepare"][data-chat-compact="true"] .nav { min-height: 44px; padding-block: 0; }
+
+.relationshipSetupCard .setupExit {
+  display:inline-flex;align-items:center;min-height:44px;color:#793e45;
+  font-size:15px;text-underline-offset:.28em;text-decoration:underline;
+}

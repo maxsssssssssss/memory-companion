@@ -2,7 +2,7 @@
 
 import { confirmLogout } from "./session-logout";
 
-import { isRevoking, sessionGeneration } from "./session-change";
+import { hasSessionRecovery, isRevoking, sessionGeneration } from "./session-change";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   createReflectionRecordingStorage,
@@ -819,7 +819,9 @@ export class DailyReflectionSessionController {
       this.update({ history, historyState: "ready", historyErrorMessage: null });
     } catch (error) {
       if (isAbortError(error) || !this.isCurrentHistory(controller, generation)) return;
-      if (isUnauthorized(error)) {
+      // sessionFetch shields a guarded screen until /me settles. Keep the
+      // list retryable if the rejected read did not invalidate this login.
+      if (isUnauthorized(error) && !hasSessionRecovery()) {
         this.expireAuthentication();
         return;
       }
@@ -920,7 +922,7 @@ export class DailyReflectionSessionController {
     fallback: string
   ) {
     if (isAbortError(error) || !this.isCurrentWork(controller, generation)) return;
-    if (isUnauthorized(error)) {
+    if (isUnauthorized(error) && !hasSessionRecovery()) {
       this.expireAuthentication();
       return;
     }

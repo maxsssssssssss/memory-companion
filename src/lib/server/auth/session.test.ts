@@ -75,6 +75,13 @@ describe("auth session", () => {
       return { request, revision };
     }
     const first = await login(), second = await login();
+    const business = new Request("http://localhost/api/date-companion/preparations", {
+      method: "POST", headers: second.request.headers
+    });
+    business.headers.set("X-Session-Revision", first.revision);
+    expect(await getAuthenticatedUser(business, store)).toBeNull();
+    business.headers.set("X-Session-Revision", second.revision);
+    expect(await getAuthenticatedUser(business, store)).toEqual(user);
     expect(await deleteSessionForRequest(second.request, store, first.revision)).toBe("replaced");
     expect(await deleteSessionForRequest(first.request, store, first.revision)).toBe("revoked");
     expect(await deleteSessionForRequest(first.request, store, first.revision)).toBe("expired");

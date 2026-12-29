@@ -7,6 +7,7 @@ export type ScrapbookMaterial = {
   text: string;
   date: string;
   sources: SourceRefVM[];
+  verbatim?: boolean;
   archiveSources?: DateCompanionPersonArchiveEntry["sources"];
   archiveEntry?: DateCompanionPersonArchiveEntry;
   promise?: PromiseVM;
@@ -21,10 +22,33 @@ export function scrapbookReaderKey(material: ScrapbookMaterial) {
   return revisions.length ? JSON.stringify([material.id, revisions]) : material.id;
 }
 
+// Number the full set (including self) before directory sorting or filtering.
+// A later edit, a current-Ta ribbon or a different search must not swap two names.
+export function personIdentities(people: readonly DateCompanionConfirmedPerson[]) {
+  const nameOf = (p: DateCompanionConfirmedPerson) => p.displayName?.trim() || "未命名人物";
+  const counts = new Map<string, number>(), positions = new Map<string, number>();
+  const confirmed = people.filter(p => p.explicitlyConfirmed && p.status === "confirmed")
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.confirmedAt.localeCompare(a.confirmedAt) || a.id.localeCompare(b.id));
+  for (const person of confirmed) {
+    const name = nameOf(person);
+    const next = (counts.get(name) ?? 0) + 1;
+    counts.set(name, next);
+    positions.set(person.id, next);
+  }
+  return (person: DateCompanionConfirmedPerson) => {
+    const name = nameOf(person);
+    const suffix = (counts.get(name) ?? 0) > 1 ? "同名人物 " + positions.get(person.id) : "";
+    return { name, suffix, label: suffix ? name + " · " + suffix : name };
+  };
+}
+
 export function confirmedDirectory(state: DateCompanionMemoryBridgeState): DateCompanionConfirmedPerson[] {
   if (state.status !== "ready") return [];
-  const self = state.mapping?.selfPersonId ?? state.selfBinding?.personId;
-  return state.people.filter(p => p.id !== self && p.explicitlyConfirmed && p.status === "confirmed")
+  // Updating the self binding and confirming the pair are separate operations.
+  // Neither side of a temporarily inconsistent self identity is a guest.
+  const mapped = state.mapping?.selfPersonId;
+  const bound = !mapped || state.selfBinding?.status === "active" ? state.selfBinding?.personId : null;
+  return state.people.filter(p => p.id !== mapped && p.id !== bound && p.explicitlyConfirmed && p.status === "confirmed")
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
 }
 
@@ -52,7 +76,19 @@ export function personScrapbookContent(
     const meeting = byId.get(item.interactionId);
     if (!meeting || item.disposition !== "kept" || !item.displayedText.trim()) return;
     const sources = item.sources.filter(s => s.uploadId === meeting.sourceUploadId && s.segmentIds.length && s.quote.trim());
-    if (sources.length) materials.push({ id: item.id, kind, text: item.displayedText, date: meeting.recordingDate, sources });
+    if (!sources.length) return;
+    // The adapter admits "mentioned" only after reviewing every speaker as the
+    // companion. A subject or a matching name alone says nothing about speech.
+    // Quote only the unedited line of one admitted snapshot, never a summary.
+    const [source] = sources;
+    const verbatim = kind === "recent" && item.kind === "mentioned" && meeting.detailLoaded &&
+      meeting.memoryBridge?.status === "completed" && item.sources.length === 1 &&
+      source.kind === "transcript" && source.presentation === "direct_quote" &&
+      (!source.sourceOrigin || source.sourceOrigin === "direct_conversation") &&
+      (source.memorySubject === "companion" || source.memorySubject === "both") &&
+      !!source.speakerId && !!source.contentDigest && source.segmentIds.length === 1 && !!source.segmentIds[0] &&
+      item.proposedText === item.displayedText && item.displayedText === source.quote;
+    materials.push({ id: item.id, kind, text: item.displayedText, date: meeting.recordingDate, sources, verbatim });
   }
   if (isCurrent) {
     vm.person.remembered.forEach(item => appendItem(item, "recent"));

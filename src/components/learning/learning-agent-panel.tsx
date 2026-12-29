@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { LearningAgentReviewSummary } from "@/lib/domain/learning-agent";
 import type { LearningMaterial } from "@/lib/domain/learning";
 import type { FrameworkChapter } from "@/lib/domain/learning-framework";
-import { LearningApiError, learningApi, LEARNING_INVALIDATION_CHANNEL } from "@/lib/client/learning-api";
+import { LearningApiError, learningApi, learningInvalidationChannel } from "@/lib/client/learning-api";
 import { learningAgentApi, learningAgentErrorMessage, type LearningAgentTaskView, type LearningAgentControl, type LearningAgentMutation, type LearningAgentAdjustment, type StartLearningAgent } from "@/lib/client/learning-agent-api";
 import type { QuizAttemptView } from "@/lib/domain/learning-quiz";
 import { LearningQuiz } from "./learning-quiz";
@@ -136,7 +136,7 @@ export function LearningAgentPanel({ courseTitle, pageId, materials, selected, d
     void load();
     const refresh = () => { if (!locked.current) void load(); };
     window.addEventListener("focus", refresh);
-    const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(LEARNING_INVALIDATION_CHANNEL);
+    const channel = learningInvalidationChannel();
     if (channel) channel.onmessage = event => { if (event.data?.pageId === pageId) refresh(); };
     return () => { window.removeEventListener("focus", refresh); channel?.close(); };
   }, [active, load, pageId, materials]);

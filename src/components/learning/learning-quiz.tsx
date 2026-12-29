@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { FrameworkChapter } from "@/lib/domain/learning-framework";
 import type { LearningMaterial } from "@/lib/domain/learning";
 import { QUIZ_MAX_QUESTIONS, type QuizConfig, type QuizAttemptView, type QuizRunSummary, type QuizActionInput } from "@/lib/domain/learning-quiz";
-import { learningApi, learningErrorMessage, LearningApiError, LEARNING_INVALIDATION_CHANNEL } from "@/lib/client/learning-api";
+import { learningApi, learningErrorMessage, LearningApiError, learningInvalidationChannel } from "@/lib/client/learning-api";
 import { ProductDialog } from "@/components/product-system/product-primitives";
 import styles from "./learning.module.css";
 import { LearningText, LearningSurfaceLoading } from "./learning-text";
@@ -202,7 +202,7 @@ function LearningQuizSession({ courseTitle, pageId, materials, selected, disable
     if (!open) return; void load();
     const focus = () => { if (!locked.current) void load(); };
     window.addEventListener("focus", focus);
-    const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(LEARNING_INVALIDATION_CHANNEL);
+    const channel = learningInvalidationChannel();
     if (channel) channel.onmessage = e => { if (e.data?.pageId === pageId) { setSourceText(""); focus(); } };
     return () => { window.removeEventListener("focus", focus); channel?.close(); };
   }, [open, load, pageId, materials]);

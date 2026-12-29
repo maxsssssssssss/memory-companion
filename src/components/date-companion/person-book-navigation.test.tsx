@@ -25,6 +25,18 @@ describe("person book reading-point return", () => {
   });
   afterEach(() => { cleanup(); sessionStorage.clear(); history.replaceState(null, "", "/"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+  it.each(["same", "other-person", "other-row"])("carries only the matching mobile list row through recap (%s)", scenario => {
+    const list = { key: "row1", width: 390, y: 508, height: 78, strip: 16 };
+    const turn = { ...list, detail: true, scope: "account/relationship/person" };
+    if (scenario === "other-person") turn.scope = "other";
+    if (scenario === "other-row") turn.key = "row2";
+    history.replaceState({ personIndex: turn }, "", "/date-companion/a/people/person?section=archive&filter=meeting");
+    render(<div data-index-key="row1"><Book /></div>);
+    fireEvent.click(screen.getByRole("link"));
+    const saved = JSON.parse(sessionStorage.getItem(sessionStorage.key(0)!)!);
+    expect(saved.index.list).toEqual(scenario === "same" ? list : undefined);
+  });
+
   it("creates a fresh source operation for each click and clears it on history restoration",()=>{
     history.replaceState(null,"","/date-companion/a/people/person?view=book");
     const entries:unknown[]=[];

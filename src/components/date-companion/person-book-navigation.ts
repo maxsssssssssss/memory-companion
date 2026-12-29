@@ -1,10 +1,16 @@
 "use client";
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { supersedeTurnPoint, turnPoint } from "./person-turn-point";
 import { sourcePaperEntry, type SourcePaperEntry } from "./source-paper-motion";
 
 type ReaderRoute = { sourceId: string | null; fullId: string | null };
-type ReadingPoint = { x: number; y: number; focus: string; top: number };
+export type IndexListPoint = { key: string; y: number; height: number; strip: number; width: number };
+export type IndexPoint = {
+  item: string; rail: number; paper: number; width: number; offset: number; focus: string; top: number;
+  list?: IndexListPoint;
+};
+type ReadingPoint = { x: number; y: number; focus: string; top: number; index?: IndexPoint };
 const closed: ReaderRoute = { sourceId: null, fullId: null };
 
 function readerRoute(): ReaderRoute {
@@ -31,10 +37,42 @@ function writePoint(scope: string, trigger: HTMLElement) {
   if (!focus) return;
   const key = pointKey(scope);
   const point: ReadingPoint = { x: scrollX, y: scrollY, focus, top: trigger.getBoundingClientRect().top };
+  const box = trigger.closest<HTMLElement>("[data-index-key]");
+  if (box?.dataset.indexKey) {
+    const rail = box.querySelector("[data-index-rail]");
+    const paper = box.querySelector("[data-index-paper]");
+    const selected = rail?.querySelector('[aria-current="true"]');
+    // On a phone the list has already unmounted. Carry its original row
+    // separately from the letter's link, including a second trip via recap.
+    const turn = history.state?.personIndex;
+    const saved = history.state?.personBookPoint;
+    const list = turn?.scope === scope && turn.detail ? turn : saved?.key === key ? saved.point?.index?.list : null;
+    point.index = { item: box.dataset.indexKey, focus, top: point.top, width: innerWidth,
+      list: !rail && list?.key === box.dataset.indexKey
+        ? { key: list.key, y: list.y, height: list.height, strip: list.strip, width: list.width } : undefined,
+      rail: rail?.scrollTop ?? 0, paper: paper?.scrollTop ?? 0,
+      offset: rail && selected ? selected.getBoundingClientRect().top - rail.getBoundingClientRect().top : 0 };
+  }
   // Entry-specific state serves browser Back. The one-shot fallback serves the
   // recap's explicit return link, which can create a new App Router entry.
+  if (point.index) supersedeTurnPoint();
   history.replaceState({ ...history.state, personBookPoint: { key, point } }, "");
   try { sessionStorage.setItem(key, JSON.stringify(point)); } catch { /* History still works. */ }
+}
+
+function indexArrival(scope: string): IndexPoint | undefined {
+  if (typeof window === "undefined" || new URLSearchParams(location.search).get("section") !== "archive") return;
+  const resumed = turnPoint();
+  if (resumed?.index && !readerRoute().sourceId && !new URLSearchParams(location.search).has("resumeMeeting")) return resumed.index;
+  const key = pointKey(scope);
+  const saved = history.state?.personBookPoint;
+  if (saved?.key === key) return saved.point?.index;
+  const id = new URLSearchParams(location.search).get("resumeMeeting");
+  if (!id) return;
+  try {
+    const point = JSON.parse(sessionStorage.getItem(key) || "null") as ReadingPoint | null;
+    if (point?.focus === "meeting-" + id) return point.index;
+  } catch { /* unavailable */ }
 }
 
 export function usePersonBookNavigation(scope: string, ready: boolean, isActiveEntry?: () => boolean) {
@@ -44,7 +82,7 @@ export function usePersonBookNavigation(scope: string, ready: boolean, isActiveE
   const arrival = useRef({ scope, isActiveEntry });
   if (arrival.current.scope !== scope) arrival.current = { scope, isActiveEntry };
   useLayoutEffect(() => {
-    const sync = (restore = true) => {
+    const sync = (restore = true, activeTurn = false) => {
       setSourceEntry(null); // History/refresh restores a layer, never a new open.
       const next = readerRoute();
       restoring.current = null;
@@ -64,6 +102,10 @@ export function usePersonBookNavigation(scope: string, ready: boolean, isActiveE
           url.searchParams.delete("resumeMeeting");
           history.replaceState({ ...history.state, personBookPoint: { key, point } }, "", url);
         }
+        // The same entry may have left from a later row after closing a citation.
+        // An in-place source dismissal still owns its own focus restoration.
+        if (!meetingId && turnPoint()?.index && (activeTurn ||
+          point?.index?.item !== document.querySelector<HTMLElement>("[data-index-key]")?.dataset.indexKey)) point = null;
         if (point?.focus && Number.isFinite(point.y)) restoring.current = { key, point };
       }
       setLocationState(next);
@@ -77,7 +119,7 @@ export function usePersonBookNavigation(scope: string, ready: boolean, isActiveE
       // one-shot fallback. Neither the old history entry nor storage is cleared.
       history.replaceState({ ...history.state, personBookPoint: { key: pointKey(scope), point: null } }, "");
     }
-    sync(!activeEntry);
+    sync(!activeEntry, true);
     const pop = () => sync();
     window.addEventListener("popstate", pop);
     const cancel = () => { restoring.current = null; };
@@ -137,6 +179,7 @@ export function usePersonBookNavigation(scope: string, ready: boolean, isActiveE
 
   return {
     ...locationState,
+    indexArrival: () => indexArrival(scope),
     sourceEntry,
     openSource(materialId: string, trigger: HTMLElement, detail = 0) {
       writePoint(scope, trigger);

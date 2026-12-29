@@ -320,7 +320,7 @@ export function ReflectionAppShell({
 
   const accountId = session.auth.status === "authenticated" ? session.auth.user.id : null;
   const handleApiError = useCallback((error: unknown) => {
-    if (!(error instanceof DailyReflectionApiError) || error.status !== 401) return false;
+    if (!(error instanceof DailyReflectionApiError) || error.status !== 401 || hasSessionRecovery()) return false;
     const current = sessionRef.current.auth;
     if (!isRevoking() && current.status === "authenticated" && current.user.id === accountId) void sessionRef.current.initialize();
     return true;

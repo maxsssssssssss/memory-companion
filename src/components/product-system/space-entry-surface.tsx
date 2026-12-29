@@ -4,17 +4,17 @@ import type { ProductId } from "./product-catalog";
 import { letterFold } from "./letter-fold";
 import styles from "./space-entry-surface.module.css";
 
-function DateLetterSurface() {
+export function DateLetterSurface({ taped = true }: { taped?: boolean }) {
   const id = useId();
   const { turn, lip, shade } = letterFold(0);
   return (
     <div aria-hidden="true" className={styles.letter}>
-      <span className={styles.underleaf} />
+      {taped && <span className={styles.underleaf} />}
       <span className={styles.sheet} data-sheet="">
         <span className={styles.fibres} />
         <span className={styles.impression} />
       </span>
-      <span className={styles.tape} />
+      {taped && <span className={styles.tape} />}
       <svg className={styles.curlShadow} viewBox="0 0 80 80">
         <path data-shade="" fill="#833a2b" d={shade} />
       </svg>
@@ -48,7 +48,7 @@ function DateLetterSurface() {
   );
 }
 
-function DewDrop({ size }: { size: "large" | "medium" | "small" }) {
+export function DewDrop({ size }: { size: "large" | "medium" | "small" }) {
   const id = useId();
   return (
     <svg className={styles.drop} data-dew={size} viewBox="0 0 100 100">
@@ -89,15 +89,21 @@ function ReflectionGlassSurface() {
   );
 }
 
+export function ArchiveIndex({ className }: { className: string }) {
+  return (
+    <svg className={className} viewBox="0 0 110 42" preserveAspectRatio="none">
+      <path fill="currentColor" d="M0 42V19Q0 16 4 13C8 10 7 0 19 0H84C101 0 93 21 110 23V42Z" />
+    </svg>
+  );
+}
+
 function WorkArchiveSurface() {
   return (
     <div aria-hidden="true" className={styles.archive}>
       <span className={styles.backboard} />
       <span data-file-rear="" className={styles.firstPage} />
       <span data-file-front="" className={styles.secondPage} />
-      <svg className={styles.indexTab} viewBox="0 0 110 42" preserveAspectRatio="none">
-        <path fill="currentColor" d="M0 42V19Q0 16 4 13C8 10 7 0 19 0H84C101 0 93 21 110 23V42Z" />
-      </svg>
+      <ArchiveIndex className={styles.indexTab} />
       <span className={styles.paperShadow} />
       <span data-file-board="" className={styles.front} />
     </div>

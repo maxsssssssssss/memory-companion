@@ -1,3 +1,4 @@
+import { sessionFetch } from "./session-change";
 import type { PreparationView } from "@/lib/domain/date-companion-preparation";
 
 export type PreparationCatalog = { preparations: PreparationView[]; availableSources: Array<{ id: string; recordingDate: string; title: string; reviewAvailable?: boolean }> };
@@ -14,7 +15,7 @@ export class PreparationRequestError extends Error {
 export async function preparationRequest<T>(path = "", init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`/api/date-companion/preparations${path}`, {
+    response = await sessionFetch(`/api/date-companion/preparations${path}`, {
       ...init, cache: "no-store", headers: { "Content-Type": "application/json", ...init?.headers }
     });
   } catch (cause) {

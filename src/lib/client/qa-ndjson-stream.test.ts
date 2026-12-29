@@ -58,6 +58,21 @@ async function collect(chunks: string[]) {
 }
 
 describe("parseQaBrowserNdjsonStream", () => {
+  it("retains paragraph hints only for opted-in validated sentences across byte boundaries", async () => {
+    const line = JSON.stringify({ ...JSON.parse(sentence), text: "  \r\n  今天确认了安排。\n " });
+    const frames = [meta + "\n" + line.slice(0, 14), line.slice(14) + "\n" + final + '\n{"type":"complete","status":"completed"}\n'];
+    const live = [];
+    for await (const event of parseQaBrowserNdjsonStream(streamOf(frames), { keepParagraphs: true })) live.push(event);
+    expect(live[1]).toMatchObject({ text: "\n今天确认了安排。\n" });
+    expect((await collect(frames))[1]).toMatchObject({ text: "今天确认了安排。" });
+    const invalid = frames.join("").replace("今天确认了安排。", " ");
+    await expect(async () => {
+      for await (const event of parseQaBrowserNdjsonStream(streamOf([invalid]), { keepParagraphs: true })) {
+        expect(event.type).toBe("meta");
+      }
+    }).rejects.toThrow(QaBrowserStreamProtocolError);
+  });
+
   it("parses split grounded QA frames in order", async () => {
     const events = await collect([
       `${meta.slice(0, 30)}`,

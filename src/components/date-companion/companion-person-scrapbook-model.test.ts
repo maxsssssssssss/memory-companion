@@ -21,6 +21,32 @@ function storedTimeline(id: string): DateCompanionPersonArchive {
     sources:[{id:"ev",uploadId:"upload",sourceSegmentId:"line",quote:"沿着河走了一段。",date:"2026-10-03"}]}]};
 }
 describe("formal person scrapbook projection", () => {
+  it("does not put editorial or edited text in a speaker's mouth", () => {
+    const vm = emptyDateCompanionViewModel();
+    vm.relationship = { id:"pair", status:"active", participantState:"confirmed" };
+    vm.recap.history = [{ id:"upload", sourceUploadId:"upload", relationshipInteractionId:"meet",
+      fileName:"walk.m4a", title:"walk", recordingDate:stamp, status:"ready", uploadIds:["upload"], transcript:[],
+      persistenceStatus:"confirmed", detailLoaded:true, memoryBridge:{status:"completed",attemptCount:1,retryable:false,updatedAt:stamp} }];
+    const source = { id:"e", uploadId:"upload", segmentIds:["s"], speakerId:"speaker", quote:"原句。", startSeconds:0,
+      endSeconds:2, recordingDate:stamp, contentDigest:"digest", memorySubject:"companion", kind:"transcript", presentation:"direct_quote" } as const;
+    const item = { id:"i", kind:"mentioned", interactionId:"meet", title:"近况", disposition:"kept",
+      proposedText:"原句。", displayedText:"原句。" } as const;
+    const line = { ...source, segmentIds:["s"] };
+    const project = () => personScrapbookContent("current",ready(),{status:"idle"},vm,"pair").materials[0];
+    vm.person.remembered = [{ ...item, sources:[line] }];
+    expect(project().verbatim).toBe(true);
+    for (const changes of [
+      { displayedText:"整理的近况。" }, { proposedText:"整理的近况。" }, { sources:[line,line] },
+      { sources:[{...line, speakerId:undefined}] }, { sources:[{...line, contentDigest:undefined}] },
+      { sources:[{...line, segmentIds:["s","t"]}] }, { sources:[{...line, sourceOrigin:"user_reflection" as const}] },
+      { sources:[{...line, presentation:"derived_summary" as const}] }
+    ]) {
+      vm.person.remembered = [{...item, sources:[line], ...changes}];
+      expect(project().verbatim).toBeFalsy();
+    }
+    vm.person.remembered = [{ ...item, sources:[{...line,uploadId:"other"}] }];
+    expect(project()).toBeUndefined();
+  });
   it("requires both confirmed people and an active matching self binding before treating the viewed person as current", () => {
     const state = ready();
     expect(confirmedDirectory(state).map(p=>p.id)).toEqual(["current","other"]);

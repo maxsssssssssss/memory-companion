@@ -43,7 +43,7 @@ export function listenForEntryInput(route: HTMLElement) {
   window.addEventListener("pointerdown", event => {
     if (!event.isPrimary) return;
     const d = document.documentElement.dataset;
-    const moving = d.dewFlight || d.archiveFlight || d.letterFlight || d.bookFlight;
+    const moving = d.authFlight || d.dewFlight || d.archiveFlight || d.letterFlight || d.bookFlight;
     unclaimed = Boolean(moving || route.hidden) && !entryAction(event.target);
   }, options);
   window.addEventListener("pointercancel", reset, options);

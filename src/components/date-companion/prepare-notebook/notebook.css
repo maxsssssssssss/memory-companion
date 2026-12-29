@@ -182,21 +182,28 @@ html:has(.prep-app) { scrollbar-gutter: stable; }
 .prep-candidate-label { display: block; margin-bottom: 8px; font-size: 12px; color: #8d6a5f; }
 /* Motion Prompt #161 · MIT License (c) 2026 Shohei Ohtaki · https://showheyohtaki.github.io/motion-prompt/#161
    Motion Prompt #122 · MIT License (c) 2026 Shohei Ohtaki · https://showheyohtaki.github.io/motion-prompt/#122
-   A temporary, non-interactive paper; both real copies remain immediately usable. */
-.prep-handoff-copy {
+   The travelling back contains no ink. Its bounding box spans only the gutter. */
+.prep-bridge {
   position: fixed; z-index: 40; pointer-events: none; user-select: none;
-  box-sizing: border-box; height: 44px; padding: 7px 18px;
-  border: 1px solid #e2c6b6; border-radius: 3px 5px 2px 4px;
-  background: #f8e8e0 url("/companion-prepare-assets/paper-fiber.png");
-  box-shadow: 0 3px 4px -3px #71503f55, inset 0 1px #fffdf5;
-  color: #5a4240; font: 600 18px/1.6 Georgia, "Songti SC", "STZhongsong", "STSong", "SimSun", serif;
-  transform-origin: 22% 80%; contain: layout style;
 }
-.prep-handoff-copy > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.prep-handoff-copy > i { position: absolute; right: -2px; bottom: 0; width: 64px; height: 7px; border-radius: 0 0 12px 3px; background: #edddc9; box-shadow: 0 2px 2px -1px #71503f24; transform-origin: left top; }
-.prep-candidate[data-handoff="local"] { isolation: isolate; }
-.prep-handoff-local-paper { position: absolute; z-index: -1; inset: -7px -10px -8px; border: 1px solid #e0bfae; border-radius: 3px 5px 4px 2px; pointer-events: none; background: #f8e8e0 url("/companion-prepare-assets/paper-fiber.png"); box-shadow: 0 6px 11px -5px #71503f44; }
-@media (prefers-reduced-motion: reduce) { .prep-handoff-copy, .prep-handoff-local-paper { display: none; } }
+.prep-bridge > i {
+  position: absolute; inset: 0; opacity: 0;
+  background:
+    radial-gradient(ellipse 20px 36px at 12px 24px,#eab299 30%,#fff6e9 57%,#fffcf5 66%,#a1654140 71%,#bd714e10 84%,transparent 97%),
+    radial-gradient(ellipse at 80% 46%,#af6a4636,transparent 61%),
+    linear-gradient(162deg,#fffbf6 31%,#f8e1d0 38%,#fff4e8 42%,#f1cdb9 49%,#fbe5d2 57%,#fff8f2 71%);
+  background-color: #fdf1e8;
+  background-size: 52px 76px, 60px 54px, 100% 164px;
+  background-repeat: no-repeat;
+}
+.prep-margin { position: absolute; inset: 0; overflow: clip; pointer-events: none; }
+.prep-unfurl {
+  position: absolute; left: 0; top: 1px; bottom: 2px; width: 30px;
+  pointer-events: none; opacity: 0; transform-origin: left center;
+  background: linear-gradient(90deg,#fffdf7 6%,#edcdb8 25%,#f8ddc8 55%,#fff6ef 85%,transparent);
+  border-radius: 60% 0 0 48% / 44% 0 0 56%;
+  box-shadow: -3px 4px 6px -4px #844e364a;
+}
 .prep-item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; margin-top: 10px; }
 .prep-item-actions .prep-text-button { font-size: 14px; }
 .prep-item-actions .prep-button { font-size: 14px; padding-inline: 13px; }
@@ -705,7 +712,30 @@ html:has(.prep-app) { scrollbar-gutter: stable; }
 .prep-overlay.prep-native-source[open] { display: flex; align-items: flex-start; }
 .prep-native-source::backdrop { background: #57403c3d; overflow: hidden; overscroll-behavior: contain; }
 .prep-native-source .prep-dialog { max-height: calc(100dvh - var(--source-top) - 18px); }
-/* The reader uses its final scroll viewport before asynchronous text arrives.
-   The source summary remains natural height; no fetched result moves controls. */
+/* The modal owns the single verification status. Reserve the typical reply
+   behind it without flashing the fallback line or retaining unverified text. */
+.prep-message .prep-bubble[data-rechecking] { visibility: hidden; min-height: 2lh; }
+/* Reserve two lines of evidence and the source actions before verification.
+   Longer evidence still grows into the existing scroll port. */
+.prep-native-source[data-full-reading="false"] .prep-dialog {
+  --source-room: 432px;
+  min-height: min(var(--source-room), calc(100dvh - var(--source-top) - 18px));
+}
+@media(max-width:640px) {
+  .prep-native-source[data-full-reading="false"] .prep-dialog { --source-room: 478px; }
+}
+.prep-native-source .prep-source-list > .prep-notice[role="status"] {
+  margin: 0;
+  padding: 16px 0;
+  background: transparent;
+  color: var(--prep-muted);
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .prep-native-source .prep-source-list[data-verified] > .prep-source {
+    animation: prep-verify 140ms cubic-bezier(.22,.68,.26,1);
+  }
+}
+@keyframes prep-verify { from { opacity: .24; translate: 0 3px; } }
+/* Full text uses its final scroll viewport before asynchronous text arrives. */
 .prep-native-source[data-full-reading="true"] .prep-dialog { height: calc(var(--prep-viewport-height, 100dvh) - var(--source-top) - 18px); }
 @media(max-width:640px) { .prep-overlay.prep-native-source { --source-top: 12px; } }

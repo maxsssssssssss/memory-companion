@@ -1,0 +1,91 @@
+/* This module is present only inside the persistent companion layout. */
+.stage {
+  display:contents;
+  --serif:"Songti SC","STZhongsong","STSong","SimSun",Georgia,serif;
+  --fiber:url("/companion-home/fiber.webp");
+  pointer-events:none;
+  color:#2f2123;
+}
+.stage * {pointer-events:none!important;box-sizing:border-box;}
+.stage .ink,.stage .print {margin:0;font-family:var(--serif);}
+.ink {z-index:1;}
+.print {z-index:3;}
+.paper,.sheet,.heading {position:fixed;pointer-events:none;}
+.paper {
+  z-index:2;
+  background:radial-gradient(ellipse at 50% 0%,#fffffc6e,transparent 77%),linear-gradient(173deg,#fffbf780 35%,#fff4ee22 93%,#fffdfb),#fffbf9;
+}
+.paper::before,.sheet::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  border-radius:inherit;
+  background:var(--fiber) repeat 19% 43% / 360px;
+  mix-blend-mode:multiply;
+  opacity:.25;
+}
+.paper::after {
+  content:"";
+  position:absolute;
+  inset:auto 4% -11px 15%;
+  height:12px;
+  background:radial-gradient(ellipse at top,#92655040,transparent 69%);
+  opacity:var(--contact);
+}
+.sheet {
+  z-index:4;
+  border-radius:30px;
+  box-shadow:0 4px 15px #63372a24,inset 0 2px 2px #fffdfb;
+  overflow:hidden;
+}
+.sheet::before {background-size:220px;}
+.band {display:flex;align-items:center;gap:18px;white-space:nowrap;}
+.heading {
+  top:0;
+  left:0;
+  margin:0;
+  z-index:6;
+  white-space:nowrap;
+  text-wrap:balance;
+  overflow:hidden;
+  will-change:transform;
+}
+.arriving > [data-reader] {z-index:4;}
+.arriving > aside {position:relative;z-index:5;}
+.press [data-moving-curl] {translate:0 -2px;}
+.press [data-read] svg {translate:2px 0;}
+
+.arriving > [data-reader] [data-book-group] h2 button:hover {color:inherit;text-decoration:none;}
+.arriving > [data-reader] [data-book-group] h2 button:hover svg {transform:none;}
+
+/* The paired pending route retains just the source sheet. Keep the actual
+   live status in the reading order, with no second loading card. */
+.waiting > :not(.stage) {
+  position:absolute;
+  width:1px;
+  height:1px;
+  overflow:hidden;
+  clip-path:inset(50%);
+}
+.waitTitle {
+  z-index:4;
+  color:#2d1d20;
+  text-wrap:balance;
+  overflow:hidden;
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+}
+.message {
+  position:absolute;
+  color:#765456;
+  font:400 clamp(16px,2cqw,21px)/1.6 var(--serif);
+  animation:showMessage 0s both;
+}
+@keyframes showMessage {from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  .relax [data-moving-curl] {animation:lowerCorner 128ms cubic-bezier(.22,.64,.24,1);}
+  .relax [data-read] svg {animation:returnArrow 128ms cubic-bezier(.22,.64,.24,1);}
+}
+@keyframes lowerCorner {from{translate:0 -2px}to{translate:0 0}}
+@keyframes returnArrow {from{translate:2px 0}to{translate:0 0}}

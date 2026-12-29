@@ -1,3 +1,4 @@
+import { sessionFetch } from "./session-change";
 import type { LearningAgentReviewSummary } from "@/lib/domain/learning-agent";
 import type { LearningCompletionAssessment } from "@/lib/domain/learning-agent-completion";
 import type { QuizDeliverySummary } from "@/lib/domain/learning-quiz";
@@ -46,7 +47,7 @@ export type LearningAgentMutation = LearningAgentControl
   | { id: string; action: "end"; eventId: string; expectedVersion: number };
 
 async function request<T>(pageId: string, method: string, body?: unknown): Promise<T> {
-  const response = await fetch(`/api/learning/pages/${encodeURIComponent(pageId)}/agent`, {
+  const response = await sessionFetch(`/api/learning/pages/${encodeURIComponent(pageId)}/agent`, {
     method, credentials: "same-origin", cache: "no-store",
     ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
   });

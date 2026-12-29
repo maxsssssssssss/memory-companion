@@ -83,6 +83,21 @@ describe("restoring a formal preparation", () => {
     expect(screen.getByRole("button", { name: "重新读取" })).toBeEnabled();
     expect(container.querySelector(".prep-opening-note,.prep-opening-composer")).toBeNull();
   });
+  it("keeps a non-interactive spread while switching and delays only the status", () => {
+    vi.useFakeTimers();
+    try {
+      const { container, rerender } = render(<PreparationRestoring switching />);
+      expect(container.querySelector(".prep-opening-composer")).toHaveAttribute("aria-hidden", "true");
+      expect(container.querySelector("button,input,textarea,[tabindex],.prep-message,.prep-note")).toBeNull();
+      act(() => vi.advanceTimersByTime(199));
+      expect(screen.getByRole("status")).toBeEmptyDOMElement();
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.getByRole("status")).toHaveTextContent("正在恢复这次讨论");
+      rerender(<PreparationRestoring switching error="暂时打不开这段讨论。" retry={vi.fn()} />);
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(screen.getByRole("button", { name: "重新读取" })).toBeEnabled();
+    } finally { vi.useRealTimers(); }
+  });
   it("holds one neutral status from account lookup through binding and the discussion read", async () => {
     let finish!: () => void;
     harness.catalogPending = new Promise<void>(resolve => { finish = resolve; });
@@ -142,6 +157,23 @@ describe("formal notebook URL draft target", () => {
     render(<CompanionPreparationBook session={session()} initialDiscussionId={null} />);
     await waitFor(() => expect(harness.adapters[0]?.getSnapshot().currentDiscussionId).toBe("receipt-created-id"));
     expect(harness.adapters[0].setCurrentDiscussion).not.toHaveBeenCalled();
+  });
+
+  it("reclaims a pending selection when Back restores the same shell prop and does not double read", async () => {
+    const url = "/date-companion/a/prepare?preparation=receipt-created-id";
+    window.history.replaceState({}, "", url);
+    const { unmount } = render(<CompanionPreparationBook session={session()} initialDiscussionId="receipt-created-id" />);
+    await waitFor(() => expect(harness.adapters[0]?.getSnapshot().currentDiscussionId).toBe("receipt-created-id"));
+    const adapter = harness.adapters[0];
+    await act(async () => { await adapter.openDiscussion("next-discussion"); });
+    vi.mocked(adapter.openDiscussion).mockClear();
+    act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
+    act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
+    expect(adapter.openDiscussion).toHaveBeenCalledExactlyOnceWith("receipt-created-id");
+    unmount();
+    window.history.replaceState({}, "", "/date-companion/a/prepare?preparation=unmounted");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(adapter.openDiscussion).toHaveBeenCalledTimes(1);
   });
 
   it("still honors a deliberate URL navigation from an existing discussion back to the new draft", async () => {

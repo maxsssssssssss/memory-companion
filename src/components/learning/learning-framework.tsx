@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { LearningMaterial } from "@/lib/domain/learning";
 import type { FrameworkChapter, FrameworkNode, FrameworkView } from "@/lib/domain/learning-framework";
-import { LEARNING_INVALIDATION_CHANNEL, LearningApiError, learningApi, learningErrorMessage } from "@/lib/client/learning-api";
+import { learningInvalidationChannel, LearningApiError, learningApi, learningErrorMessage } from "@/lib/client/learning-api";
 import styles from "./learning.module.css";
 import { LearningText, LearningSurfaceLoading } from "./learning-text";
 import type { OverviewView } from "@/lib/domain/learning-study";
@@ -81,7 +81,7 @@ export function LearningFramework({ courseTitle, onPractice, pageId, materials, 
     void reload();
     const refresh = () => { void reload(); };
     window.addEventListener("focus", refresh);
-    const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(LEARNING_INVALIDATION_CHANNEL);
+    const channel = learningInvalidationChannel();
     if (channel) channel.onmessage = (event) => { if (event.data?.pageId === pageId) refresh(); };
     return () => { alive.current = false; reads.current++; channel?.close(); window.removeEventListener("focus", refresh); };
   }, [pageId, reload]);
@@ -251,10 +251,18 @@ export function LearningFramework({ courseTitle, onPractice, pageId, materials, 
               const material = materials.find(m => m.id === ref.materialId);
               return <button type="button" key={ri} disabled={!material} onClick={() => void openSource(chapter, node, ri)}>{material ? material.title + ' · ' + (ref.parsed ? '第 ' + ref.parsed.physicalPage + ' 物理页 · 来源区域' : ref.startSeconds !== undefined ? ref.startSeconds.toFixed(1) + '–' + ref.endSeconds?.toFixed(1) + ' 秒' : '第 ' + ref.paragraph + ' 段') : "来源已删除"}</button>;
             })}</div></details></div> : null}</aside> : null}</div>
-            {openConversations.has(node.id) ? <LearningNodeConversation pageId={pageId} materials={materials} onSource={onSource} chapter={chapter} node={node} onSaved={reload} open={conversation === node.id} onClose={closeConversation} noteLocked={Boolean(editor)} /> : null}
           </article>)}
           {onPractice ? <footer className={styles.readFooter}><button type="button" className={styles.primary} onClick={onPractice}>开始练习 <span aria-hidden="true">→</span></button></footer> : null}
         </section>)}
+        {/* Chapter transforms must not become the containing block for a fixed dialog.
+            Keep visited conversations mounted so closing one preserves its draft. */}
+        {view.chapters.flatMap(chapter => chapter.nodes.filter(node => openConversations.has(node.id)).map(node => (
+          <LearningNodeConversation
+            key={node.id} pageId={pageId} materials={materials} onSource={onSource}
+            chapter={chapter} node={node} onSaved={reload} noteLocked={Boolean(editor)}
+            open={chapter.id === activeChapter && conversation === node.id} onClose={closeConversation}
+          />
+        )))}
         <details ref={map} className={styles.relations} open={mapOpen} onToggle={event => { if (event.target === event.currentTarget) toggleMap(event.currentTarget.open); }}><summary>思维导图 · {view.chapters.length} 章</summary>
           <LearningRelations pageId={pageId} readingKey={readingKey} onOverview={setOverview} materials={materials} onSource={onSource} chapters={view.chapters} onChapter={id => readInMap(id)} onNode={readInMap}
             refreshKey={String(starting) + view.chapters.map(c => c.id + ':' + c.revision).join(',') + materials.map(m => m.id).join(',')} />

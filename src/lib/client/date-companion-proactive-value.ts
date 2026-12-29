@@ -1,5 +1,6 @@
 "use client";
 
+import { sessionFetch } from "./session-change";
 import { useEffect, useState } from "react";
 
 import { DateCompanionApiError } from "@/lib/client/date-companion-api";
@@ -59,7 +60,7 @@ export type DateCompanionHomeContentPresentation = {
 
 export type DateCompanionHomeContentState =
   | { status: "ready"; content: DateCompanionHomeContentPresentation; refresh?: "reading" | "failed" }
-  | { status: "empty"; note?: string }
+  | { status: "empty"; note?: string; quiet?: boolean }
   | { status: "loading" }
   | { status: "unavailable"; reason?: UnavailableReason };
 
@@ -126,11 +127,11 @@ function validId(value: string, code: string) {
 export function createDateCompanionProactiveValueClient(
   fetcher: typeof fetch = fetch
 ): DateCompanionProactiveValueClient {
-  const get = async (path: string, signal?: AbortSignal) => parseResponse(await fetcher(path, {
+  const get = async (path: string, signal?: AbortSignal) => parseResponse(await sessionFetch(path, {
     method: "GET",
     credentials: "same-origin",
     signal
-  }));
+  }, fetcher));
   return {
     getCurrentInteraction(interactionId, signal) {
       const id = validId(interactionId, "invalid_interaction_id");
