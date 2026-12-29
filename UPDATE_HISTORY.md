@@ -16688,3 +16688,297 @@ thinking-agent 与 thinking-card-version 将显式关联的工作卡版本与其
 - 复审 591cb83 时，在隔离 Chrome 两个真实标签中暂缓已采样的退出确认 401。同账号重登并输入新稿后再放行，该旧回执错误轮换新编辑器的写标记，导致草稿丢失。暂缓 POST 后再采样则正常。正式服务记录未变。
 - session-change 与 date-companion-api 在成功登录或注册时写入不含身份的随机本地标记。session-logout 检查确认期间的新失效通知与标记，product-account-menu 在清稿前复核。date-companion-notebook 拒绝旧编辑器的迟到写入和清理。标记只可阻止破坏性操作，不提供权限。存储拒绝且通知全失时仍受浏览器能力限制。
 - session-change.test.ts 与 account-logout.test.tsx 新增五项，临时副本先确认五项修前失败，修后 npm test 相关聚焦 92、定向 394、身份 368 通过，组间重叠。新提交的正式构建、隔离 Chrome、全仓及 GitHub 门禁结果另记在本机 5B 报告，未部署。
+
+## 2026-12-21 · Daily Brief 认证入口 A 精修版，Phase 1 本机验收
+
+- GitHub main 与本地 origin/main 核对为 `0bd5bab3cef6936c6aa52626f11b47284987bde1`（#8）。从此建立独立工作树和 `feat/auth-materials-a`。目标为还原两张四材合一参考图，消除提交卸载和错误后丢稿，保持原鉴权、隐私与导航。未改后端、数据格式、Cookie、白名单或正式首页转场，未引入依赖、持久状态、生产开关或跨产品访问权限。未提交、推送、创建 PR、合并、部署或进入 Phase 2。
+- `src/app/date-companion/page.tsx` 挂载轻量公共认证入口。`src/components/date-companion/` 的 `companion-auth-entry.tsx`、`companion-auth-errors.ts`、`companion-login.tsx`、`companion-login.module.css`、`auth-materials.tsx`、`auth-materials.module.css`、`date-companion-shell.tsx`、`date-companion.module.css` 拆出展示、错误映射和单一表单，删除旧入口专属样式。首次确认身份与主动提交分离，等待时锁定请求，失败保留模式、邮箱和昵称，清理密码与邀请码，按来源提示并恢复焦点。跨标签通知使旧表单失效。展开和收回各 240 / 200ms，支持半程反向与动态减少动效。
+- 公共入口原先必须导入整个约会业务壳。现将安全回跳原函数提至 `src/lib/domain/product-return.ts` 并在 `src/lib/client/date-companion-session.ts` 增加仅鉴权选项及过期请求保护，避免共享入口恢复私有关系。`src/components/product-system/` 的 `global-wordmark.tsx`、`global-product-entry-boundary.tsx`、`global-product-entry.tsx`、`space-entry-surface.tsx` 复用同一字标、可选胶带信纸、露珠及索引签，保留首页默认结构。四物件与前方纸张共五个可测量独立节点。
+- 测试修改涉及 `src/components/date-companion/{companion-login,date-companion-shell}.test.tsx`、`src/lib/client/date-companion-session.test.ts`、`e2e/{auth-materials,date-companion-auth-registration-fixture,date-companion-toy-sync-fixture}.spec.ts`。修前与修后隔离环境 `npm run build` 均退出 0（46/46），`npm run lint` 首轮测试查询参数出现 TS2769，修正后 typegen 与 tsc 退出 0。定向首轮 393/394，约会已有承诺来源用例超时，校正学习测试文件路径并降低并发，未放宽断言。最终 `npm run test -- --maxWorkers=2` 加认证、产品入口、会话和四空间相关路径，24 文件 421/421，退出 0。Playwright 隔离配置运行 auth-materials 2/2、date-companion-auth-registration-fixture 1/1，退出 0。git diff --check 通过。
+- 全仓 `npm run test -- --maxWorkers=3` 退出 1，667 文件通过、2 失败、2 跳过，8537 项通过、4 失败、9 跳过。脚本契约遇到沙箱 uv_os_get_passwd 和后续文件缺失，独立离线复跑 script-contract 15/15。学习 pdf-parser-service.test.ts 缺历史 source.pdf 和 response.json，基线同测也在收集阶段 ENOENT，未伪造样本。全仓未全绿。测试有 act、jsdom 滚动及构建运行环境 legacy 提示。
+- 正式本机生产构建用独立合成数据。内置浏览器检查登录、切换和失败恢复。Playwright 实际注册、登录、退出、四空间往返、四条深链接与注册直达均通过，通过身份请求及隔离存储核对新增与撤销。403、409、401 和独立未配置邀请码的 503 均有真实响应。断网、服务 503、请求延时、退出旧回执、存储受限、过期与前台事件使用受控注入，另验两标签、同账号重登和旧版本 409。首次测量修正了字标取点及测试上下文未带浏览器会话的问题，以实际页面复测为准。
+- 三轮复审纠正字重、入场选择器优先级及中途减少动效的残留过渡。18 种视口、Chrome 原生 125/150/200% 缩放，桌面、手机和矮窗切换各公共锚点额外漂移 0px。路由 First Load JS 290 → 170 kB，5 次新上下文本机可输入中位数 135.3 → 98ms，20 次切换最长 rAF 间隔均 16.8ms，回收后 DOM 和监听器未增长。离线包在工作树外 output/daily-brief-auth-a-phase1，已解压核验相对资源、脱敏、完整性和 22.6 秒原速录像。
+- 使用本地 Impeccable、章法及 Emil 手册，章法浏览器分项 7/7，分寸与独立人工签核未运行，整体 not_run、退出 1。未安装上下文引擎。字体与卷角有细微差异，宽屏字标沿用首页限宽。实体设备、真实软键盘与密码管理器、读屏、其他浏览器内核、全套端到端及外部服务未验。未用真实数据、付费模型、ASR、OCR 或生产服务。保留本机隔离试用，待产品负责人视觉验收。
+
+## 2026-12-21 · Daily Brief 认证入口 Phase 1-Fix，标题交接、错误反馈与原生缩放
+
+- 沿用 feat/auth-materials-a 及未提交成果。先复核上轮验收资料并在原构建复现三个问题。主画面维持已确认的四材质、五图层、字标、表单与首入 420ms。仅修改 `src/components/date-companion/companion-login.module.css`、同目录 `companion-login.tsx`、`companion-login.test.tsx`、`e2e/auth-materials.spec.ts` 和本记录。未改认证接口、会话、路由、首页或其他模块，未做跨页转场、提交、推送、合并或部署。
+- 原标题分别淡入淡出，在 1440 宽展开时有 8 个双标题可见采样点。现由单个 175ms CSS 数值过渡控制两个标题，在中点前后互斥淡出和淡入，约 3px 反向位移。支持中途反向与减少动效，模式和可访问名称即时切换。原 240/200ms 纸面开合保留。错误凭据以单条表单级提示取代两字段重复标错，密码保持单圈焦点，提示利用原有间距 135ms 淡入。字段级错误继续单独关联。测试区分具体字段错误与组合凭据被拒绝的语义，补充单条提示、焦点、反向与中途减少动效断言。
+- Chrome 临时配置原生 100/125/150/200% 复验。旧方式重拍 200% 底图与原件逐字节一致，同一滚动位置用 Chrome 直取可见区域，旧图下移约 203 个图像像素，校准后重叠区域像素一致率 99.9961%。大空白由采集偏移引起。CSS 视口 720×500，注册 scrollHeight 702，实际滚到底 202.5，按钮 y=389.27、底边 444.07，无内部滚动。Tab 原先把焦点线贴近下沿，仅增加 12px scroll-margin，Tab 后底边由 500.07 调到 488.07。未改版面尺寸。
+- 本机 Next 正式构建和隔离合成账号。六个指定视口 1054 个采样点、原生 200% 另 58 帧，双标题同显 0，九个锚点最大漂移 0px。1440×1000 两种默认状态截图与修前分别字节一致。内置浏览器核对来回切换与标题名称，停在登录页。原生 200% 逐字段、Tab、滚轮、点击、Enter 及真实错误重试均通过。独立正式请求注册 403→201、登录 401→200，两次退出均 200。四空间往返与登录深链接、注册直达、重复提交、同账号重登与跨标签保护通过。慢请求、离线、服务 503、退出回执迟到、存储异常、会话过期和前台事件为受控条件。
+- `npm run test -- --maxWorkers=2` 加认证、会话、产品入口、四空间和服务端认证定向路径，24 文件 422 项全过。Playwright 隔离配置运行 auth-materials 和 date-companion-auth-registration-fixture 共 3/3。`npm run lint`（typegen、tsc）、`npm run build`（46/46，trace forbidden=0）、`git diff --check` 均退出 0。首轮本地缩放辅助脚本误选 Next 路由播报节点，限定为表单内 alert 后重跑通过。章法 7 个宽度浏览器分项通过，分寸 CLI 缺失，整体未运行、退出 2。沿用本机 Impeccable、Emil、章法手册与实拍复审。未复跑全仓，既有学习历史 PDF 缺失问题未处理，未测实体手机、读屏语音、其他内核或生产环境。
+- 证据在工作树外 output/daily-brief-auth-a-phase1-fix，旧包保留。解压核对 25 个文件（22 张 PNG）、敏感信息、离线相对链接、逐帧操作和整段 1× 回放。16.12 秒 403 帧，播放器报告丢帧 0。原合成亲试服务已在相同端口恢复，等待视觉验收。
+
+## 2026-12-21 · Daily Brief 登录及注册 Phase 2，四卡舒展
+
+- 本轮在 feat/auth-materials-a 的既有未提交认证改版上接续。旧流程会先卸载认证组件，再由首页独立读取身份，24 次基线测量合计有 12 个采样点同时缺少认证材质与首页卡片。原有入口控制器管理首页与空间往返，不能传递这次认证来源。新增仅供同一标签页、当前会话路由树一次消费的 AuthArrival，首页复核同一身份后才在真实四个入口上执行舒展。正式回跳立即发起，深链、刷新、已登录访问和退出均不播放。未改后端、存储协议、业务返回规则或四套空间转场。
+- 认证侧涉及 `src/components/date-companion/{auth-materials.tsx,companion-auth-entry.tsx,companion-login.tsx,companion-login.module.css}`。只传公开物件、姿态、纸面和无值输入框几何，原表单清空可见值并退出交互。首页侧涉及 `src/components/product-system/{auth-arrival.ts,auth-spread.ts,entry-access.ts,entry-navigation.tsx,global-product-entry-boundary.tsx,global-product-entry.tsx,product-system.module.css,use-entry-motion.ts}`。先取真实最近入口，再批量测量、逆变换和分行，使用原生动画及原有分组防误触。标题接收焦点，异常重读、取消、缩放、键盘、减少动效和会话撤回均清理临时层。没有新增依赖。
+- 五轮正式构建迭代。修复最初匿名入口误带首页逻辑造成的 190 kB 体积、窄屏约 15.6 px 的起点偏差、书脊透出和纸面空停。中途 150% 及横屏收到路由延迟滚动事件导致提前结束，改为检查真实滚动差。保持固定锚点和已定稿界面。助手脚本曾因身份请求未带正确浏览器上下文失败，改用同页正式请求复验。补充 `src/components/product-system/{auth-spread.test.ts,entry-access.test.ts}` 和 `e2e/auth-materials.spec.ts`。首次加入冷绘制测试时 jsdom 零宽被当作窄屏，432/433。改为显式构造桌面及手机分别验证时钟交接，无放宽已有断言。
+- 终版 `npm run test -- --maxWorkers=2` 加认证、会话、产品入口、四空间与服务端认证定向路径，25 文件 434/434。Playwright 隔离配置运行 auth-materials 及 date-companion-auth-registration-fixture 共 5/5。npm run lint（Next 类型生成及 tsc）、npm run build（46/46，trace forbidden=0）、git diff --check 通过。测试仍有 act 等既有提示。未跑全仓，历史学习 PDF 样本缺失未处理。章法 11 宽度浏览器分项通过，缺分寸 CLI，整体 not_run。使用 Impeccable、Emil 与章法可读手册和两次独立视觉审阅。
+- 正式本机隔离测试注册 403→201、登录 401→200，退出后身份 401。核对存储新增和撤销，四空间往返、四条登录深链和一条注册直达、重复操作、最近入口、两标签退出和换号均通过。延迟、离线、部分 401/503、过期、迟到回执、图片阻断与存储异常为受控条件。首页身份失败按现有边界重试。8 对同状态截图完全一致，11 种指定及 3 种补充视口，另验 Chrome 原生 125/150/200%。未滚动同布局字标位移 0，四卡落点差主矩阵最大 0.030 CSS px，含补充及缩放最大 0.345。
+- 认证 First Load JS 170→171 kB，首页 159→162 kB。首屏浏览器传输体 JS +780 B，CSS −1979 B，纹理无新增。前后各 24 次 Chromium 对照。新上下文桌面及手机模拟可输入中位 85.6 / 89.2 ms，首页节点可观测时间增加 26.9 / 23.6 ms。终版常规舒展中位 527.85 / 416.85 ms，最长 rAF 间隔 33.3 ms，连续六次登录回收后计数稳定。另在全新 Chrome 进程 Intel Iris Xe 上复现首次 GPU 光栅长帧，减少动效直交也出现。本轮在起始四分之一按可用帧推进，避免长帧跳过整段动作，不把绘制前移至输入期。显卡首次开销仍在，新进程各 3 次落稳中位 826 / 707 ms。若需继续降低首次停顿，建议另做多驱动冷光栅专项。
+- 工作树外 output/daily-brief-auth-a-phase2 和同名 ZIP 保留 16 张实拍、关键帧、材质局部、两段原速录像和验收记录。修正一次编码参数冲突后，370 帧与 53 帧逐帧时戳核对通过。解压核对 32 个文件、脱敏、相对链接、断网切换及 1× 完整播放。两次离线回放主片报告丢帧 22 / 27 帧，舒展段均未报告丢帧。冷启动片丢 1 / 2 帧，原始 317 ms 停顿保留。手机为模拟，未测真机软键盘、其他内核、读屏语音或生产环境。未暂存、提交、推送、合并或部署。保留原本地隔离亲试服务，待视觉验收。
+
+
+## 2026-12-21 · Daily Brief Phase 2-Fix · 冷绘制与信笺连续性
+
+- 在 feat/auth-materials-a 的 0bd5bab3cef6936c6aa52626f11b47284987bde1 和原有未提交成果上定向修复。上一轮 first-use.mp4 的 767、817 ms 画面缺纸，833 ms 恢复，随后间隔 317 ms。新挂载纸身与底页依赖外部 SVG 遮罩，尚不可绘制时两者透明，独立卷角仍在。延迟和阻断纸边请求能放大或复现缺纸，也有未观察到再次请求的样本。在 src/components/product-system/space-entry-surface.module.css 内联同一纸边轮廓，保留原静态文件、纤维、阴影、卷角。仅修遮罩仍能复现长帧。
+- GPU Trace 与逐层消融显示多种材质集中首绘开销较大，单次约 350 ms 停顿中 GPU 栅格提交累计约 309 ms。舍弃影响已提交反馈的预画及损伤质感的减层。src/components/product-system/auth-spread.ts 复用原进度保护，在认证材质仍遮挡时先绘信笺，再按启程顺序分帧准备书封、玻璃和档案夹。来源三材质的内部交接窗口从 0–10.5% 调至 9.5–14%，取消时恢复未接管入口。保持桌面 510 ms、手机 395 ms、各轨迹与静态设计，未改后端、交互协议或引入依赖、额外业务请求和等待。
+- 两套隔离正式构建交替验收。硬件加速 Chrome 全新进程录屏各 17 次，实查原版 615 帧、修后 578 帧，缺纸 6/17 → 0/17，未见其他三材质主体丢失。八对静态 PNG 字节一致。1440 × 1000 非录屏冷进程每版 10 次，最长间隔中位 316.7 → 99.9 ms，P95 与最大值 366.6 → 166.6 ms，动作实耗中位 825 → 760.2 ms，可输入 124.6 → 129.9 ms。390 × 844 模拟最长间隔中位 258.5 → 158.4 ms。原生 200% 注册路径峰值 300 → 134 ms，实耗 833 → 839 ms。热访问桌面实耗中位 518.6 → 518 ms。分帧降低长停顿，仍有短停顿及首次认证页自身的合成开销。手机模拟 GPU 主线程累计升高，早填样本有波动。CSS 编码体积增加 402 B，移除对 766 B 外部纸边的依赖。
+- 补充 src/components/product-system/auth-spread.test.ts 及 e2e/auth-materials.spec.ts，覆盖分帧接管、取消及遮罩阻断时的实拍像素检测。新增检测在原版的两种尺寸按预期失败。修后 npm run test -- --maxWorkers=2 加认证、会话、入口、四空间与服务端定向路径共 25 文件 436/436，隔离 Playwright 运行 auth-materials 与 date-companion-auth-registration-fixture 共 5/5，npm run lint（next typegen 与 tsc）、npm run build（46/46，trace forbidden=0）、git diff --check 均退出 0。初次独立请求未带页面会话，改用同源页面复核，剔除该样本。测试辅助脚本补全输出路径变量，缩放采集改等真实结束标记。并行正常写入曾干扰失败零写入断言，隔离后按原断言重测三组通过。
+- 真实本机接口合成身份注册、登录、错误重试、退出及存储读回，四空间深链和往返、连续输入、防误触、跨标签退出、换号、减少动效及取消通过。慢响应、离线、过期、异常返回、受限存储及迟到回执为受控验证。沿用 Impeccable、章法、Emil 手册，缺少分寸 CLI 和上下文引擎，以浏览器、几何及连续帧复核补充。NOT RUN 含全仓、实体手机、其他 GPU、其他浏览器内核、读屏设备及生产。历史 PDF 缺失未处理。
+- 工作树外 output/daily-brief-auth-a-phase2-fix 和同名 ZIP 保存报告、数据、原速前后两片及关键帧。重新解压核对 10 个文件、相对路径、脱敏、断网播放及逐帧定位。两片的 53 帧与 52 帧时戳核对通过，1× 完整回放时播放器分别报告丢 2 帧和 6 帧，未将播放器丢帧计入页面耗时。建议本机视觉复验通过后转综合业务验收。保留亲试服务和此前所有未提交成果，未暂存、提交、推送、合并或部署。
+
+# 2026-12-23 · 约会陪伴首页第一阶段「见面日历」
+
+- 从已核实的远端 main `0bd5bab3` 建独立工作树。按精修图、已有首页清单、产品契约和实际浏览器界面，保留单一当前关系、原有空间信笺进退、核对人物、玩偶与上传回执、资料来源、准备和历次见面入口。日期由录音日期决定，最近一次确认可能来自更早录音，故单独保留未出现在最近三条中的最后保存入口。
+- 在 `src/components/date-companion/` 更改 `book-home.tsx`、`book-home.module.css`、`book-home-chrome.module.css`、`companion-masthead.tsx`、`companion-relationship-setup.tsx` 和 `date-companion-shell.tsx`。新增 `meeting-calendar.tsx`、`meeting-calendar.module.css`、`calendar-numerals.tsx`、`calendar-motion.ts`。采用局部内联 SVG、已有纤维纹理、按 ID 交换的纸面和单个带方向的帧时钟。两次见面的记录分层裁剪，支持改选、反向、触摸、动态减少动效和键盘焦点。局部样式仅在首页版本生效，其他页面继续沿用原外壳。未新增依赖、字体、持久化权限或全局开关。
+- `src/lib/domain/date-companion.ts` 与 `src/lib/client/date-companion-adapter.ts` 增加可选原话读模型，以已保存条目、同一上传来源、核对过的角色和有效时间为准。复用会话现有串行详情读取，按账号、关系和记录处理失败及重试，换人物清理纸面。准备按当前关系读取有效采纳项，预览不触发业务选择或写入。`book-home-reading-state.ts` 为详情返回暂存同作用域的 ID、顺序和滚动位置，不保存日历正文。
+- 修改 `book-home-upload-motion.test.tsx`、`companion-home.test.tsx`、`date-companion-shell.test.tsx`、`src/lib/client/date-companion-adapter.test.ts`，新增 `meeting-calendar.test.tsx`。同步 `e2e/date-companion-fixture.spec.ts` 和 `e2e/date-companion-toy-sync-fixture.spec.ts` 的页面文案。早期测试发现空纸多装监听、模拟环境的空 transform、减少动效聚焦旧链接和拒绝记录因相邻项变化重现，已修复并纳入检查。实拍复审发现长称呼溢出、单数字撑高网格、短引语移动入口和卷边高光越界，修正后重新构建与采集。普通上传检查初次以独立请求读取清理状态返回 401，改为已登录页面的同源 fetch，保留 404 断言后通过。
+- 执行 `node node_modules/vitest/vitest.mjs run --maxWorkers=3 src/components/date-companion/ src/lib/client/date-companion src/lib/domain/date-companion src/components/product-system/letter-turn src/components/product-system/entry-navigation src/components/product-system/product-switcher`，51 个文件 781 项通过。另跑 `vitest run` 针对 account-logout、entry-access、entry-motion、session-change 的 4 个文件，57 项通过。执行 `npm run build` 和 `node node_modules/typescript/bin/tsc --noEmit --incremental false` 均通过。曾在重新构建清除旧 .next/types 时并发类型检查出现 TS6053，待路由类型生成后重新独立通过。`git diff --check` 初次发现尾部空行，已修复并复查。
+- 在隔离本机生产构建跑 `playwright test --config playwright.date-companion.config.ts` 的上述两个 fixture，各自独立临时数据与服务，两条通过。基础流程含真实 HTTP 上传、确定性转写、清理、引用定位、会话与账号隔离。玩偶采用 OPFS 目录与本地选择器替身，回答走测试传输。另以 Playwright 操作 6 种桌面、5 种手机视口，Chrome 原生 125%、150%、200% 缩放，交接与回翻、动态减少动效、详情返回、四空间、迟到响应、跨标签退出、记录故障和映射变更。50 次连续预览无业务请求、临时层或监听器累计。详情见交付目录内 acceptance.md、motion.md、performance.md 与 visual-review.md。
+- 限制与后续。单一关系称呼和确认人物映射沿用既有边界。刷新从最新有效记录开始。手机测试为视口模拟，性能记录来自本机软件图形后端，不能推断所有硬件。未运行历史 P3 原型、全仓测试、实体玩偶、线上服务或付费模型。仅完成首页，等待视觉验收。
+
+# 2026-12-23 · 约会陪伴首页 Phase 1-Fix「纸页归叠」
+
+- 在原 `feat/date-companion-paper-home` 未提交版本上继续。先记录状态、受影响文件、修前构建及 SHA-256，另存对照。重查原录像、浏览器实时轨道及下方资料来源。两个索引淡入淡出的空档在 32%–51% 进度可同时透明。中段原折痕近似直线，背面与正面难以分辨。准备目录读取时显示了早于结果的入口。原材料说明来自长期资料的关系问答可用状态，与已保存复盘并非同一含义。
+- 在 `src/components/date-companion/` 更改 `calendar-motion.ts`、`meeting-calendar.tsx`、`meeting-calendar.module.css`。对照保留轮廓和调整弧度的浏览器版本后采用可变宽纸背。索引在同一进度的纸边上下裁剪，分开两条基线，保留单枚箭头。动态背光、边缘与局部投影依同一曲线收回。修正早期小范围切线交错及白线穿过标题的问题。桌面正反仍为 448 / 376 ms，手机 364 / 308 ms。保留第三张纸和桌面已确认构图，手机先月后日，错误在纸内重试。修正独立复核发现的长标题状态截断与空纸卸载帧清理。
+- 更改同目录 `book-home.tsx`、`book-home.module.css`、`date-companion-shell.tsx` 和 `src/lib/client/date-companion-proactive-value.ts` 的首页空态类型。长称呼省略内部，次级文字导航收拢，取消无摘要分隔线。一般无问答材料注释留给对应功能，保留核对、撤回、失败和处理中反馈。人物核验通过即读当前准备，等待提示延后 200 ms，未知时不生成目标链接。关系或会话变化中止旧读取，持续单接口 401 复核一次，避免反复卸载。未新增缓存权限、生产依赖、字体或全局开关，未改变后端、其他空间、登录注册或详情内部。
+- 同目录新增 `book-home-preparation.test.tsx`，修改 `book-home-upload-motion.test.tsx`、`meeting-calendar.test.tsx`、`date-companion-shell.test.tsx`。早期单测曾因同名文本多处命中及空纸新增监听与原数量预期不符而失败，改查具体可访问入口并检查卸载归零。临时调试构建的别名和过早启动的验证任务曾中断，校正后以完成构建重新复测。首次检查本条追加时发现两行混入回车，已仅将新增段统一为 LF 并复查。`vitest run` 针对约会组件、客户端、领域、letter-turn、entry-navigation、product-switcher 通过 52 文件 802 项，account-logout、entry-access、entry-motion、session-change 另 4 文件 57 项通过。`npm run build`、`tsc --noEmit --incremental false`、`git diff --check` 通过。`playwright test --config playwright.date-companion.config.ts` 两条正式 fixture 均通过。
+- 本机隔离合成数据，生产构建实测 6 档桌面、5 档手机和 Chrome 原生 100%–200% 四档。检查中断、连续改选、触摸键盘、减少动效、跨年、详情返回、准备延迟 0–3000 ms、失败及断网重试、失效、跨标签退出、换号、迟到响应及空间往返。受控九条路径 474 个画面，34 组覆盖区隐藏下层对照没有发现透印。原速录像六段近空白约 117–220 ms，修后未采到。50 次连续预览未新增业务请求，监听器及文档节点无累计。报告、前后实录、连续帧和解压离线复验记录置于独立验收目录及外部实验目录。
+- 限制。合成器三轮热呈现 P95 为 21.5–22.6 ms，高于 20 ms 参考值，首轮一次 55.1 ms，其余两轮未复现。样式和布局总耗时有所增加。交接约 44%–46% 暂停能看到局部断字，极长署名在窄屏沿用单行省略。性能来自软件图形后端，手机为视口模拟，故障部分由浏览器注入。未跑全仓、物理 GPU、真机、实体玩偶、付费模型、外部 ASR 或生产环境验证。若实机重复出现长帧，再按该设备追踪定位。仅完成本轮五项修复，等待视觉验收。
+
+# 2026-12-24 · 约会陪伴单次复盘 Phase 2A「四册薄笺」
+
+- 沿用 feat/date-companion-paper-home 在 0bd5bab 之上的 Phase 1-Fix 未提交成果。先记录工作树、指纹与旧构建，核对旧版业务、日历、G1 原图及首版实拍。原详情按整页和弹层组织，长录音在切章、原话和全文往返时需要稳定定位。决定保留现有请求、证据校验、编辑、版本和授权链路，只替换本次复盘阅读层。
+- 在 src/components/date-companion/ 更新 book-recap.tsx、book-recap.module.css、book-home-chrome.module.css、book-panels.tsx、companion-recap.tsx、date-companion-shell.tsx。详情复用品牌和导航，非空章节依次叠放，常规桌面当前章原生滚动，窄屏单页滚动。按权限呈现原段落和逐句来源，保留不可归属的解释、独立检索、文件状态、完整稿或已存片段、说话人、问答、观察、记忆、草稿及完成操作。依据独立复审精修纸签、卷角、正文列与移动搜索，补正原话入口、长名称与编辑校验。未新增动效、持久化正文、依赖、字体、全局开关、后端逻辑或授权协议。
+- 同目录新增 recap-index.ts 和 use-recap-reading.ts。只挂载当前章及展开的原话，按稳定记录、条目、句子 ID 和相对位置恢复。内存只保留一个账号、会话代次和关系下最近八场的标识及几何，切换清理。滚动二分定位，检索限当场获准内容。更新 book-recap.test.tsx、companion-recap.test.tsx、date-companion-shell.test.tsx 和 e2e/date-companion-fixture.spec.ts，新增 recap-index.test.ts。早期遇到旧入口选择、冷启动等待、类型检查及合成数据字段和时间问题，校正后复测。初版触摸脚本混合输入有未发出 click 的情况，统一输入与滑动停稳后逐次检查。原生高倍缩放截图和视频尾部时长元数据也经校正。
+- Vitest 定向 59 文件 881 项通过。tsc --noEmit --incremental false、npm run build、git diff --check 和新增文件检查通过。独立生产构建生成 46 页。playwright.date-companion.config.ts 指定录音与玩偶同步各一条通过。全仓 Vitest 669 文件通过、3 文件失败、2 文件跳过，8575 项通过、5 项失败、9 项跳过。对异常文件分别用本轮源码与未修改基线离线复跑，两边同为 79 项通过、4 项失败。学习 PDF 缺历史样本致文件不能收集，agent-trial 脚本四项因 Windows 子进程加载 tsx 时 uv_os_get_passwd 返回 ENOMEM 及合成输入未生成而失败。学习面板一次找不到 inline-quiz，单跑两边均通过，偶发原因未确定。未修改这些模块。
+- 隔离合成资料在本地正式构建实测 G1 同尺寸、桌面、手机模拟、Chrome 原生 100% 至 200% 缩放。36、134、113 条均能读到末项。第 12 条五句及 30 段中段切章、全文、引用返回目标句偏差为 0 px。两份草稿分别直接保存和故障后重试，独立读回版本均只增加一次，确认后只读，未申请长期或记声授权。复测日历三纸返回、键盘、触摸、搜索、失效、退出、迟到响应与账号切换。连续两轮各 50 次切章或开合均未新增业务请求，第二轮无持续节点或监听增长。长样本冷开仍记录 61、84 ms 长任务，若实机大样本反复阻塞需再定位。
+- 视觉差异保留正体编号、实际状态文案及可见资料工具。长时录音使用合成内容和时长，问答响应、部分故障与目录句柄使用本地替身。未验证实体手机、实体玩偶、真实数小时音频转写、远端服务或付费模型。保留本地构建、原交付和已解压复验的离线包，止于本阶段，等待视觉验收。
+
+# 2026-12-24 · 约会陪伴单次复盘 Phase 2A-Fix「四册薄笺」
+
+- 沿用 feat/date-companion-paper-home 上 Phase 1、1-Fix、2A 的未提交修改和未跟踪文件。以 2A 正式构建、G1 和旧录像的停滚画面对照，先保留修前文件指纹、原构建及独立合成环境。定位到正文原生视口硬切和原位置阈值提前计入残缺标题。保留桌面单册滚动、窄矮屏页面滚动与既有权限、保存和记忆授权。
+- book-recap.module.css、use-recap-reading.ts 按实测溢出在桌面正文上、下边缘绘制 14 / 22px 静态纸色渐隐。复用二分索引，仅核对边界条目的标题和便笺。首轮固定渐隐使完整摘要变淡，复审后在段落或便笺贴边时缩至 4px。搜索、来源和键盘定位避开纸边，不纠正手动滚动。book-recap.tsx 和局部 CSS 微调纸签、折根、小笺接触影、检索焦点和菜单。book-panels.module.css 仅作用于本场文字稿面板。
+- 依照现有说话人及片段显示名，按溢出和字素边界提供可触摸、键盘与鼠标使用的完整称呼弹层。首轮长称呼按钮与文字行高不同导致多段累计偏差，已统一尺寸并分开键盘新焦点与弹层归还焦点。修正窄屏短标题和草稿计数断行、末册间距。追加 128 条草稿暴露 320px 三位序号折行，已单独为百条列表加宽序号列。未加动画或依赖，可沿用现有章节、条目、原话 ID、纸面层、滚动区和阅读位置记录开展后续独立阶段。
+- 更新 book-recap.test.tsx 和 e2e/date-companion-fixture.spec.ts。最终 Vitest 定向 59 文件 886 项通过，tsc --noEmit --incremental false、npm run build、git diff --check 均退出 0。另查 9 份未跟踪源文件。playwright.date-companion.config.ts 两条正式路径各 1 项通过。隔离 HTTP 草稿首次注入 503 后独立读回仍为草稿，重试确认版本只增一次，编辑、排除、默认未授权及刷新只读正确。测跨标签退出、账号切换与迟到响应。Windows 本地夹具加载遇到系统用户信息读取失败，仅为隔离夹具加载指定临时缓存标识，未改产品或系统配置。
+- 独立正式构建复查 26 组视口与样本、Chrome 原生 100% 至 200% 缩放。三档桌面与 2A 的主纸、章头、正文和三句便笺边界差 0px。五句切章返回两端各差 0px，30 段第 17 段切章差 0px，连续检索后全文及问答引用返回最大差 1px。36、134、113 条各两轮 50 次，浏览请求和写入为 0，第二轮无节点和监听增长。长样本冷开仍见 57、76ms 长任务。精简包重解压离线复验，单段原速录像解码与时间戳完整，无头 Chrome 全程播放报告 8 帧丢弃，未变速或插帧。
+- 未重跑全仓及历史 PDF 夹具等问题。时长和语料为合成数据，问答、故障及设备目录为本地替身。未测真实长音频转写、实体手机、实体玩偶、读屏器、线上服务或付费模型。首尾相同的极长称呼需打开全文辨认。待人工判断渐隐与折根强度，止于 2A-Fix。
+
+# 2026-12-24 · 约会陪伴复盘 Phase 2B「四册薄笺 · 抽册与展笺」
+
+- 继续 feat/date-companion-paper-home 的 Phase 1 至 2A-Fix 未提交工作。保存原始 33 个改动文件及指纹，保留 2A-Fix 的正式构建和历史验收。2B 独立正式构建 hE0v48vB-vzYxr1-JmZac。仅使用本地隔离夹具，没有改日历、跨页转场、鉴权、后端、数据库、路由、数据保存或授权契约。
+- 修改 src/components/date-companion/book-recap.tsx、book-recap.module.css、use-recap-reading.ts，新增同目录 recap-motion.ts。保留真实章头，按当前几何和读点裁切可见的离场条目，换册共用可接续的时间线。便笺按实测高度让位，末项协调必要滚动。保留多开、紧凑章头单滚动、强制颜色与减少动效。局部悬停、书签、搜索和资料菜单只在本场复盘生效。未增加依赖。
+- 比较两套正式构建的轻重后，桌面相邻 360 / 312 ms，跨册 392 / 344 ms，紧凑模式 250 / 220、268 / 236 ms。独立代码复核后修正窄屏滚动祖先判断、收回长笺时下一条的定位和旧搜索文字命中。首版盲审发现快切退回时正文越过第四册底边，已按实时纸高裁切并复验。12 条有向路径和 15 个受控反向位置通过，固定锚点、同一姿态反向及五句切章返回差 0 px。30 段第 17 段切章差 0 px，全文和问答逐层返回最大差 1 px。
+- 修改 src/components/date-companion/book-recap.test.tsx、e2e/date-companion-fixture.spec.ts。Vitest 定向 59 文件 889 项、tsc --noEmit --incremental false、npm run build、git diff --check 通过，另查 10 个未跟踪文件。playwright.date-companion.config.ts 下标准复盘及玩偶恢复两条正式合成路径分别 1 项通过。浏览器补测 26 组布局和原生缩放、键盘与触摸、换册中退出、换号、权限失效及迟到应答。隔离草稿首次完成注入 503，重试后版本只增加一次，独立读回与刷新只读符合预期。
+- 本机无头 Chromium、SwiftShader 约 60 Hz。两版各三类样本、各两轮 50 次，2B 活动呈现间隔 4038 个，中位 16.96 ms，P95 22.75 ms，未达 20 ms 参考。单次最长 64.61 ms，补跑 134 条 50 次最大 43.83 ms。浏览新增业务请求和写入为 0，无持续节点、监听、图层和动画残留。两段录像保留时间戳，原片解码完整，无头 Chrome 播放仍有丢帧，索引另附实拍帧。离线包重解压检查链接、媒体和敏感信息。历史验收 227 份文件及登录注册树原有 31 份修改指纹未变。
+- NOT RUN 全仓、历史 PDF 夹具、实体手机、读屏器、硬件 GPU、真实长录音、实体玩偶、远端模型及线上服务。问答、设备及故障为隔离替身或注入。止于 Phase 2B，待用户验收快速改选节奏。
+
+### 2026-12-24 · 约会陪伴 Phase 2B-Fix「薄笺柔化」
+
+- 检查 2B 原速片与同视口样本后，确认离场片段裁切改变了渐隐的定位关系，且纸底原先随卷角一同减淡。仅修改 src/components/date-companion/ 下的 book-recap.module.css 和 recap-motion.ts。离场渐隐固定在阅读窗口，底边位移与可见裁切深度一致。小笺按真实纸长提早露出卷角，桌面及紧凑布局弧度参数上限分别为 4.5 和 2.75 px。保留静态接触线，用上方各册的展开份额控制纸签上沿窄影，改选从当前姿态接续。沿用原时钟、时长、读点、权限和减少动效。未改日历、业务、后端、存储或依赖。
+- 本地生产构建 WSqi5sEgdQK1su0tYrAo6 和保留的 2B 对照。第 05 条同一 208 × 16 px 区域，抽册初始深色像素 908 → 0，归叠 242 ms 时 62 → 0。经过两轮视觉检查调整下缘弧度和接触影。四册 12 条路径共 242 个几何采样点，15 组受控反向的接续和清理位移均 0 px。23 组静态几何保持一致。第 12 条五句回读误差 0 px，30 段第 17 段从完整稿及本场问答返回最大 1 px。另验 113 条末项、触摸模拟、键盘、动态减少动效、强制颜色、原生缩放、跨标签退出和换号。
+- 本轮定向 Vitest 59 个文件 889 项、TypeScript、正式生产构建、两条项目 Playwright 本地合成路径通过。辅助脚本一批曾连接到已停止的试版服务，已更正地址，在最后构建完整重跑。历史追加段首次检查报混合行尾，已仅将新段统一为 LF，git diff --check 通过，另查 10 个未跟踪文件。与修前指纹相比，原有 34 个工作树变更仅上述两文件和本历史追加有差异，登录注册 31 项与历史验收 308 项未变。未暂存或提交。
+- SwiftShader 约 60 Hz，修前、修后各三类样本两轮 50 次。中间版本的呈现间隔 P95 为 33.59 ms，改为只给当前滚动窗口保留合成提示。正式构建活动呈现间隔中位数 16.92 → 17.07 ms，P95 26.18 → 28.02 ms，超过 50 ms 的间隔 4 → 8 次，未达 20 ms 参考值。134 条最长 131.95 ms，该样本补跑 50 次最长 70.16 ms，软件渲染下换册仍有长帧。 浏览操作未产生新增业务请求或写入，落稳后无临时动效残留。已解压检查离线索引、两段原速片、七组对照帧、移动端截图和敏感信息。无头 Chrome 播放有丢帧，完整解码无损坏帧。独立复核保留快速改选时三册局部同屏的短暂状态，待人工确认。
+- NOT RUN 全仓、实体手机及玩偶、真实私人录音、硬件 GPU、读屏器、外部模型和线上环境。问答及玩偶为本地夹具，未重测全部授权和版本冲突组合。止于 2B-Fix，等待视觉验收。
+
+### 2026-12-24 · 约会陪伴 Phase 2C「从日历到薄笺」
+
+- 修前从三张不同场次的日历进入详情，确认日历和册页随路由分别挂卸，已有单次日历还原点不足以标识再次前进和后退。保留原链接、详情权限与读点生命周期，在 /a 的会话布局内按真实历史条目键、账号、会话代次、关系、人物版本、记录 ID 及有效集合管理一对来源。没有可靠来源时回落到原导航。没有改写 history、增加持久化、预取私人数据或增加业务请求。
+- 修改 src/components/date-companion/ 下 book-home-reading-state.ts、date-companion-shell.tsx、meeting-calendar.tsx、recap-motion.ts 及 src/lib/client/date-companion-session-provider.tsx。新增同组件目录的 day-passage.tsx、day-paper.ts、day-paper.module.css、day-passage.test.tsx。沿用本地缓动与纸材质，不改静态端点、1-Fix 选纸、2B-Fix 阅读动作、后端、授权或保存。真实布局就绪后才显露内容。桌面打开和合回 460 / 352 ms，紧凑 348 / 268 ms。折返按当前相位继续，主动交互、失效或卸载时清理。仅用合法节点与局部纸形，归叠不留已卸载正文。
+- 初版失焦会误停、末册可压住相邻章名、手机标题可能经过大日期。改为核实窗口失焦、按真实间隙逐层露出、紧凑日期先让位。独立原速盲审发现返程纸签经过已可读数字，调整归叠与日历印字裁切后再审。仍有约 70 ms 素纸瞬间，是否足够自然待用户判断。独立代码复核后收紧历史恢复与旧引用清理。
+- 正式构建 SCrN7Yo9CYWoRil0g4lE-。定向 Vitest 60 文件 901 项、TypeScript、npm run build、原有两条 Playwright 隔离合成业务用例通过。定位脚本曾同时匹配抽册中的两层，改用操作前单个实际目标重测。Chrome 原生 100 / 125 / 150 / 200% 与紧凑触摸模拟通过。跨页还原五句和长笺第 17 段偏差 0 CSS px，完整稿与问答返回偏差 1 CSS px，静态锚点 0，标题基线代理最大差 0.77。草稿与故障注入有部分在本轮返程遮挡调整前的生产构建验证。
+- 2B-Fix 与 2C 在 SwiftShader 各 10 次冷进入和 30 次热往返，热进入首次反馈中位数 30.5 → 12.9 ms，正文可读 30.5 → 230.9 ms。2C 热进入和返回的动作呈现 P95 为 26.27 / 20.60 ms。Intel Iris Xe 的 Chrome 另测 3 次冷、12 次热，动作 P95 为 33.37 / 16.84 ms，热进入有 4 个间隔超过 50 ms，未稳定达到 20 ms。另做 50 次持续往返，活动动画及临时标记归零，新增业务读写为零。未单独统计 GPU 合成层。
+- 交互验收包已重新解压，71 项逐文件比对、敏感信息检查、离线帧组定位和 66 幅图片解码通过。两段 1× 原速片均可完整播放。无头 Chrome 经反复定位再播放时曾报累计丢帧 74 / 3，隔离新窗口从头播放 20 / 3。以默认空输出时基解码曾提示相邻时间戳舍入重合，改为微秒时基确认两片 395 / 251 帧完整解码，未改写或补帧。
+- git diff --check 及 14 个未跟踪文件检查通过，34 项原工作树成果已留基线，登录注册 31 项和历史证据 433 项指纹未变。未暂存、提交、合并、部署。NOT RUN 全仓测试、实体手机侧滑、真实 BFCache、读屏器、私人材料、实体玩偶、外部模型、生产服务和全部版本冲突组合。止于 2C，待视觉验收。
+
+### 2026-12-24 · 约会陪伴 Phase 2C-Fix「纸页接续」
+
+- 基于原工作树中 39 项已修改或未跟踪成果留档。按原速片复现，发现正在读取摘要的日期没有登记跨页来源，返程正文卸载后章头间隔收得太迟，摘录的绝对定位裁掉了悬挂引号，临时纸背只有单色，正向底纸又比纸签展开得快。
+- 修改 src/components/date-companion/ 下 date-companion-shell.tsx、meeting-calendar.tsx、day-passage.tsx、day-paper.ts、day-paper.module.css 和 day-passage.test.tsx。只在现有会话、关系、来源历史和场次均成立时，复用当前目录允许的标题、纸序与轮廓。等待反馈按点击起算约 200 ms，等待超过 210 ms 后接续 208 ms，取消回落 128 ms。返程先收展开册间隔，印字服从纸边裁切，日历与过渡纸共用蜜桃渐变。桌面及紧凑布局分别校准下沿和正文露出。保持双向 460 / 352 与 348 / 268 ms。不保留离场正文，无新增依赖、权限、缓存、数据请求或写入。
+- 测试曾暴露等待期间场次失配未清层。候选版浏览器还在临时纸中检出 SVG ID，手机正文早于章头出现。独立原速审阅发现等待中的入口上跳约 19 px，慢请求释放时复测又看到旧入口短暂重现。已修正并复审。返程仍保留原话立即释放后短暂可见的素色，待用户判断。录屏源帧到达有乱序，最终按采集时间排序并逐帧核对。
+- 最终本地生产构建 HiHEyewNP4lMYImvPvr2H。60 文件 908 项定向 Vitest、TypeScript、生产构建、两条原有正式 Playwright 业务用例通过。10 个视口 24 组端点无锚点位移，双向六个受控反向点交接额外位移 0 CSS px，文字基线代理最大差 0.77 px。五句和长笺第 17 段跨页还原偏差 0，完整稿及本地问答引用返回 1 px。复验 113 条末项、原生 125 / 150 / 200% 缩放、键盘、触摸模拟、减少动效、慢读取取消、失败恢复、跨标签退出、换号和迟到响应。路由及授权额外延迟在候选构建抽查。
+- 同机 Chrome 159 / Intel Iris Xe 两版各 3 次首次进入、21 次热往返，热打开可读中位数 228.6 → 179.0 ms，热返回入口 359.7 → 316.8 ms。活动呈现 P95 打开 33.33 → 33.33 ms，返回 16.86 → 16.85 ms。打开大于 50 ms 从 2 增至 6，最长 116.64 → 66.67 ms。134 条各补 9 次热往返，仍有约 50 ms 的间隔，未稳定达到 20 ms。另测 SwiftShader 两版各 3 次首次进入和 15 次热往返。独立 50 次热往返后监听、节点计数稳定，动画和临时标记归零。
+- 离线 ZIP 重新解压核对 103 个文件、相对链接、敏感信息、98 张图片和两段 1× 原速片。全新离线窗口解码 535 / 529 帧，损坏 0，播放器报告掉帧 60 / 35，和网页呈现分别计量。git diff --check 和 14 个未跟踪文件检查通过，登录注册 31 项及既往验收 505 个文件指纹不变。NOT RUN 全仓、实体手机系统侧滑、真实 BFCache、读屏器、生产、真实私人录音、外部模型、实体玩偶和全部冲突组合。未暂存、提交、推送、创建 PR、合并或部署。止于 2C-Fix，待视觉验收。
+
+### 2026-12-24 · 约会陪伴 Phase 3A「夹页与便笺」
+
+- 在 feat/date-companion-paper-home 的 0bd5bab3cef6936c6aa52626f11b47284987bde1 及已有 39 项未提交成果上工作，保留修前指纹和正式对照构建。仅采用 B1、B3。准备手帐左页按本次真实已留条目切换横笺与紧凑阅读，右页保留讨论、候选、资料、输入、反馈和返回。第 4 条触发密度变化。按主句可见范围、真实溢出与稳定条目 ID 维护区间、首末操作和高笺分段阅读。保留原有采纳反馈和单页交互，无新动效。
+- 修改 src/components/date-companion/ 中 book-home-chrome.module.css（仅准备页选择器）、companion-preparation-book.tsx、prepare-notebook/notebook.tsx、prepare-notebook/notebook-interactions.tsx。新增同一 prepare-notebook/ 中 inserts.css、insert-controls.tsx、insert-range.ts、insert-controls.test.tsx、insert-range.test.ts。本文件只追加。未变更后端、路由、存储、授权及其他业务页，未新增资源依赖。
+- 正式构建对照、独立视觉和逻辑复核后调整纸边、书脊、笔触、胶带和字面，修正隐藏页签零高度丢失读点、超长纸笺布局、窄窗工具和保存中重复编辑风险。1536 × 1024 的两份实拍右页锚点差 0 CSS px，第 7 条回查前后左右滚动 575 / 52、条目和入口 y 偏差 0，焦点与未发送内容恢复。B3 实际滚至第 5–8 条。保留 Windows 宋体与原稿间的粗细、宽度和纸边细节差异，原生滚动条按实际比例显示。
+- 本地合成账号和正式 HTTP 验证候选编辑、真实采纳、放下、重开与独立读回、多个来源、历史、只读卡、反馈、资料、独立关联、版本冲突和账号隔离。受控替身验证对话和迟到回复，故障注入覆盖 503、丢回执、来源失效与存储受限。浏览器抽测长文本、24 条、50 则消息、单双页断点、320–430px 触屏模拟、组合输入事件、强制颜色、减少动效和 Chrome 原生 100 / 125 / 150 / 200% 缩放。桌面 50 轮上下阅读和来源开合，移动 50 轮切页，读点稳定。桌面轮测新增业务请求 0，节点及监听计数稳定，临时层与活动动画 0。
+- 本地 npm run build 退出 0，正式构建 oDoITaGHMW2dNecBifJmR。node node_modules/typescript/bin/tsc --noEmit --incremental false 退出 0。node node_modules/vitest/vitest.mjs run --maxWorkers=3 --testTimeout=15000 src/components/date-companion/ src/lib/client/date-companion src/lib/domain/date-companion src/components/product-system/letter-turn src/components/product-system/entry-navigation src/components/product-system/product-switcher src/components/product-system/account-logout src/components/product-system/entry-access src/components/product-system/entry-motion src/lib/client/session-change src/app/date-companion/a src/lib/client/preparation-source src/lib/server/date-companion/preparation src/app/api/date-companion/preparations 退出 0，66 文件 1048 项通过。node node_modules/@playwright/test/cli.js test --config playwright.date-companion.config.ts 分两份独立夹具运行 date-companion-fixture.spec.ts 与 date-companion-toy-sync-fixture.spec.ts，各 1 项通过、退出 0。并行首次运行第一份在既有复盘中断断言第 315 行测得 16px，超出 1px，退出 1。原断言串行复测修前一次、终版两次均通过，未确定首跑原因。
+- Chrome 159 / Intel Iris Xe，24 条样本，5 次导航首屏布局中位数修前 661.4、修后 657.9 ms。就绪后约 150ms 立即快速滚动 200 个 RAF 间隔，P95 16.8 → 33.3 ms。等待约 800ms 反序复测 P95 16.8 → 16.9 ms。快速首次滚动仍有长帧。静态资源编码体积多 7820 字节。未将 RAF 当作真实呈现帧率。
+- 新交付目录 date-companion-paper-prepare-phase3a。离线 ZIP 9527774 字节，重解后 27 个文件 SHA-256 一致，两张原图与交接原件一致。检查相对资源、敏感项、四种对照方式、17 个补充状态和 7 个录像定位点。唯一 1536 × 1024 原速片 29.655 秒，文件解码 178 帧，时间戳与采集记录按毫秒一致。离线 1× 播放至末尾，损坏 0，无头 Chromium 定位后播放报告掉 27 帧，无头 Chrome 单独整段播放报告掉 54 帧。播放器掉帧不作为页面性能数据。
+- git diff --check 退出 0，检查 19 个未跟踪文件。原 39 项中仅准备页共用的局部样式和本记录在本轮继续修改。登录注册 31 项、历史资料 815 个文件哈希不变。NOT RUN 全仓及历史 PDF 用例、实体手机、读屏器、真实平台输入法、外部模型、生产、真人录音、真实转写和实体玩偶。保留已登录的隔离本地正式构建和原亲试环境。未暂存、提交、推送、创建 PR、合并或部署，止于 3A 待视觉验收。
+
+### 2026-12-25 · 约会陪伴 Phase 3A-Fix「夹页与便笺」
+
+- 基于 feat/date-companion-paper-home 当前 HEAD 0bd5bab3cef6936c6aa52626f11b47284987bde1 的完整未提交状态继续。验收包含本机原 47 项变更和本轮工作。先在工作树外读取任务包、B1/B3 原图、复核 HTML 和旧版原片，再用两个独立正式构建和隔离合成数据复现。原服务已停，用原 3A 构建和数据副本恢复，未覆盖之前的环境。
+- F1。在右页施加非 auto 的 scrollbar-color 令传统滚动槽宽度由 6 增至 15px，建议末尾换行使按钮下移 40px，按下又有缩放和过浅背景。只在真实讨论滚动区稳定槽宽，保持候选按钮底色、尺寸和按键回执边界。B1/B3 原点命中修后 172/172、111/111，成功前外框未移位。B3 受控 503 后 Space 重试只增加一条。
+- F2/F3。真实第四笺先就位而第三笺残留旧位移，修前中心遮挡 3/59。跨 3 与 4 的排版密度变化时按同一确认结果直接落位，保留稳定 ID、原反馈和其它状态。只保留勾选确认和一次礼貌播报。未读新笺按正文可见性决定是否提供定位。首次手机测试发现隐藏页测量以零值覆盖读点，已排除不可测区域。独立盲审发现临时签仍会经过右侧确认，终版把既有签裁在来源纸边之外。左侧几何覆盖修后 0/71，解码复核左侧 0/26、右侧 0/18。未加入新动效。
+- F4。旧加载分支卸下编辑器时移除私有正文与实际控件，保留无点击和焦点的公共轮廓。仅提示等待 200ms。先前 A→B 未完成即后退到 A 时同值路由可能遗漏恢复，改为在准备页对应浏览器历史事件校验目标与读取代次，忽略旧回复。首轮工具文字偏移约 30px，终版沿用正式间距，四工具与两页签矩形完全对齐。正常、50、150、300、1000、3000ms 各一次 GET，前三档无等待字，后三档一次，280 帧无旧内容和可发送的输入。另测断网、503、重试、401、403、跨标签退出、换号、迟到响应与旧采纳。
+- F5。按 Windows 实际宋体强化左页墨色，窄屏胶带离字约 6px，390px 相邻操作区间距 14px、触控高度 44px，320/360px 分组，320px 聊天末端多留 10px。只在实际被切到的左页字行做局部静态渐隐，保留纸侧缘、焦点和滚动条。首轮出现约 1px 边界取整误差，按实际行框修正。实测 3、12、24 条各 21 个位置、单条超高、手机缩短视口、强制颜色与原生缩放 100/125/150/200%。第七条依据至本机稿再返回，条目、入口偏差 0px，输入、焦点和阅读区间保留。
+- 实改 src/components/date-companion/ 下 companion-preparation-book.tsx、companion-preparation-book.test.tsx、prepare-notebook/{notebook.tsx,inserts.css,insert-controls.tsx,insert-range.ts,insert-range.test.ts,notebook-handoff.ts,notebook-handoff.test.tsx} 与 src/lib/client/{date-companion-notebook.ts,date-companion-notebook.test.ts}，另追加本记录。未改后端、存储、模型策略、授权语义、其他页面或依赖。
+- 终版定向命令 `node node_modules/vitest/vitest.mjs run --maxWorkers=3 --testTimeout=15000 src/components/date-companion/ src/lib/client/date-companion src/lib/domain/date-companion src/components/product-system/letter-turn src/components/product-system/entry-navigation src/components/product-system/product-switcher src/components/product-system/account-logout src/components/product-system/entry-access src/components/product-system/entry-motion src/lib/client/session-change src/app/date-companion/a src/lib/client/preparation-source src/lib/server/date-companion/preparation src/app/api/date-companion/preparations ` 退出 0，66 个文件 1055 项通过。前期小范围 6 文件 84 项与中间版 66 文件 1054 项均通过。`node node_modules/typescript/bin/tsc --noEmit --incremental false` 和独立目录 `npm run build` 均退出 0，Next 15.5.19 正式产物 rtM0FY7LNXcAB54EM-LV3。`node node_modules/@playwright/test/cli.js test --config playwright.date-companion.config.ts` 分别用项目普通与玩偶同步夹具，两个 spec 各 1 项，分别退出 0。`git diff --check`、暂存差异检查退出 0，另查 19 个未跟踪文件空白与冲突标记。
+- 工作树外使用 node measure.cjs、density.cjs、trial.cjs、change.cjs、race.cjs、exercise.cjs、mobile.cjs、zoom.cjs、cycles.cjs 和 compare.cjs 等实测。真实本地 HTTP 采纳、放下、编辑、独立读回、历史及来源，2→3、3↔4、4→5、12→13、24→25、触摸与减少动效。受控失联、版本冲突、存储受限、撤回材料和合成生成替身另计。桌面与手机各 50 轮浏览业务请求/写入皆 0，监听器、观察器和节点无累计，首轮箭头往返取整 1px。Chrome 159 Intel Iris Xe，同版每档 800 个 RAF 间隔，刚打开 P95 17.00→16.90ms、最大 166.70→266.74ms，超过 100ms 各 4 次且均在首个间隔，稳定后 P95 均 16.8ms。首帧仍有波动，不作为 GPU 呈现或提速结论。
+- 交付 date-companion-paper-prepare-phase3a-fix。离线 9937709 字节，解压 67 个文件哈希一致，检查相对路径、敏感项、31 个对照状态、64 张图片、12 处播放定位。唯一 1536×1024 原速片 29.635 秒，220 帧毫秒时间戳核对，离线 1× 完整播放报告掉 28 帧、损坏 0，另请独立审阅者逐帧复核。修前资料与登录注册工作树未动。内置浏览器保留合成账号三条已留状态，未代用户采纳第四条。
+- 已知边界。右页手动滚到标签中部仍可见原生裁切。完整稿依赖当前浏览器已有的本机稿，亲试与验证副本分开。NOT RUN 全仓、历史 PDF、实体手机、真实读屏器、真实输入法候选窗、其他系统滚动条、付费模型、生产、私人录音及实体玩偶。未暂存、提交、推送、建 PR、合并或部署，止于 3A-Fix 等待视觉验收。
+
+- 末次核对。追加记录后首次 `git diff --check` 报文末多一个空行，已在其后补记本次复核。登录注册原 31 项指纹一致，历轮输出 733 项和早期资料 206 项逐项复核均一致，原 3A 档案单独核对 637 项一致。上述清单有交集，不累加计数。
+
+### 2026-12-25 · 约会陪伴 Phase 3B「便笺入册」
+
+- 基线为 feat/date-companion-paper-home 上保留的全部 3A-Fix 工作，首查 52 项未提交且暂存区为空。旧片 3.318 秒新纸已到、3.599 秒同句三处出现。对照原片、分镜、B1/B3、浏览器读回，原因是确认列表先变密，旧独立文字飞签再到场。决定让真实纸在原位铺开，纸背无字，不延后数据。未改变后端、权限、保存契约、其他空间或生产依赖。
+- 实改 src/components/date-companion/prepare-notebook/ 下新增 insert-motion.ts，修改 notebook-handoff.ts、notebook.tsx、notebook-interactions.tsx、notebook-scroll.ts、insert-range.ts、notebook.css、inserts.css、notebook-handoff.test.tsx，另追加本记录。确认与讨论归属校验后一次测量起止几何，WAAPI 驱动 220ms 三张归整、可见越脊与右向左展纸，总计 460ms。按 ID 放下补位 304ms，只有末张留 86ms 空壳。换讨论与手机手动切页 164 / 184ms。屏外、过高或几何不稳采用局部或即时呈现。键盘、减少动效、换号、滚动、输入和离开优先。定位轮廓避开胶带，窄屏只柔化截断字行，聚焦补足控件可见空间。
+- 独立盲审发现中间版卷边像细带、偶发首字被裁和撤回间隙，调整接触时机、纸背宽度和共同裁显，终版重新构建、取证与独立复看。正式版 uTaEpiFJNC_QEfbP3zjG6 与 rtM0FY7LNXcAB54EM-LV3 同机 1536×1024 的 B1/B3 原始截图逐像素一致。三张上沿变化 0 / −48.54 / −93.98px。第 7 条依据及完整稿返回、12→13 保持左 575 右 52。轮换讨论、手机视口与断点、125/150/200% 原生缩放、减少动效、强制颜色和焦点已查。隔离 HTTP 确认与读回，含中间删除、24→25、长文、重复输入、15 组中断、延迟与断网、503、丢回执、冲突、跨标签退出、换号、范围、反馈、暂停重开删除及日历、跨页、复盘回归。故障为受控注入，发送与反馈用本机替身。
+- 首次小范围 49/57，8 处旧飞签与轨迹断言未通过，原文件和记录留在工作树外。替换废弃视觉断言并保留原业务约束，增加放下清理、落点余量与窄屏控件测试。夹具并发写锁、脚本固定时限与库和页面前提错误均拆分副本按真实回执重验。首次验收页快速定位后暂停的播放取消异常已修复复测。终版 3A-Fix 定向范围 Vitest 66 个文件 1058 项通过，正式 Playwright date-companion-fixture 与 date-companion-toy-sync-fixture 各 1 条通过，TypeScript、Next 正式构建、追踪清理、git diff --check 及 20 个未跟踪文件检查通过。登录注册 31 项、历次验收 801 项指纹无差异。
+- Chrome 159 / Intel Iris Xe D3D11 约 60Hz。两版各 12 次采纳与 12 次放下均 24 次 PATCH。桌面纯阅读与手机页签各 50 轮零请求，未见临时层、动画、观察器或监听器增长。3B 热采纳呈现 P95 33.32ms，超过 20ms 参考值，热样本无 >50ms 间隔。刚打开后有 1 次首反馈估计 174.75ms，刚开滚动两版各 1 次约 333ms，未断言原因。两行清晰中位 429.5ms。若实机复现首动卡顿，优先查局部裁显与首绘成本，不预热隐藏副本。静帧中跨脊边缘仍略像细带，待视觉验收。
+- 交付 output/date-companion-paper-prepare-phase3b。终版 26.179 秒桌面原速片，原片 213 帧时间戳逐项核对。ZIP 8023824 字节，解压 42 个文件 SHA-256 全部相同，离线 38 图解码、相对引用、主片 1× 完播与步进正常，解压实播报告掉 39 帧，另查原片解码帧。未跑全仓与历史 PDF 专项，未测真实手机软键盘、读屏器、真实输入法、外部模型、私人音频或实体设备。保留历史及亲试环境，停在 3B。未暂存、提交、推送、合并、建 PR 或部署。
+
+### 2026-12-25 · 约会陪伴 Phase 3B-Fix「纸背舒展」
+
+- 仅调整 `src/components/date-companion/prepare-notebook/` 下的 `insert-motion.ts`、`notebook.css` 与 `notebook-handoff.test.tsx`，另追加本记录。沿用同一 WAAPI 时间轴，纸根约 14px，前缘从约 26px 展至 43px。以非对称曲线、折根暗面及窄亮边表现卷起。接触区延至 30px，接触后纸根继续相连约 10ms，折面从 94ms 收至 60ms。先形成弯边再露出第四张右上角。保留 460ms 入册、304ms 放下、原归整和显字时序。未加依赖、资源或请求，未改业务、权限与其他页面。
+- 3B 和本轮使用独立正式构建，终版 `6447kTLi-X0n4Rbq4ui-W`。按两次独立盲审反馈修正卷边过早断开与交接，重录核对。1536×1024 主镜头修后 4.560–4.660 秒共 7 个实帧。26 个纸背采样与第三张副句及右页操作文字无相交，5211 项几何量最大差 0px。23 对静态端点中 17 对逐像素一致，6 对采纳后有最高 7 色阶差。另测四种宽度重新打开均一致。1440×1000 与 1780×884 该样本第四张下缘在阅读区外，保留原局部反馈。
+- 本地隔离合成数据和正式 HTTP 覆盖 B1/B3、连续采纳与放下、屏外与长列表、980/981 断点、触摸视口、键盘、减少动效、迟到响应和失败恢复。15 轮中断无重复写入或残层。两版各 10 次采纳和 10 次放下，各 20 次 PATCH、额外 GET 为 0。硬件 Chrome 采纳呈现间隔 P95 同为 33.37ms。修后首次主测最大 166.68ms，另起两个进程各 66.69ms，首次顿挫仍有风险。未做专项性能或全仓测试，未测实体手机、其他浏览器、读屏器、外部模型或实体玩偶。
+- 定向 Vitest 66 文件 1059 项、两条正式 Playwright、TypeScript、正式构建及 git diff --check 通过。另查 20 个未跟踪文件。离线 ZIP 8477759 字节，解压 243 个文件哈希相同，238 图解码、引用和逐帧操作通过。两片 1× 完播，播放器本次报告漏显 9 / 28 帧，索引另附直接解码帧。原登录注册工作树 31 项和历史资料 748 项指纹保持一致。保留本机隔离合成账号及左页已留三张、第四条待采纳的场景，停在 3B-Fix。未暂存、提交、推送、合并、建 PR 或部署。
+
+### 2026-12-25 · 约会陪伴 Phase 3C「纸页相逢」
+
+- 在 `src/components/date-companion/` 新增 `notebook-passage.tsx`、`notebook-paper.ts`、`notebook-paper.module.css` 和 `notebook-passage.test.tsx`，接入 `book-home.tsx`、`book-home-reading-state.ts`、`meeting-calendar.tsx`、`date-companion-shell.tsx`、`prepare-notebook/notebook.tsx` 及 `src/lib/client/date-companion-session-provider.tsx`。无新增依赖、接口、存储或模型调用。保留日历和复盘 2C-Fix 及 3B-Fix 入册。只在真实来源关系成立时夹页，临时层不载入私人印字。
+- 桌面展册、合册、进入准备、回看按 448 / 344 / 416 / 328ms 调度，紧凑为 336 / 264 / 312 / 248ms。历史项与会话代次配对，慢读反馈约 200ms，主动输入、权限变化和错误边界会清理。按独立盲审调整日历下沿接触、手机标题、无字纸面停顿和反向姿态。紧凑复盘回看将临时抬升限于无字纸层，修正 3–8px 偏差。
+- 修前正式构建 `6447kTLi-X0n4Rbq4ui-W`，最终 `xNy-rMGnYYbSSQREnyQHw`。真实本地 HTTP 与合成账号覆盖三张日期、准备 3→4 / 12→13 / 24→25、讨论、编辑、独立读回、来源往返、四空间及换号。延迟与错误另作受控注入。20/50/80% 双向 12 组交接误差 0px。第 12 条五句、30 段第 17 段、113 条末项均复原。390 宽最终三轮实操与六轮受控复测原句误差 0。14 个尺寸及原生缩放，静态差异见视觉报告。
+- Intel Iris Xe Chrome，12 趟往返的 483 个活动呈现间隔中位 16.67ms、P95 33.39ms，最长 183.33ms，7 个超过 50ms，首开贡献 5 个。两版各 50 趟清理检查均 150 次既有读取、0 写入，3C 临时层存活 0。定向 Vitest 106 文件 1432 项、两条正式 Playwright、独立 TypeScript、生产构建、git diff --check 及未跟踪文件检查通过。未跑全仓、实体设备、系统手势、读屏器、真实 BFCache 或线上验证。
+- 交付 `output/date-companion-paper-prepare-phase3c/`。双片使用正式桌面构建 `1wSjk_dmeJdYytLO8YRZo`，后续等待与紧凑读点修正另用终版复测并补充手机 8 帧。ZIP 13601281 字节，128 个文件解压后散列相同，121 图解码、相对链接、离线交互和两片 1× 完播通过。原时间戳分别核验 423 / 256 帧，解压实播当次报告漏显 16 / 1 帧。未暂存、提交、推送、合并或部署。
+
+### 2026-12-25 · 约会陪伴 Phase 3C-Fix「纸页接续与视觉稳定」
+
+- 复查旧片并以 3C 最终构建 `xNy-rMGnYYbSSQREnyQHw` 重现四处问题。完整稿的吸顶分组标题在弹层中丢失纸色，旧 3B-Fix 构建也能复现。页眉逐项补偿混用了来源位置和目标字宽，依据核验前后内容高度直接推动底部操作。无字过渡层到真实版面之间存在停顿，归叠时书页整体淡出导致下层透字。
+- 修改 `src/components/date-companion/` 下 `book-panels.module.css`、`prepare-notebook/notebook.css` 和 `prepare-notebook/notebook.tsx`。标题局部恢复纸面与层叠。依据的标题与页脚稳定，内容独立滚动，受视口限制，真实核验后局部显现。聚焦依据时背景不再次逐条展笺。
+- 同目录 `notebook-passage.tsx`、`notebook-paper.ts` 和 `notebook-paper.module.css` 按组计算页眉可用行程，180 ms 共享位移。等待期只用空白纸材提前形成书脊，原内容随路由清理，约 200 ms 后才在纸内提示。真实目标接续当前进度，返程靠不透明纸边揭露。无关联的复盘顶栏进入准备按桌面 284 ms、紧凑 236 ms，其余保持既有主时长，依据回看仅做 180 ms 背景交接。
+- 沿条目、来源、场次和片段核对新旧隔离数据共 8 条。旧演示的错配已存在于样本生成阶段，本次独立夹具重新按明确来源生成。另复现旧目录覆盖同版本较新核验、旧错误盖住新讨论等竞态。`src/lib/client/date-companion-notebook.ts` 按本次读取及讨论 ID 隔离，接入全文前再次核对有效引用。未修改正式数据、后端、存储、授权或保存契约。回归补在 `src/lib/client/date-companion-notebook.test.ts` 和 `src/components/date-companion/notebook-passage.test.tsx`。
+- 构建 `ZFuyLUhsF2WlYxz1hN-Ul`。定向 Vitest 106 个文件 1441 项通过，正式 date-companion-fixture 和 date-companion-toy-sync-fixture 各 1 条通过，外部请求 0。TypeScript、正式构建、git diff --check、未跟踪文件检查通过。本机 Chrome 12 个尺寸加 125% / 150% / 200% 缩放。70 个完整稿状态无可见重叠，页眉同排最小净距 26 px，常规依据按钮位移 0。十组落稳截图逐像素相同，五句、30 段第 17 段、单册末项和手机锚点偏差 0。实测采纳放下、编辑读回、讨论切换、20% / 50% / 80% 双向反向、跨标签退出换号。延迟、乱序、断网与错误为本地故障注入。
+- 同机每版 12 次往返，日历及复盘进入准备的首张可读中位数从 449.1 / 401.4 ms 到 303.2 / 263.6 ms。额外 50 次往返无新增写入、活动动画或可见监听器累积。主段呈现 P95 均为 33.4 ms，超过 50 ms 从 6 到 9 次。独立进程首次进入仍见最长 300 ms 间隔，去掉逐帧读布局也能重现，后续若继续优化应单独复测首次绘制。返程日历三点完全无遮挡晚 31.3 ms。24 条样本采纳后超长建议重排会改变右页滚动值。未测真机、真实录音、生产、外部模型、实体玩偶、全仓测试或专项 GPU 诊断。保留本地成果等待视觉验收。
+
+### 2026-12-28 · 约会陪伴 Phase 4A「人物主页 · 错层夹笺」
+
+- 保留 3C-Fix 的全部未提交成果。按 C2 原稿与布局参数核对原主页、来源和读点。原页面的选材、归属、检索与返回各有独立契约，改用原数据管线提供静态夹页，未改目录、来源插页、完整稿、设置、全部经历或其他空间的界面。
+- 在 src/components/date-companion 下新增 person-folio.tsx、person-folio.css。用真实姓名、文字、日期和控件排版，局部 SVG 双签和卷边、两枚金属孔与半透明夹袋分层，复用纸纤维。companion-person-edition.tsx、companion-person-scrapbook.tsx 用原作用域和来源键接入封面，保留迟到响应、读点、缺项、错误和重试。companion-person-scrapbook-model.ts 仅对已准入的未编辑单片段逐字内容加引号，摘要、编辑文案不加引号。date-companion-shell.tsx 和 book-home-chrome.module.css 局部接入人物加载态与真实页眉。companion-person-scrapbook.test.tsx、companion-person-scrapbook-model.test.ts 补身份、焦点、原话核验。无新增动画、依赖、后端、权限或写入契约改动。
+- 独立复审后修正紫笺接缝、纸面质感、卷边尖端和长称呼换行。正式构建 Qv4DP-mDUOgOnfbgvqHky，Chrome 1536 × 1024 封面四边最大差 0.32 px，肩线差 31.93 px，主要文字和三处操作起笔与原图差 ≤3 px。主句第二行末端比定稿远 22 px，纸纹更均匀，卷边略亮。常规和压力内容合计 40 组，另测原生 125%、150%、200%、放大文字、强制颜色、Tab、触控模拟、软键盘高度变化。200% 出现 1 px 尺寸舍入，实测横滚为 0。
+- 真实本机合成 HTTP 核对同名、单人和多人、来源及完整稿、约定完成恢复和独立读回、同日不同场、五句与跨页返回、迟到、跨标签退出与换号。两处来源回焦、长页和五句位置差均为 0。首页、准备、复盘、目录、设置、全部经历的同机代表画面无像素差。新主页恰好一屏，来源与全文按可用宽度居中，比旧版右移 7.5 px。桌面 30 次、触控 6 次来源读回与基线同为 240 和 48 次 GET，0 写入，无活动动画残留。撤回和删除只到确认前。
+- 定向 Vitest 106 文件 1444 项、TypeScript、生产构建、git diff --check、未跟踪文件 UTF-8 / 冲突标记 / 尾空格检查通过。正式 Playwright 业务和玩偶同步夹具各 1 条通过，外部请求 0，最后的卷边与 CSS 校准后重跑定向测试、类型和终版浏览器矩阵。初次探针等错弹窗、归属标签与预期不符、换号核对漏关系参数收到 400，按真实控件、归属与完整地址重测，越权读回 404。全断网两版均可能显示 Failed to fetch，可重试。撤回、403、503、延迟和离线用本地故障注入。未测真机、实体玩偶、真实音频、读屏器、跨内核、外部模型、生产和全仓无关测试。
+- output/date-companion-paper-person-phase4a/ 保留交互式原图叠图、终版实拍和验收记录。压缩包解压 16 文件同散列，Chrome 离线切换、链接和图片解码通过。原认证工作树及旧资料无变化。保留独立合成亲试服务，未暂存、提交、推送、合并或部署，止于 4A。
+
+### 2026-12-28 · 约会陪伴 Phase 4A-Fix「夹笺精修」
+
+- 以 4A 本地正式构建 Qv4DP-mDUOgOnfbgvqHky 和现有未提交内容为基线。对照同机编辑、混排、手机长标题与缩放实拍。上方优先显示人物最近材料，下方是已保存见面中优先选取编辑项的摘要。隔离关系视图证实样本指向同一复盘条目、同一录音、同一条证据和原句。仅在上述标识和文字都能确认一致时省去下笺副句，不删数据，不引入持久化、额外读取或写入。档案、证据不足和不同来源均保留。
+- src/lib/client/date-companion-adapter.ts 复用原摘录选择逻辑，以弱引用关联视图行与比对用标识。src/components/date-companion/ 下 person-folio.tsx、person-folio.css 仅均衡实排两行的非原话摘要，按字素保留中点与前字，允许长称呼占用空位并撑高，实排多行标题到摘要的间距加 7 px。companion-masthead.tsx、date-companion-shell.tsx、book-home-chrome.module.css 限定人物主页的页眉后缀省略。date-companion-adapter.test.ts、companion-person-scrapbook.test.tsx 增加来源相同及失配、无证据和完整混排称呼回归。无新动效或依赖。
+- 终版 9V_AxgkQtPBoRCe6h6e3A。Chrome 40 组版式、56 组称呼与文案，以及 320/360/390/430 四组长标题触控模拟通过。编辑摘要由 21 + 3 变为 12 + 12 字符。标准 1536 × 1024 及 390 × 844 对照像素差 0。320 常规标题折行增高 7 px，极长逐字原话仍可能保留短尾行。两位独立复审员核对实拍与原生缩放。上轮 200% 只见左侧系捕获范围问题，原生 100/125/150/200% 及恢复时横移均为 0。200% 文档宽 752，视觉视口宽 752.5，修正采集后整页 1505 × 1836。13 项 Tab 命中，来源、全文及 Esc 返回无位移。
+- 真实本地合成 HTTP 回归同名、非当前人物、缺项、空态、两个来源及完整稿、复盘及第 12 条五句恢复，复测返回偏差 0。迟到应答、跨标签退出和换号检查通过，跨账号读取被拒。桌面 30 次和手机 6 次来源开关读数与修前相同，0 业务写入。首次异名探针只替换部分响应，统一夹具后重测。原生缩放首轮未导入本机稿，全文探针超时，拆分验证只有来源的真实提示与带本地稿的返回路径。异常及延迟含故障注入。未测真机、读屏器、跨内核、真实录音、实体玩偶、外部模型、线上环境或全仓无关测试。
+- Vitest 106 文件 1446 项、TypeScript、生产构建、两条项目正式 Playwright 用例及同断言生产构建复跑、差异与未跟踪文件检查通过。output/date-companion-paper-person-phase4a-fix/ 提供本机实拍和离线包，解压 17 项散列一致，Chrome 断网验证 15 张图及交互。保留本地合成登录服务、旧资料和独立登录注册工作树。止于 4A-Fix，未暂存、提交、推送、合并或部署。
+
+### 2026-12-28 · 约会陪伴 Phase 4B「全部经历 · 回忆索引盒」
+
+- 起点为含 4A-Fix 未提交成果的工作树。先在旧构建走查人物、已读目录、来源、全文和复盘。旧数据允许单一已核实的逐字发言，也有多个证据组成的档案摘要。分别呈现，避免把多个场次或其他发言者的内容合成一句原话。数量取已读集合，保留原时间线读取范围，未增加数据契约或权限。
+- src/components/date-companion/ 下新增 person-index.tsx、person-index-letter.tsx、person-index-model.ts、person-index.css、person-index.test.tsx。D2 公共页首与左栏保持稳定，D3 以实际文本排高、分段与证据数分别决定长文与来源行。沿用原纸纹与字体，CSS 纸层和无字 SVG 处理纸尾。桌面左查右读，紧凑屏使用目录和单页阅读，不重复挂载正文。即时切换，不增加动效、字体或依赖。
+- companion-person-scrapbook.tsx 接回原筛选、关系检索、约定和管理操作。companion-person-reader.tsx 复用来源插页并核验原材料授权键、证据、录音和片段，保留旧链接。person-book-navigation.ts 补充双栏及紧凑页的条目、位置与焦点，目录异步补齐后再恢复。person-folio.tsx 复用现有称呼排版。date-companion-shell.tsx 和 book-home-chrome.module.css 仅对索引入口接入页眉。未更改后端、存储契约、其他空间或既有入场逻辑。
+- 多轮本地正式构建、原尺寸叠图与独立视觉复核。校准衬纸、选中条、约定换行、手机原话层级及页眉。终版 dNwnU20HD6CKth10QCnYE 实测 16 个尺寸、Chrome 原生 100/125/150/200% 和恢复，根横向溢出为 0。三来源分别核对发言人、全文、高亮、两级返回和焦点。D2 往返公共锚点、深条目复盘返回、第 12 条五句及长文第 17 段均为 0 CSS px 偏差。50 次来源开关与旧版同为 401 次 GET，纯选择 0 请求，浏览 0 写入，回收后监听与节点无持续增长。
+- 测试曾暴露空值类型错误、早期复盘返回等待超时与异步列表推移，调整并复验。终版并行探针中一次双击恢复未发出请求，原因未能稳定复现。原断言单独重跑及两轮事件观测均通过，另测 6 轮延迟失败各一次请求。独立 HTTP 读回确认失败版本不变、成功与恢复各生效一次。跨标签退出、重登、换号、迟到响应、无权限、失配和缺稿已含本地故障注入复核。
+- 追加记录时的混合换行已在新增段修正。定向 Vitest 107 文件 1451 项通过，TypeScript、正式构建、项目两条 Playwright 及同断言生产构建复跑、Git 差异和未跟踪文件检查通过。仅限本机合成账号。未测真机、读屏器、其他内核、500 条以上、全仓历史 PDF 等无关套件、真实录音、外部服务或线上环境，移除与撤回止于预览取消。输出位于 output/date-companion-paper-person-phase4b/，解压 25 个文件哈希一致，Chrome 断网核验 22 张图与局部对照。保留本地登录亲试及旧服务，建议人工复核不同字体下的行尾和卷边。止于 4B，未暂存、提交、推送、合并或部署。
+
+### 2026-12-28 · 约会陪伴 Phase 4B-Fix「回忆索引盒 · 阅读精修」
+
+- 沿用全部 4B 未提交成果。只修改人物全部经历的 person-index.tsx、person-index.css、person-index.test.tsx。原生滚动索引上沿 32、下沿 36px 按实际溢出显隐。手机分类两侧 22px 提示，选择与键盘定位留足文字、数字和选中线。返回链接按字体和可用宽度，在字素边界保留长称呼首尾，完整名称沿用可访问名称和人物主页。未改全局导航、业务契约、后端、数据结构或其他页面，未新增动效和依赖。
+- 4B 曾有并行双击恢复零请求，原始失败留存，本轮未复现，原因未定。另在修前正式构建复现首击回执已解锁，第二击又发出相反写入。保留原稳定标识、版本和双栏在途保护，过滤同组多击，处理鼠标快速失败后的误重试、触摸显式重试与键盘焦点。终版隔离 HTTP 20 轮完成及恢复共 40 次意图、40 次请求、40 次目标版本递增，另有一次初态调整。12 项故障与中断检查合计 11 次尝试、9 次生效，丢回执后未重复写入。纯浏览和切换分类前后均为零请求、零写入。
+- 独立生产构建 dNwnU20HD6CKth10QCnYE → JceSXN84UwzN42MU96Bu3。两人独立复审、多轮修正并重新取证。桌面 D2 截断区残墨指标 282 → 0，上一完整行无像素变化。四组常规实拍锚点最大位移 0 CSS px。核对 16 个尺寸、6 组姓名、原生 100/125/150/200% 和恢复。128 条首中末回到原位，三条来源逐条回查全文和焦点，第二条为「我」。已分开主样本与独立样本的长原话、三来源摘要、长称呼及标题压力样本，历史包未改动。
+- 定向 Vitest 107 文件 1455 项、TypeScript、正式构建、项目两条 Playwright 和相同用例生产构建复跑、差异和未跟踪文件检查通过。早期并发跑复盘中断曾测得 16px 超出 1px 断言，原日志保留，未改复盘及断言，终版串行通过，重负载偶发风险未排除。合成样本与浏览器注入包含附加分类、错误、迟到响应和账号切换。未测真机、系统读屏、其他内核、无关全仓套件和外部服务。
+- 对照、截图清单、约定专项及验收报告位于 output/date-companion-paper-person-phase4b-fix/。离线包解压后 39 个文件校验一致，35 张图、59 个切换状态与手机布局断网验证。保留本地亲试、历史资料和登录注册独立工作树，止于 4B-Fix，未暂存、提交、推送、合并或部署。
+
+## 2026-12-28 · 约会陪伴 Phase 4C-1「全部人物 · 散落名帖」
+
+- 在既有人物工作树与未提交成果上继续，以 4B-Fix 构建 JceSXN84UwzN42MU96Bu3 对照。方案 A 只改已确认人物目录。先对照定稿、原入口和已确认名单，逐项核对其与当前关系映射、本人绑定及资料权限的区别。
+- `src/components/date-companion/` 下新增 `person-directory.tsx`、`person-directory.css`，以及 `person-scrapbook/assets/stock-pulp.webp`、`stock-cut.webp`、`stock-edge.webp`、`stock-weave.webp`。四个预计算静态材质合计 215,194 字节。链接文字与纸层分离，按完整名单先分纸色和角度，再筛选。单人保留直达与显式单卡，人数较多收紧排布。资源失败保留可读的底色。连续字素不截开，极长同头尾称呼按整组差异保留区别字。
+- 调整同目录 `companion-person-scrapbook-model.ts`、`companion-person-scrapbook.tsx`、`date-companion-shell.tsx`、`person-folio.tsx`，保留原查询和新增流程。仅有效当前关系显示织带及可用的最近已确认日期，其他确认时间用现有上海时区。排除本人绑定切换期的两个身份。目录位置按会话、关系与人物隔离。显式返回先校验历史项，登录返回去掉目录搜索词。普通搜索仍使用原 q 参数。旧浏览器缺少 Navigation API 或从人物页面刷新后再点页内返回，可退回未筛选目录。
+- 约定专项复测在候选版第 11 轮恢复时超时。用 4B-Fix 原构建复测，15 次刚刷新即双击中 4 次未发请求。指针事件及接口回执表明，读取提示回收时控件移出松手位置，未触发按钮 click。仅在同目录 `person-index.tsx` 中让无交互的读入提示在按压期间保留，松开、取消、失焦和卸载释放。仍按原点击、版本、禁用与失败恢复规则写入，不捕获指针，不给约定增加冷却。回归在 `person-index.test.tsx` 与 `companion-person-scrapbook.test.tsx`。
+- 初测中的缺日期样本类型不合、三个页面的单人直达回归已修正。候选截图还发现织带压字和材质未加载时底纸缺失，已拆开层级并验证失效降级。采集时遇到过定位、就绪和图片放大参数错误，修正采集脚本后复拍。既有人物渐进读取测试仍报告重复 React key 警告。原断言未删减。
+- Windows 本地正式构建 -pdzAXI4rAqMfMr2csF-m。107 个定向 Vitest 文件共 1,489 项通过，包含约会陪伴、会话、登录退出与导航。tsc --noEmit、npm run build、Git 差异及未跟踪文件检查通过。原两条 Playwright 夹具与正式构建复跑均通过。原生 100% 至 200% 与移动窄屏均核验。约定 15 次刷新即双击、20 轮完成与恢复按意图分别写入一次。受控读取时两栏按住位置稳定，拖出零写入。受控异常用户名单最初误等目录而超时，查明接口只接收已确认且有时间的数据，按原契约验证异常响应拒绝和真实去除两种状态。故障与键盘触摸重试另测。5 个已验收页面在同尺寸同数据下 RGB 零差异。首屏静态资源增加 212,972 字节，30 人搜索与清除中位 9.2 → 21.6 ms，滚动、搜索与纯浏览未新增写入。已解压离线包并断网核验 49 项文件与 44 张图片。
+- 未新增动效、字体、服务端或数据契约变更。实拍有系统中文字面、布纹和毛边差异。手机为 Chrome 触摸视口，输入法为事件模拟，异常和极端授权状态部分使用受控响应。未跑全仓无关用例、真实手机、真人读屏、远端服务、付费模型及实体设备。保留登录注册工作树及旧验收资料，未暂存、提交、推送、合并或部署。止于 4C-1。
+
+## 2026-12-28 · 约会陪伴 Phase 4C-2「人物与数据设置」
+
+- 沿用 Phase 4C-1 本地未提交工作树。对照构建 -pdzAXI4rAqMfMr2csF-m，终版 QByKA3fBr-IUZcBPJD8F4。随消息的暖白单栏 PNG 与清单哈希不同，按任务书使用同轮唯一附图。1536 × 1024 实测主体 15 处墨迹及控件边界偏差至多 3px，四条分隔线对齐，保留共享导航和系统字形。
+- 在 `src/components/date-companion/` 下更新 `companion-people.tsx`、`companion-withdrawal.tsx` 和新增 `people-settings.css`。默认只见当前关系、账号级长期使用和两行记录入口。关系、新增、整理与影响预览可分别开合、取消和重试，兼顾按压稳定、焦点、减少动效和身份清理。更新同目录 `companion-person-edition.tsx`、`companion-person-scrapbook.tsx`、`date-companion-shell.tsx`、`person-directory.tsx`、`person-folio.tsx` 和新增 `people-settings-path.ts`，按真实来路处理设置进出、目录搜索、深链与位置恢复。来源只淡出入口，避免整叠名帖重复合成。
+- 修改 `src/lib/client/date-companion-session.ts`。已有整理记录时在更换本人前拦截已知冲突，防止两步保存部分成功。复用原确认意图、版本和读回保护，处理新增确认缺回执、账号开关更新与跨标签旧预览。保留后端、授权和撤回契约，两步保存未改为原子事务。回归在 `src/components/date-companion/companion-people.test.tsx`、`src/lib/client/date-companion-session.test.ts`。
+- 早期发现称呼空值类型错误、开关可访问名称、换行空格和两项记录页上下文失败，修复后 109 个定向文件 1506 项 Vitest、两条既有 Playwright、TypeScript、生产构建和 Git 差异检查通过。正式构建 15 个尺寸及 Chrome 原生 100% 至 200% 验证。实际 HTTP 开关、映射、新增、重试、整理、撤回、跨标签退出和约定二击均使用隔离合成账号，撤回后原有三次复盘仍可读取。预览单接口 401 后重新鉴权成功时会保留关闭的空输入框，真实失效时离开旧页面。
+- 额外触摸脚本首跑和复跑把快速两击当作两次独立写入，第二次期望开启的断言失败，原记录保留。另采 10 轮浏览器原生二击，均只写入 1 次，读回与首次选择一致。两次独立轻点分别写入并恢复。目录往返 50 轮两版均为 50 次 GET、零写入，动画无残留。修后可命中中位 28.9ms，达到 97% 不透明度为 145.2ms。主测实际呈现 P95 32.48ms，另进程 10 轮有一次 51.36ms 间隔。
+- 未验证真实手机、系统输入法和软键盘、真人读屏、生产数据或外部清理。异常、长列表与范围变化部分采用受控注入。未跑无关全仓测试。Git 检查发现的末尾多余回车已清除，TypeScript 与 Next SWC 编译输出一致，再跑类型与两个定向文件 117 项通过。保留旧验收资料、登录注册工作树、既有本地亲试及全部未提交成果。未暂存、提交、推送、合并或部署，止于 Phase 4C-2。
+
+
+## 2026-12-28 · 约会陪伴 4C-3 / 4D / 4E「名帖入夹，经历展卷」
+
+- 在 feat/date-companion-paper-home 的 4C-2 未提交版本上继续，构建对照 QByKA3fBr-IUZcBPJD8F4 → B-_T78YavGWXZsvGOv_ey。只使用隔离合成资料。
+- 4C-3 调整相处记录管理、单场移除、范围预览、撤回结果与失联后核对。分开账号开关、关系撤回和不可撤销的单场移除。按下时绑定目标与版本，防止旧按压释放时跨入新版本。本人绑定成功而关系保存失败时保留部分结果并读回。客户端涉及 companion-people、companion-withdrawal、companion-person-edition、companion-person-record-controls、people-settings-path、people-settings.css 和 date-companion-session。
+- 4D 在 date-companion-session-provider、date-companion-shell 接入 person-passage 和 person-passage-model。person-paper.tsx / .css 复用 person-directory.tsx / .css、person-folio、person-index-letter 的纸层。person-turn-point、person-book-navigation、person-index、person-index-motion、companion-person-scrapbook、companion-person-reader-sheet、source-paper-motion 分别处理历史读点、切条、窄屏及来源。没有新增路由或正文缓存。归帖邻纸错开印字，铜扣在真实纸面接管前对齐。前进后再选新条目会废弃该历史项旧读点。
+- companion-people.test.tsx 和 person-passage-model.test.ts 增补回归。Node 24，npm run build（独立输出），tsc --noEmit --incremental false -p tmp/archive-meet/atlas6.json，Vitest run --maxWorkers=3（127 文件、1624 项），Playwright date-companion-fixture 与 date-companion-toy-sync-fixture，git diff --check，另查未跟踪文件。终版并行首轮复盘折返出现 16px 偏差，另有慢读提示采集超时。保留失败文件，串行原断言复跑通过。旧 extra-matrix 错把候选与归档对象当作合法确认名单，两轮仍失败。原目录 extra-check 分开验证非法响应拒收及合法名单变化等 6 组通过。
+- 4E 终版 Chrome 159 / Iris Xe。12 组反向受控检查无额外跳变。林夏、陈屿及许棠归位，经历第 1、64、128 条，长原话第 17 段等同视口定位差 0 CSS px。20 轮约定完成恢复和初态校正共 41 次有效意图，41 次请求和版本变化。两版各 10 次独立进程首圈、20 圈热测，另做 50 圈清理。终版 818 个呈现间隔中位数 16.68ms，P95 33.37ms，超过 50ms 的有 19 个。保留长帧及受控慢速下短暂原生滚动条变化为风险。未做实际手机、真实 BFCache、全仓测试、外部模型或生产验证。
+- 原始日志、失败样本和 PNG 对照在工作树外 pavilion-lab。精简交付在 output/date-companion-paper-person-phase4c3-4d-4e。止于 4E，未改后端、数据库、登录注册或其他空间。
+
+## 2026-12-29 · 约会陪伴 Phase 5A「问问 Ta · 浮页问答」
+
+- 在 feat/date-companion-paper-home 的 4E 未提交成果上继续。本机正式构建 B-_T78YavGWXZsvGOv_ey → FTKbbZMkWRK-a6_DmMwtO。C2 常规、C3 长读在同一张浮页按内容排版，使用真实底页与原有问答范围。保留单场、人物、资格提示、历史、草稿与逐字来源。C3 后两轮实质性回答仍显示各自有效依据，未为贴图绕过来源校验。
+- 局部修改 companion-masthead.tsx、book-home-chrome.module.css、companion-qa-paper.tsx、companion-qa-paper-conversation.tsx、companion-qa-paper-sources.tsx、companion-qa-paper.css。浮页跟随真实页眉与可用视口，有限开合与中断，统一输入、建议、长名、回答跟读、引用、历史和全文返回。按回执接续首答，避免重复与首帧闪动。来源定位补日期校验。date-companion-api.ts 校验返回的问题，date-companion-session.ts 只在当前已核验范围内合并本次未能写入存储的回答，防止丢轮与乱序。对应 companion-qa-paper.test.tsx、date-companion-api.test.ts、date-companion-session.test.ts 补充回归。无新依赖、缓存协议、服务端或模型变更。
+- Node 24，npm run build 独立输出，tsc --noEmit --incremental false -p tmp/archive-meet/leaf4.json，定向 Vitest --maxWorkers=3 共 131 个文件 1665 项通过。两条正式 Playwright date-companion-fixture、date-companion-toy-sync-fixture 及终版串行复跑均通过。保留中间候选并行测的复盘折返偏移 16px 失败样本，问答打开前发生。git diff --check 及未跟踪文本检查通过。
+- Chrome 159 / Iris Xe，两种密度各 17 个视口和原生 100 / 125 / 150 / 200%。9 条底页路径、24 轮长对话、跨范围、故障、撤回、登录变化、20 / 50 / 80% 中断与读点测量。两版各 5 次独立进程首开、20 次热开、5 圈呈现追踪、50 圈清理。终版热开可输入中位 113.5ms，呈现 P95 32.67ms，最长 66ms，超过 50ms 共 5 次。50 圈关闭后监听器 554、节点 503 未增加，两版纯阅读均 102 次 GET，无新增写入和模型请求。
+- 附加跨标签退出严测未通过。原标签立即撤掉问答和来源，但仍留该账号的一个会话草稿键，换号后清空。4E 同样可复现，保留既有按账号和范围隔离的草稿规则。存储写满时未落盘轮次只在当前会话可读。使用隔离合成账号、真实本机授权读取与受控问答分片。未测真实移动设备、真人读屏、系统输入法、真实 BFCache、外部模型、生产或全仓。
+- 交付 output/date-companion-paper-ask-ta-phase5a，离线包重新解压核对 59 个文件、22 个状态、4 组连续帧，Chrome 离线 1× 播完 34.158 秒，播放器报告 19 个掉帧，媒体与链接错误 0。原始证据在工作树外 floating-verify。既有登录注册、历史验收包和未提交成果保留。止于 5A，未暂存、提交、推送、合并或部署。
+
+## 2026-12-29 · 约会陪伴 Phase 5A-Fix「浮页接续与阅读精修」
+
+- 在 feat/date-companion-paper-home 的 5A 未提交工作树继续。按同机正式构建 FTKbbZMkWRK-a6_DmMwtO 与 le1XhmEsym9CvoTtLw1b8 对照。只改浮页五项阅读问题和确认退出时的问答草稿隔离。未改变后台、鉴权、公共注销协议、数据来源与复盘业务规则。
+- 修前关闭时整纸透明会透出底页。companion-qa-paper.tsx、companion-qa-paper.css 分离纸层、裁切窗和印字，开合沿用 320/210ms 与 260/180ms，印字反向补偿。companion-qa-paper-conversation.tsx、companion-qa-paper-sources.tsx 处理当前阅读口渐隐、稳定段宽和回执位置、追问单条下移、长名与窄屏依据断行。首轮独立实拍发现 320px 未读按钮阻碍来源操作，增加有提示时的独立留白。src/lib/client/qa-ndjson-stream.ts、date-companion-api.ts、date-companion-session.ts 仅对约会两种范围启用已校验分句的换行提示，避免中文句间多余空格。流中没有给出的段界不能预测，最终文本有变更时仍以回执为准。
+- 旧版跨标签主动退出时页面已关闭但原标签仍有一个会话草稿键，双范围也能同号回流。companion-qa-drafts.ts、date-companion-shell.tsx、product-system/product-account-menu.tsx、product-system/entry-navigation.tsx 在原有成功核验及两道重新登录检查后按账号清除，监听通知和恢复，隔离过期写入。首轮补发仍遗漏「原标签离开应用，退出端共享写入被拒，随后关闭或持续被拒」两种情况。为此保留不含正文的同账号清除时间标记，只在共享写入失败时向同源 IndexedDB 备份该时间，跨文档恢复前检查且不覆盖用户新输入。它不授予任何登录权限。失败和被动过期继续走原恢复契约。共享存储、备用库及通知全部失效且无活动应用页时无法跨标签保证。完全禁用存储时也不能承诺跨刷新持稿。
+- 新增 companion-qa-drafts.test.ts，补充 companion-qa-paper.test.tsx、qa-ndjson-stream.test.ts。新增测试最初在粗指针环境用 Enter 未发送，改走实际发送按钮后重验。修前长名和缩放第一次缺少合成种子，补齐后重测。Next.js 15.5.19 独立生产构建、tsc --noEmit --incremental false、定向 Vitest 133 文件 1679 项、正式 date-companion-fixture 与 date-companion-toy-sync-fixture 两条 Playwright 均通过。未删减或放宽旧断言。构建副本与工作树 2023 个源码、素材、测试及脚本文件相同。git diff --check 通过。新文件独立检查通过，原有未跟踪 book-home-preparation.test.tsx 与 use-recap-reading.ts 末尾空行按原指纹保留。
+- Chrome 159 / Intel Iris Xe 本机实测。C2 标准展开态整屏差异像素 0。关闭 8 个采样点隐藏底页后的覆盖区变化均为 0，6 组回执词首、12 个反向交接、6 处阅读回位偏差均为 0 CSS px。34 个布局、36 组来源、100/125/150/200% 原生缩放、24 轮与千字回答、范围和按键、独立隐私 34 项及补测 7 项复验。两版连续各 50 轮，既有读取均 102 次，业务写入 0，回收检查无增长。终版较修前有固定 9 个元素和 4 个监听器增量。首开中位 135.8→149.8ms，热开 113.7→95.9ms，合成分段流发送到可读 311.0→315.2ms，呈现 P95 32.68→16.94ms。短样本不作普遍性能承诺。
+- 两名独立审阅者分别检查原速、原始帧与跨标签隐私。关页中段纸边短暂扫过半句，未见底页透印。修后片在测试浏览器开合一次后录制，原始 307 帧与编码帧时间逐一核对。交付 output/date-companion-paper-ask-ta-phase5a-fix，离线索引初版窄屏缩略图造成横溢，校正后重打包，解压 137 文件核对哈希、敏感串、130 图解码与两片完整 1× 播放。播放器可能丢帧，关键帧另列。未跑全仓、真实模型、生产、真机或读屏器，网络故障、冻结、撤回和人物变化为受控测试。保留全部历史资料、原分支和隔离亲试环境，未暂存或提交。
+
+## 2026-12-29 · 约会陪伴 Phase 6B-1「交互可靠性与操作恢复」
+
+- 从 feat/date-companion-paper-home 现状及进场的 109 项未提交工作冻结修前副本。按 6A 六个原编号对照真实本地正式构建 jddG2SPai_RPwL1gOek-V 和 37cXDnDA3slB_PDfM2gxn。未改变服务端协议、授权、依赖、存储范围和既有纸面动效。
+- UI-031、036、037、032、038。原界面在适配器接管输入前清稿，无目标和查无混同成功，409 也只有版本号。src/lib/client/date-companion-notebook.ts 区分提交修订与新输入，复用原操作、载荷、分区和回执，限制恢复查询等待，校核版本与会话归属。src/components/date-companion/date-companion-shell.tsx 只在确认主动退出后沿原契约清稿。其下 prepare-notebook 的 model.ts、notebook.tsx、inserts.css、notebook-interactions.tsx 提供原句查看、真实重读及重试，保留本地编辑并重新核对，按当前讨论清除暂停反馈，分开长提示、输入和入口，确认时先聚焦安全项并恢复触发位置。UI-071 在 person-index.tsx 保持按下时的提示行至浏览器选定 click 目标，取消不写，保留原生按钮与滚动。首个候选因捕获元素 blur 在筛选进入时仍漏点，修正为只处理窗口失焦。
+- 补充 src/lib/client/date-companion-notebook.test.ts、e2e/date-companion-recovery-fixture.spec.ts 和 e2e/date-companion-send-recovery.spec.ts。旧版新断言失败。中间全仓 Vitest 首次 681 文件，676 通过、3 失败、2 跳过，8713 项通过、5 失败、9 跳过。旧登录切换应抛 401 的一项回归经串行对照定位，保持网络前拦截并恢复错误类型后通过。脚本套件四项在沙箱内受系统账户读取影响，原生修前曾超时，最终修前和终版各 15/15。历史学习 PDF 缺失仍在两版各导致一个文件收集失败。按原断言和针对集合复验，未重复整个全仓门禁。
+- 最终 npm run build、npm run lint、定向 Vitest 149 文件 1934 项、前序相关 26 文件 411 项及相邻 43 文件 378 项、Playwright 新增 6 项和玩偶主链通过，集合有交集。录音原主链在首帧打断原话展开处测到 16px，超过 1px，修前与终版串行复跑均失败。独立第二帧对照两版 0px，走完 20 个检查点，保留原失败。没有修改录音断言或复盘逻辑。
+- 47 组记录详见工作树外 output/date-companion-paper-phase6b1-recovery。手帐首断改写 12 轮均保留新稿，7 组重试与主动续发读回各一句。触摸主组与双项组有效各 20/20，分别单写且邻项不变。两组独立 40 次往返请求各实写 40 次。确认层 60 次进入先留着，未执行删除。拒写恢复一次列表转发受阻，补测三次通过。跨页 50 轮各端无写入，保留辅助短间隔未命中、长帧及 UI-055 历史错日。基于合成资料、本地真实接口、部分协议替身与触控模拟，未测物理手机、系统输入法与读屏、自然超期、真实 BFCache、外部模型或生产。UI-051 仍独立阻断发布。止于 6B-1，本地待验。
+
+## 2026-12-29 · 约会陪伴 A 集中收尾与 Phase 6C 本地复验
+
+- 目标为解决 6A 剩余 27 项，并在 6B-1 的 112 项未提交工作上复验六项修复。先按旧编号和修前正式构建 37cXDnDA3slB_PDfM2gxn 复现，分别核对服务契约、请求与独立读取，终版为 nVfqO70DUSEXKODf4yMKs。保留原信笺、纸面布局、材质、动效与业务边界。
+- UI-051、052、053、054、056、057、059。建议刷新后原组可能为空，集中确认又涉及整场。区分保留条目、原段和证据快照，按场次和版本展示范围，空组自动移到有效组，键盘同样避开空组。建议失败清勾并分开重试与仅本次，设置直达后安全返回。逐段核对显示可核与全文范围，409 保留本地选择、聚焦并重读实际版本。页尾就近提示回执未知。选中对比度 21 种组合最低 8.86∶1。三场补办和一场新录音经本机独立消费核实，另两例跨会话变更拒绝旧确认。未发现先前越权落库的证据。
+- OBS-1、UI-055、004、074。原话外边距在动画接管时折叠，引发 16px 跳变。稳定内容格式化上下文，不改时长与阈值。用原历史键和场次恢复来源，列表对齐后无滚动归焦，解决深读回最新日与人物原行偏移。消除头像容器冲突。UI-033–035 保留独立四组快览与手帐，按来源恢复原句和两侧读点。切场提示与现有服务复用同一判定，避免前后端条件漂移。关闭讨论菜单时立即停用退场控件，避免短间隔误触暂停。
+- UI-001–003、005–010、058、OBS-2。校验绑定文件与当前请求，按时区解释未来日期。区分上传收到、处理、可读和失败，玩偶按有效标识对齐，撤销忽略沿用本机状态。错误按业务阶段转为中文，保留普通上传。首次建立可退出，回执未知先核对，非法路径限定模块中文 404。UI-072、073、075、076 为同名人物沿用全量编号，说明未来资料范围，按绑定提供单场入口并引导补齐双方。未改授权默认值、身份、数据库、服务协议或运行依赖。
+- 实际改动文件按目录列出，含测试和本记录。
+  - e2e 下的 date-companion-agent-p3.spec.ts、date-companion-local-recovery.spec.ts、date-companion-people-path.spec.ts、date-companion-prepare-reader.spec.ts、date-companion-upload-feedback.spec.ts。
+  - src/app/date-companion/a 下的 not-found.tsx。
+  - src/components/daily-reflection 下的 daily-reflection-toy-sync.test.tsx、daily-reflection-toy-sync.tsx。
+  - src/components/date-companion 下的 book-home-chrome.module.css、book-home-notes.test.tsx、book-home.module.css、book-home.tsx、book-panels.module.css、book-panels.tsx、book-recap.module.css、book-recap.test.tsx、book-recap.tsx、book-toy-dialog.tsx、companion-home.test.tsx、companion-home.tsx、companion-masthead.tsx、companion-people.test.tsx、companion-people.tsx、companion-person-edition.tsx、companion-person-scrapbook-model.ts、companion-person-scrapbook.test.tsx、companion-person-scrapbook.tsx、companion-prepare-visit.test.tsx、companion-prepare.module.css、companion-prepare.tsx、companion-recap.test.tsx、companion-recap.tsx、companion-relationship-setup.tsx、date-companion-shell.tsx、date-companion.module.css、day-passage.test.tsx、day-passage.tsx、people-settings-path.ts、people-settings.css、person-book-navigation.test.tsx、person-book-navigation.ts、person-directory.tsx、person-folio.css、person-folio.tsx、person-index.css、person-index.tsx。
+  - src/components/date-companion/prepare-notebook 下的 inserts.css、meeting-impact.test.ts、meeting-impact.ts、notebook-interactions.tsx、notebook-overlay.test.tsx、notebook.tsx。
+  - src/lib/client 下的 date-companion-adapter-feedback.test.ts、date-companion-adapter.ts、date-companion-session.test.ts、date-companion-session.ts。
+  - src/lib/domain 下的 date-companion-preparation.ts、date-companion.ts。
+  - src/lib/server/date-companion 下的 preparation-agent.ts。
+  - 项目根目录 下的 UPDATE_HISTORY.md。
+- 迭代中类型判定、两项单测及表单选择器首测失败。分别修复产品或限定表单作用域，补测只收件状态，旧候选新断言失败后重新冻结。原录音修前一次完整、再跑在第 9 步测得 16px，终版原断言连续 20/20、20/20、20/20，首帧另测 0px。玩偶 13/13，旧六项与本轮新增 Playwright 5 项通过。最终 npm run lint、npm run build 与 postbuild 退出 0。定向 Vitest 218 文件 2658 项通过。
+- 较早两次全仓分别 7、10 项失败。隔离副本未带八个测试文本，补入同源原件。并发时也有启动和超时错误，修前串行外壳一项曾超时，两版末次对照各 158 项通过。终版完整全仓 682 文件通过、2 跳过、1 收集失败，8754 项通过、9 跳过，退出 1。历史学习 PDF 缺件两版可复现，未伪造或跳测。约会 27 项和旧六项有终版实测，47 组中工程 G08 仍受缺件影响。两端 50 轮纯浏览均无业务写入，手机约定有效 197/197。触摸错窗和超时另列，旧文件自动清理与用户主动删除分列。初次桌面两次等待读取录音超时，原条件串行补测成功。
+- 交付见工作树外 output/date-companion-paper-phase6b-final-6c。Windows 本地正式构建配合独立合成资料、真实读回和受控替身。OBS-3 极短间隔问题已修，冷入册 RAF 间隔仍有 283–300ms。约会、日常、学习按离线条件预演。办公上传 202 后转写未通，提供合成段落后验证至保存重开。未验证真实手机、系统输入法与读屏、真实外部服务、生产或认证分支组合。后续需取得原 PDF、补转写和两树联验，在发布版本复核。未暂存、提交、合并、部署或制作正式成片。
+
+## 2026-12-29 · D 登录注册与约会陪伴联合候选
+
+- 目标是保留两套未提交改动，在独立集成区打通登录、四空间到达、约会回跳及私密草稿。分别比对共同祖先和两个来源，八处同路径中登录返回校验发生正文冲突。保留认证的共享域函数，在 src/lib/domain/product-return.ts 只删除人物目录搜索词，src/components/date-companion/date-companion-shell.tsx 沿用合法目标和现有业务路由。
+- 复现了主动退出后日常编辑器卸载回写，以及旧页面在新登录 Cookie 下仍能通过身份读取。src/lib/client/draft-revocation.ts、date-companion-notebook-storage.ts、session-logout.ts 与问答草稿、账号菜单、日常事项/比较/卡片/正文等读点共用按账号确认的退出边界，重复通知不再次删除同号新稿。保持原始草稿正文结构，保留录音与待核实的操作回执。浏览器存储、通知全部被拒时，网页只能处理它能够访问的状态。
+- src/lib/client/session-change.ts、session-recovery.ts 及四空间业务请求适配器使用当前屏幕已核实的修订。src/lib/server/auth/session.ts 在认证时拒绝不匹配的可选修订，仍以有效会话为前提，沿用旧客户端无修订合约。没有改变数据库、依赖、默认开关或授权范围。
+- 新增 shared-drafts.test.ts 并扩展客户端与服务端会话测试。首轮新增断言复现两项失败，修复后定向 236 项中首页约定用例并发超时，主线串行 61 项通过，集成侧补测后串行 7 文件 238 项通过，含外壳 63 项。主线 lint 通过，学习 PDF 样本在本机缺失，主线对照 96 项通过、一个文件收集失败。以上为本地阶段验证，尚未据此判定最终构建、全仓、浏览器、独立复审及远端状态。最终逐项结果见工作树外 daily-brief-1230-d-integration。未接入生产、外部模型或实物设备。
+- 集成复查继续发现降级问题。首版 Windows 构建和 postbuild 完成，定向 234 文件 2949 项通过，但本机浏览器在身份读回有效、连续注入 12 次关系读取 401 时发出 13 次关系请求并重进登录。约会与日常自动读取现由已绑定的会话遮罩核实，失败页保留重试。人物经历与复盘内层返回地址也清理搜索词，保留同一身份的阅读回程。新增 e2e/date-companion-session-boundaries.spec.ts。
+- 补测先复现通知不对称、损坏标记、迟到身份核验、办公准备缺少修订及学习通知拒绝。用共用退出截点和匿名登录时间保护迟到回程，办公 work-project-read.ts 使用同一修订，学习阅读器、框架、试题、材料和问答面板使用可降级通道。针对性复测 7 文件 291 项通过。追加防迟到核验后重新冻结，前一构建只作对照，完整验收与限制按集成报告核对。
+- 跨标签延迟写入测试复现录音和索引落入另一账号。local-analysis.ts 增加显式本地缓存归属，date-companion-session.ts 按当前编辑器绑定的账号访问录音和问答，准备与人物证据读取同样传入账号。保留独立调用原有键格式。人物时间线也附加业务读取修订。相关定向 5 文件 175 项通过。另复现遮罩下音频仍播放，在 session-recovery.ts 开启遮罩时暂停已播放的原生媒体，不自动恢复，会话及菜单 53 项通过。这些检查使用隔离合成数据与受控事件。
+- 学习整理的追问面板随章节动画容器定位。合成课件在 1920 和 1536 宽度加载回答后，关闭按钮上边为 -83 CSS px，展开引用后为 -105 CSS px。将对话保留在阅读区并移到章节动画之外，保留已访问问题的草稿，恢复原触发按钮焦点。新增用例在旧实现失败，修后框架和追问 2 文件 21 项通过。仍以重新冻结后的联合复验为准。
+- 补测可见窗口同号重登。另一窗口只能在 IndexedDB 留下已确认退出回执时，原标签没有重新加载，问答仍可能恢复内存旧稿。身份绑定时将已核验的账号与截止时间同步给问答编辑器，按原写入时间淘汰旧稿，防止迟到回调覆盖重登新稿。新增断言先失败，修后共用草稿、问答、会话和菜单共 67 项通过。
+- 联合候选的桌面双标签实验复现日常草稿残留。收发任一方缺少广播和共享存储时，恢复焦点的文档可能保持可见，原监听未读到事务存储中的退出回执。问答与共用草稿监听补入 focus、resume 和对称释放，沿用按账号及时间核验的原逻辑。焦点与解冻用例分别先失败，修后 Vitest 单 worker 共用草稿、问答草稿、会话与账号菜单 4 文件 69 项通过。正式生产环境浏览器会话用例使用本机 HTTPS，保留 Secure Cookie。之前的联验结果仅作定位，最终门槛另按更新后整树验证。
