@@ -1,5 +1,6 @@
 "use client";
 
+import { storeDailyReading } from "@/lib/client/draft-revocation";
 import { type FormEvent, type RefObject, useEffect, useState } from "react";
 import type { ThinkingMatterComparisonInput, ThinkingMatterMutation, ThinkingMatterView } from "@/lib/domain/reflection-thinking-matter";
 
@@ -49,7 +50,7 @@ export function ThinkingComparison({ view, busy, onMutate, accountKey, memory }:
     memory.current = { account: matter.accountId, matter: matter.id, draft };
     if (!key) return;
     try {
-      if (draft.editor || draft.reason !== undefined) sessionStorage.setItem(key, JSON.stringify(draft));
+      if (draft.editor || draft.reason !== undefined) storeDailyReading(key, JSON.stringify(draft));
       else sessionStorage.removeItem(key);
     } catch { /* The current form remains editable with storage disabled. */ }
   }, [draft, key, matter.accountId, matter.id, memory]);

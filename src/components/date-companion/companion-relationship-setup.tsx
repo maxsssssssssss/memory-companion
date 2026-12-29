@@ -1,15 +1,18 @@
 "use client";
 
+import Link from "next/link";
 import { type FormEvent, useState } from "react";
 
+import home from "./book-home.module.css";
 import styles from "./date-companion.module.css";
 
 type CompanionRelationshipSetupProps = {
   errorMessage?: string;
+  onCheck?: () => Promise<void>;
   onCreate: (displayName?: string) => Promise<void> | void;
 };
 
-export function CompanionRelationshipSetup({ errorMessage, onCreate }: CompanionRelationshipSetupProps) {
+export function CompanionRelationshipSetup({ errorMessage, onCreate, onCheck }: CompanionRelationshipSetupProps) {
   const [displayName, setDisplayName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -22,7 +25,8 @@ export function CompanionRelationshipSetup({ errorMessage, onCreate }: Companion
     setLocalError(null);
     try {
       const normalizedName = displayName.trim();
-      await onCreate(normalizedName || undefined);
+      if (onCheck) await onCheck();
+      else await onCreate(normalizedName || undefined);
     } catch (error) {
       setLocalError(error instanceof Error && error.message.trim() ? error.message : "暂时没有创建成功，请稍后再试。");
     } finally {
@@ -31,9 +35,8 @@ export function CompanionRelationshipSetup({ errorMessage, onCreate }: Companion
   };
 
   return (
-    <main className={styles.relationshipSetupPage} aria-labelledby="relationship-setup-title">
+    <main className={styles.relationshipSetupPage + " " + home.setup} aria-labelledby="relationship-setup-title">
       <section className={styles.relationshipSetupCard}>
-        <span className={styles.relationshipSetupMark} aria-hidden="true">Ta</span>
         <p className={styles.eyebrow}>从一段真实关系开始</p>
         <h1 id="relationship-setup-title">你想怎样称呼 Ta？</h1>
         <p className={styles.relationshipSetupIntro}>
@@ -55,7 +58,7 @@ export function CompanionRelationshipSetup({ errorMessage, onCreate }: Companion
           </label>
           {localError || errorMessage ? <p className={styles.inlineError} role="alert">{localError || errorMessage}</p> : null}
           <button className={styles.primaryButton} disabled={submitting} type="submit">
-            <span>{submitting ? "正在创建…" : "开始记录这段关系"}</span>
+            <span>{onCheck ? submitting ? "正在核对…" : "重新读取" : submitting ? "正在创建…" : "开始记录这段关系"}</span>
             <span aria-hidden="true">→</span>
           </button>
         </form>
@@ -63,6 +66,7 @@ export function CompanionRelationshipSetup({ errorMessage, onCreate }: Companion
         <p className={styles.relationshipSetupBoundary}>
           这里建立当前关系，人物设置可稍后补充。
         </p>
+        <Link className={styles.setupExit} href="/">返回全部产品</Link>
       </section>
     </main>
   );

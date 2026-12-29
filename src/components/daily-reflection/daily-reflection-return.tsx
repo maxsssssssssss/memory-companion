@@ -1,5 +1,6 @@
 "use client";
 
+import { storeDailyReading } from "@/lib/client/draft-revocation";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -47,7 +48,7 @@ function restore(key: string): Reading {
 }
 
 function persist(key: string, reading: Reading) {
-  try { sessionStorage.setItem(key, JSON.stringify(reading)); } catch { /* Reading remains available. */ }
+  try { storeDailyReading(key, JSON.stringify(reading)); } catch { /* Reading remains available. */ }
 }
 
 function formatDate(value: string, full = false) {

@@ -145,7 +145,7 @@ export function SourceInsert({material,sourceId,mode,onTranscript,onBack,notice,
     if(mode==="transcript") {pendingLayer.current={direction:-1,detail};onBack();}
     else decoration.dismiss(onBack,detail);
   };
-  return <dialog className="pa-dialog pa-source-insert" aria-labelledby={title} ref={node=>{dialog.current=node;paper.current=node;}} onCancel={e=>{e.preventDefault();clickedBack(0);}}>
+  return <dialog data-person-insert="" className="pa-dialog pa-source-insert" aria-labelledby={title} ref={node=>{dialog.current=node;paper.current=node;}} onCancel={e=>{e.preventDefault();clickedBack(0);}}>
     <span aria-hidden="true" ref={edge} className={paperStyles.edge} data-source-paper-edge />
     <div className="pa-insert">
       <header className="pa-insert-head"><h2 id={title}>{readingTranscript?"完整文字稿":"来源插页"}</h2><button className="pa-back" type="button" onClick={e=>void clickedBack(e.detail)}>

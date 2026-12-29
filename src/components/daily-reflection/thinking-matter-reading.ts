@@ -1,3 +1,4 @@
+import { storeDailyReading } from "@/lib/client/draft-revocation";
 import { ThinkingModeSchema, type ThinkingMode } from "@/lib/domain/daily-reflection-thinking";
 
 // Only local input and reading coordinates belong here. The server supplies
@@ -39,7 +40,7 @@ export function readMatterReading(account: string | undefined, matter: string): 
 
 export function saveMatterReading(account: string | undefined, matter: string, reading: MatterReading) {
   if (!account) return;
-  try { sessionStorage.setItem(key(account, matter), JSON.stringify(reading)); } catch { /* Keep the live view usable. */ }
+  try { storeDailyReading(key(account, matter), JSON.stringify(reading)); } catch { /* Keep the live view usable. */ }
 }
 
 export function clearMatterReading(account: string | undefined, matter: string) {

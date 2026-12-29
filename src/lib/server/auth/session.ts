@@ -209,6 +209,10 @@ function sessionRevision(session: StoredSession) {
 
 export async function getAuthenticatedUser(request: Request, store: JsonStore = appStore, onRevision?: (revision: string) => void): Promise<PublicUser | null> {
   const resolvedSession = await readSessionFromRequest(request, store);
+  // An editor in a suspended or disconnected tab may send an old draft
+  // with a newly replaced cookie. A revision can only narrow access.
+  const expected = request.headers.get("X-Session-Revision");
+  if (expected !== null && (!resolvedSession || expected !== sessionRevision(resolvedSession.session))) return null;
   const user = resolvedSession ? await store.read<StoredUser>(USERS_COLLECTION, resolvedSession.session.userId) : null;
 
   if (user && resolvedSession) onRevision?.(sessionRevision(resolvedSession.session));

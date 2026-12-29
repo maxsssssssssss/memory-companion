@@ -70,7 +70,8 @@ export function useSourcePaperMotion({ paper, edge, active, entry, edgeOnly = fa
     cancel();
     if (!current.current.active || detail === 0 || reduced() || !node?.animate) { close(); return; }
     const owner = generation.current;
-    const animation = play(node, [{ transform: from, opacity: 1 }, { transform: "translateY(18px)", opacity: 0 }], 180, "forwards");
+    const near = node.hasAttribute("data-person-insert");
+    const animation = play(node, [{ transform: from, opacity: 1 }, { transform: near ? "translateY(5px)" : "translateY(18px)", opacity: 0 }], near ? 145 : 180, "forwards");
     let requested = false;
     const requestCloseOnce = () => {
       if (owner !== generation.current || requested) return;
@@ -86,7 +87,7 @@ export function useSourcePaperMotion({ paper, edge, active, entry, edgeOnly = fa
     closing.current = requestCloseOnce;
     // A bounded UI exit, independent of animationend/finished and business data.
     // A new open, navigation, reduced-motion change or unmount invalidates it.
-    closeTimer.current = setTimeout(requestCloseOnce, 180);
+    closeTimer.current = setTimeout(requestCloseOnce, near ? 145 : 180);
   }, [cancel, paper, play]);
 
   useLayoutEffect(() => {
@@ -139,10 +140,13 @@ export function useSourcePaperMotion({ paper, edge, active, entry, edgeOnly = fa
       const origin = entry.trigger?.getBoundingClientRect();
       const visible = origin && origin.bottom > 0 && origin.top < innerHeight && origin.right > 0 && origin.left < innerWidth;
       const x = visible ? Math.max(-14, Math.min(14, (origin.left + origin.width / 2 - rect.left - rect.width / 2) * .06)) : 0;
+      // Keep the established source timeline. A person's insert travels only
+      // to the nearby paper edge and is stationary after its first 180ms.
+      const near = node.hasAttribute("data-person-insert") && visible;
       if (!edgeOnly) play(node, [
-        { transform: `translate(${x}px, 28px)`, opacity: 1 },
+        { transform: near ? `translate(${x*.28}px, 5px)` : `translate(${x}px, 28px)`, opacity: 1 },
         { transform: "translate(0, 0)", opacity: 1 }
-      ], 300);
+      ], near ? 180 : 300);
       play(edge.current, [
         { transform: `translate(${edgeOnly ? 18 : 6}px, ${edgeOnly ? 0 : 8}px)`, opacity: .85 },
         { transform: "translate(0, 0)", opacity: 0 }

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { LearningMaterial, LearningPage } from "@/lib/domain/learning";
 import type { ParsedDocument } from "@/lib/domain/learning-parsed-document";
 import type { LearningPdfReadiness, ParsedTextBinding } from "@/lib/domain/learning-pdf-study";
-import { learningApi, learningErrorMessage, LEARNING_INVALIDATION_CHANNEL } from "@/lib/client/learning-api";
+import { learningApi, learningErrorMessage, learningInvalidationChannel } from "@/lib/client/learning-api";
 import styles from "./learning.module.css";
 import { useLearningUnsaved } from "./use-learning-unsaved";
 
@@ -48,7 +48,7 @@ export function LearningPdfStudy({ page, material, onUpdated, onSource, disabled
   useEffect(() => {
     const invalidate = () => setEpoch(value => value + 1);
     window.addEventListener("focus", invalidate); document.addEventListener("visibilitychange", invalidate);
-    const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(LEARNING_INVALIDATION_CHANNEL);
+    const channel = learningInvalidationChannel();
     if (channel) channel.onmessage = event => { if (event.data?.pageId === page.id) invalidate(); };
     return () => { window.removeEventListener("focus", invalidate); document.removeEventListener("visibilitychange", invalidate); channel?.close(); };
   }, [page.id]);

@@ -13,9 +13,15 @@ export function NotebookOverlay({open,restoreOpen=false,title,children,footer,on
   onClose:(detail?:number)=>void; reading?:boolean; fullReading?:boolean; onReadingScroll?:(scroll:number)=>void;
   sourcePaper?:RefObject<HTMLDivElement|null>;sourceEdge?:RefObject<HTMLSpanElement|null>;
 }){
-  const region=useRef<HTMLDivElement>(null),close=useRef(onClose);
+  const overlay=useRef<HTMLDivElement>(null),region=useRef<HTMLDivElement>(null),close=useRef(onClose);
   close.current=onClose;
   const titleId=useId(),reduce=useNotebookReducedMotion();
+  // AnimatePresence keeps the last *open* subtree during its exit. Retire
+  // the whole hit and focus area at close, including the old menu buttons.
+  // A rapid reopen can reuse this same element before the animation finishes.
+  useLayoutEffect(()=>{
+    if(overlay.current)overlay.current.inert=!open;
+  },[open,reading]);
   useEffect(()=>{
     if(!open||reading)return;
     const trigger=document.activeElement instanceof HTMLElement?document.activeElement:null;
@@ -32,14 +38,17 @@ export function NotebookOverlay({open,restoreOpen=false,title,children,footer,on
       else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus({preventScroll:true});}
     };
     document.addEventListener('keydown',keydown);
-    const dialog=region.current;
+    const dialog=region.current,book=dialog?.closest('.prep-app');
     return()=>{
       document.removeEventListener('keydown',keydown);document.body.style.overflow=overflow;
-      if(trigger?.isConnected&&(document.activeElement===document.body||dialog?.contains(document.activeElement)))trigger.focus({preventScroll:true});
+      if(document.activeElement===document.body||dialog?.contains(document.activeElement)){
+        const target=trigger?.isConnected&&!trigger.matches(':disabled')?trigger:book?.querySelector<HTMLElement>('.prep-toolbar [role="heading"]');
+        target?.focus({preventScroll:true});
+      }
     };
   },[open,reading]);
   if(open&&reading)return <NotebookSourceDialog titleId={titleId} title={title} onClose={onClose} paper={sourcePaper} edge={sourceEdge} fullReading={fullReading} onReadingScroll={onReadingScroll} footer={footer}>{children}</NotebookSourceDialog>;
-  return <AnimatePresence>{open&&<motion.div className="prep-overlay" data-reading={reading} initial={restoreOpen?false:{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} transition={{duration:reduce?0:.14}} onMouseDown={e=>{if(e.target===e.currentTarget)close.current();}}>
+  return <AnimatePresence>{open&&<motion.div ref={overlay} className="prep-overlay" data-reading={reading} initial={restoreOpen?false:{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} transition={{duration:reduce?0:.14}} onMouseDown={e=>{if(e.target===e.currentTarget)close.current();}}>
     <motion.div className="prep-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={region} initial={restoreOpen?false:{y:reduce?0:8}} animate={{y:0}} exit={{y:reduce?0:4}} transition={{duration:reduce?0:.18,ease:[.22,1,.36,1]}}>
       <header className="prep-dialog-header"><h2 id={titleId}>{title}</h2><button type="button" aria-label="关闭" onClick={()=>close.current()}>×</button></header>
       <div className="prep-dialog-content" onScroll={e=>onReadingScroll?.(e.currentTarget.scrollTop)}>{children}</div>
@@ -72,23 +81,30 @@ function NotebookSourceDialog({titleId,title,onClose,paper,edge,fullReading,onRe
 }
 
 /** Animate only this area's actual height; never scale paper, text, or borders. */
-export function NoteContent({children,duration}:{children:ReactNode,duration:number}){
+export function NoteContent({children,duration,fixed}:{children:ReactNode,duration:number,fixed?:boolean}){
+  if (fixed) return <div className="prep-note-content"><div>{children}</div></div>;
+  return <MeasuredContent duration={duration}>{children}</MeasuredContent>;
+}
+
+function MeasuredContent({children,duration}:{children:ReactNode,duration:number}){
   const inner=useRef<HTMLDivElement>(null);
   const [height,setHeight]=useState<number>();
   useLayoutEffect(()=>{
     const el=inner.current;if(!el)return;
-    const measure=()=>setHeight(el.getBoundingClientRect().height);
+    // A hidden mobile leaf has no layout. A measured zero would clamp
+    // the remembered scroll offset before the paper becomes visible again.
+    const measure=()=>{if(el.getClientRects().length)setHeight(el.getBoundingClientRect().height);};
     measure();const observer=new ResizeObserver(measure);observer.observe(el);return()=>observer.disconnect();
   },[]);
   return <motion.div className="prep-note-content" initial={false} animate={{height:height??'auto'}} transition={{duration,ease:[.22,1,.36,1]}}><div ref={inner}>{children}</div></motion.div>;
 }
 
-export function GrowingEditor({id,value,field,onChange,onSelect,onActions}:{id:string,value:string,field:RefObject<HTMLTextAreaElement|null>,onChange:(value:string)=>void,onSelect:(selection:[number,number])=>void,onActions?:()=>void}){
+export function GrowingEditor({id,value,field,onChange,onSelect,onActions,readOnly}:{id:string,value:string,readOnly?:boolean,field:RefObject<HTMLTextAreaElement|null>,onChange:(value:string)=>void,onSelect:(selection:[number,number])=>void,onActions?:()=>void}){
   useLayoutEffect(()=>{
     const el=field.current;if(!el)return;
     const resize=()=>{const prior=el.style.height;el.style.height='0px';const h=el.scrollHeight;el.style.height=h?`${h}px`:prior;};
     resize();let width=el.clientWidth;
     const observer=new ResizeObserver(()=>{if(width!==el.clientWidth){width=el.clientWidth;resize();}});observer.observe(el);return()=>observer.disconnect();
   },[value,field]);
-  return <div className="prep-edit"><label htmlFor={id}>修改这条准备</label>{onActions&&<button type="button" className="prep-text-button" onClick={onActions}>前往保存与取消</button>}<textarea id={id} ref={field} rows={1} maxLength={500} value={value} onChange={e=>onChange(e.target.value)} onSelect={e=>onSelect([e.currentTarget.selectionStart,e.currentTarget.selectionEnd])}/></div>;
+  return <div className="prep-edit"><label htmlFor={id}>修改这条准备</label>{onActions&&<button type="button" className="prep-text-button" onClick={onActions}>前往保存与取消</button>}<textarea id={id} ref={field} readOnly={readOnly} rows={1} maxLength={500} value={value} onChange={e=>onChange(e.target.value)} onSelect={e=>onSelect([e.currentTarget.selectionStart,e.currentTarget.selectionEnd])}/></div>;
 }

@@ -46,11 +46,25 @@ export interface PreviewOperation {
   request?: PreviewSendInput;
   generation?: string;
   waitCancelled?: boolean;
+  rejected?: boolean;
   reconciled?: boolean;
   attempts: number;
   message?: string;
 }
-export interface PreviewDraft {
+interface LocalComposerIdentity {
+  /** Local only. Distinguish independent writers even when they type the same text. */
+  inputRevision?: string;
+  continuationOf?: string;
+}
+
+export interface PreviewDraft extends LocalComposerIdentity {
+  /** Text only, never a retryable HTTP request. */
+  unsent?: (LocalComposerIdentity & { input: string; feedback: boolean; inputSelection?: [number, number]; scope?: string[]; allowRetained?: boolean; displaced?: boolean })[];
+  separateNew?: boolean;
+  /** Local composer of this discussion. Never an operation or server ID. */
+  boundComposer?: string;
+  editRevision?: string;
+  savedEdits?: { editRevision?: string; editingId: string; editText: string; editSelection?: [number,number]; version: number }[];
   input?: string;
   inputSelection?: [number, number];
   feedback?: boolean;
@@ -90,6 +104,7 @@ export interface PreviewSnapshot {
   sourceRefresh?: "reading" | "error";
   sourceRefreshError?: string;
   error: string | null;
+  storageError?: boolean;
   loggedOut: boolean;
   failuresConsumed: string[];
   materialsStatus?: "loading" | "ready" | "empty" | "unmapped" | "error";
@@ -141,7 +156,9 @@ export interface PreviewAdapter {
   loadRecord?(source: PreparationSource): Promise<PreviewRecord | null>;
   /** Explicitly resume an unsaved edit after reviewing the fresh server text. */
   resumeEditingAfterReview?(discussionId: string, itemId: string): Promise<PreparationView>;
-  send(input: PreviewSendInput): Promise<PreparationView>;
+  restoreLocalEdit?(discussionId: string, index: number): boolean;
+  reviewEdit?(discussionId: string, itemId: string): Promise<PreparationView>;
+  send(input: PreviewSendInput, draft?: PreviewDraft): Promise<PreparationView>;
   mutate(id: string, input: PreviewMutation): Promise<PreparationView>;
   reconcile(operationKey: string): Promise<PreparationView | null>;
   retryOperation(operationKey: string, failedTurn?: { retryMessageId: string; expectedVersion: number }): Promise<PreparationView>;

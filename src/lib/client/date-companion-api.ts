@@ -1,5 +1,5 @@
 import { createSessionLogout } from "./session-logout";
-import { announceLogin } from "./session-change";
+import { announceLogin, sessionFetch } from "./session-change";
 import { z } from "zod";
 
 import { parseQaBrowserNdjsonStream } from "@/lib/client/qa-ndjson-stream";
@@ -607,7 +607,7 @@ async function parseJsonResponse<Schema extends z.ZodTypeAny>(
 
 export function createDateCompanionApi(fetcher: typeof fetch = fetch): DateCompanionApi {
   const sameOrigin = (input: RequestInfo | URL, init?: RequestInit) =>
-    fetcher(input, { ...init, credentials: "same-origin" });
+    sessionFetch(input, { ...init, credentials: "same-origin" }, fetcher);
 
   const session = createSessionLogout(sameOrigin);
   return {
@@ -1161,7 +1161,10 @@ export function createDateCompanionApi(fetcher: typeof fetch = fetch): DateCompa
         });
       }
 
-      for await (const event of parseQaBrowserNdjsonStream(response.body)) {
+      for await (const event of parseQaBrowserNdjsonStream(response.body, { keepParagraphs: true })) {
+        if (event.type === "final" && event.answer.question.trim() !== input.question.trim()) {
+          throw new Error("Current interaction QA receipt does not match this question");
+        }
         yield event;
       }
     },
@@ -1236,7 +1239,10 @@ export function createDateCompanionApi(fetcher: typeof fetch = fetch): DateCompa
         });
       }
 
-      for await (const event of parseQaBrowserNdjsonStream(response.body)) {
+      for await (const event of parseQaBrowserNdjsonStream(response.body, { keepParagraphs: true })) {
+        if (event.type === "final" && event.answer.question.trim() !== input.question.trim()) {
+          throw new Error("Person QA receipt does not match this question");
+        }
         yield event;
       }
     }

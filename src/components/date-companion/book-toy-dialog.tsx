@@ -12,10 +12,11 @@ const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").ma
 
 export function BookToyDialog({ busy, scope, trigger, triggerClassName, renderToy }: {
   busy: boolean; scope?: string; trigger: ReactNode; triggerClassName: string;
-  renderToy: (close: () => void) => ReactNode;
+  renderToy: (close: () => void, closeTo: (target: HTMLElement | null) => void) => ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null), paper = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLSpanElement>(null), invoker = useRef<HTMLButtonElement>(null);
+  const returnTarget = useRef<HTMLElement | null>(null);
   const release = useRef<(() => void) | null>(null);
   const clips = useRef<Animation[]>([]), frame = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -58,6 +59,7 @@ export function BookToyDialog({ busy, scope, trigger, triggerClassName, renderTo
   const open = (detail: number) => {
     const host = dialog.current;
     if (!host || (host.open && !closing.current)) return;
+    returnTarget.current = null;
     const wasClosing = closing.current;
     const from = wasClosing && paper.current ? getComputedStyle(paper.current) : null;
     const start = from ? { transform: from.transform, opacity: from.opacity } : { transform: "translateY(24px)", opacity: 1 };
@@ -97,7 +99,10 @@ export function BookToyDialog({ busy, scope, trigger, triggerClassName, renderTo
       onClose={() => {
         if (dialog.current?.open) return; // An older queued close cannot cancel a newer open.
         cancel(); closing.current = false; release.current?.(); release.current = null;
-        invoker.current?.focus({ preventScroll: true });
+        const target = returnTarget.current;
+        returnTarget.current = null;
+        if (target?.isConnected && !target.closest("[inert]")) target.focus();
+        else invoker.current?.focus({ preventScroll: true });
       }}
       onCancel={() => { cancel(); closing.current = false; }}>
       <span ref={back} className={styles.back} data-toy-paper="back" aria-hidden="true" />
@@ -112,7 +117,10 @@ export function BookToyDialog({ busy, scope, trigger, triggerClassName, renderTo
           onClick={event => dismiss(event.detail)}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.45"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
         <div className={styles.scroll} data-toy-scroll="">
           {/* Receipt recovery starts when Home mounts, even with this dialog closed. */}
-          {renderToy(() => dismiss(lastPointer.current ? 1 : 0))}
+          {renderToy(() => dismiss(lastPointer.current ? 1 : 0), target => {
+            returnTarget.current = target;
+            dismiss(lastPointer.current ? 1 : 0);
+          })}
         </div>
       </div>
     </dialog>

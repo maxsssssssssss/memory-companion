@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 
-import { clearFormalNotebookDraftsForAccount } from "@/lib/client/date-companion-notebook-storage";
+import { revokeQaDrafts } from "../date-companion/companion-qa-drafts";
 import { LogoutFailure } from "@/lib/client/session-logout";
 import { acknowledgeLocalLogout, announceSessionChange, loginFence, sessionGeneration, recheckThisDocument } from "@/lib/client/session-change";
 import { ProductAccountPopover } from "./product-account-popover";
@@ -37,7 +37,7 @@ export function ProductAccountMenu({
       await onLogout();
       if (generation !== sessionGeneration()) return;
       if (login !== loginFence()) throw new LogoutFailure("replaced");
-      clearFormalNotebookDraftsForAccount(accountId);
+      revokeQaDrafts(accountId);
       acknowledgeLocalLogout();
       // The original shell may have unmounted before its redirect ran.
       if (window.location.pathname !== origin) recheckThisDocument();

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { DayPayload } from "@/lib/domain/day-payload";
 import type { SourceRefVM } from "@/lib/domain/date-companion";
 import type { QuestionAnswer, TranscriptSegment } from "@/lib/domain/types";
@@ -55,48 +55,101 @@ function sourceMetadata(source: SourceRefVM | undefined, kind: PaperEvidence["ki
     source.timeKnown === true ? recordingTime(source.startSeconds) : undefined].filter(Boolean).join(" · ");
 }
 
-export function QaPaperCitations({ answer, sources, sourceSpeakerLabel, expanded, onExpand, onOpen, animateEdge }: {
-  answer: QuestionAnswer; sources: readonly SourceRefVM[]; expanded: boolean;
+// A citation number is only a display order. Re-resolve the binding after
+// a catalog refresh instead of opening whichever row now occupies that slot.
+export function citationKey(citation: PaperCitation) {
+  return JSON.stringify([citation.id, citation.sourceSegmentIds]);
+}
+export function sourceKey(source: SourceRefVM) {
+  return JSON.stringify([source.uploadId, source.id, source.segmentIds]);
+}
+
+function referenceDate(date?: string) {
+  if (!date) return undefined;
+  return (date.startsWith(new Date().getFullYear() + "-") ? date.slice(5) : date).replaceAll("-", ".");
+}
+function inQuotes(value: string) {
+  return /^(?:“[\s\S]*”|「[\s\S]*」|"[\s\S]*")$/u.test(value) ? value : "“" + value + "”";
+}
+
+export function QaPaperCitations({ answer, sources, sourceSpeakerLabel, expanded, onExpand, onOpen, dense }: {
+  answer: QuestionAnswer; sources: readonly SourceRefVM[]; expanded: boolean; dense: boolean;
   sourceSpeakerLabel: QaSourceSpeakerLabel;
-  onExpand: () => void; onOpen: (index: number, button: HTMLButtonElement, keyboard: boolean) => void;
-  animateEdge: (el: Element | null, part: "edge", keyboard: boolean) => void;
+  onExpand: () => void; onOpen: (key: string, button: HTMLButtonElement, keyboard: boolean) => void;
 }) {
-  const edge = useRef<HTMLSpanElement>(null);
-  const intent = useRef(false);
-  useLayoutEffect(() => {
-    if (expanded && intent.current) animateEdge(edge.current, "edge", false);
-    intent.current = false;
-  }, [expanded, animateEdge]);
+  const moreId = useId();
   const citations = answer.citations ?? [];
+  const many = citations.length > 1;
+  const numbered = dense && many;
+  const [revealed, setRevealed] = useState(false);
+  const more = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (expanded || !revealed) return;
+    const transitions = more.current?.getAnimations?.() ?? [];
+    if (!transitions.length) { setRevealed(false); return; }
+    let active = true;
+    void Promise.allSettled(transitions.map(item => item.finished)).then(() => {
+      if (active) setRevealed(false);
+    });
+    return () => { active = false; };
+  }, [expanded, revealed]);
   if (!citations.length) return null;
+  const disclosure = many && <button type="button" className="qa-disclosure" aria-controls={moreId} aria-expanded={expanded}
+    aria-label={expanded ? "收起更多依据" : `展开其余 ${citations.length - 1} 条依据`}
+    onClick={() => { setRevealed(true); onExpand(); }}>
+    {numbered ? citations.length + " 条依据" : expanded ? "收起依据" : "展开依据"}
+    <span aria-hidden="true" className="qa-chevron"/>
+  </button>;
   const item = (citation: PaperCitation, index: number) => {
     const evidence = resolveQaPaperCitation(citation, sources);
-    const isQuote = evidence.kind === "quote" || evidence.kind === "self-report";
-    const text = Array.from(evidence.text);
-    const snippet = text.length > 55 ? text.slice(0, 54).join("") + "…" : evidence.text;
-    return <div key={citation.id + "/" + index} className="qa-evidence-item">
-      {evidence.kind === "unavailable" ? <p>这条依据已无法核验。</p> : <>
-        {isQuote ? <blockquote>“{snippet}”</blockquote> : <p>{snippet}</p>}
-        <div className="qa-evidence-meta"><span>{[evidence.kind !== "quote" ? evidenceNames[evidence.kind] : undefined,
-          sourceMetadata(evidence.sources.length === 1 ? evidence.sources[0] : undefined, evidence.kind, sourceSpeakerLabel)].filter(Boolean).join(" · ")}</span>
-          <button type="button" className="qa-link" onClick={e => onOpen(index, e.currentTarget, e.detail === 0)}>{evidence.kind === "quote" ? "查看原话" : "查看依据"} →</button></div>
-      </>}
+    const key = citationKey(citation);
+    if (evidence.kind === "unavailable") return <div key={key} className="qa-source-unavailable">
+      这条依据已无法核验。{index === 0 && !numbered && disclosure}
+    </div>;
+    const literal = evidence.kind === "quote";
+    const source = evidence.sources.length === 1 ? evidence.sources[0] : undefined;
+    const date = referenceDate(source?.recordingDate);
+    const person = literal && source ? sourceSpeakerLabel(source) || "说话人待核对" : evidenceNames[evidence.kind];
+    const at = source?.timeKnown ? recordingTime(source.startSeconds)?.replace(/^(\d):/u, "0$1:") : undefined;
+    const quote = literal || evidence.kind === "self-report";
+    const line = inQuotes(evidence.text);
+    const id = moreId + "-" + index;
+    const under = Array.from(person).length > 5 || Boolean(date && date.length > 5);
+    return <div key={key} className="qa-evidence-item" data-under={under || undefined}
+      data-short={line.length <= 46 || undefined}>
+      {numbered && <i aria-hidden="true">{String(index + 1).padStart(2, "0")}</i>}
+      {quote ? <blockquote id={id}>{!numbered && line.startsWith("“")
+        ? <><span aria-hidden="true" className="qa-initial">“</span>{line.slice(1)}</> : line}</blockquote> : <p id={id}>{evidence.text}</p>}
+      <span className="qa-trail">
+        {index === 0 && !numbered && disclosure}
+        <span className="qa-evidence-meta" id={id + "-meta"}>
+          {date && <time>{date}</time>}<span>{person}</span>{at && <time>{at}</time>}
+        </span>
+      </span>
+      <button type="button" className="qa-cite" aria-describedby={id + " " + id + "-meta"}
+        aria-label={(literal ? "查看原话" : "查看依据") + "，第 " + (index + 1) + " 条"}
+        onClick={e => onOpen(key, e.currentTarget, e.detail === 0)}>
+        <svg aria-hidden="true" width="23" height="18" viewBox="0 0 24 18">
+          <path d="M1 9H22M15 2L22 9L15 16" stroke="currentColor" fill="none" strokeWidth="1.6"/>
+        </svg>
+      </button>
     </div>;
   };
-  return <section className="qa-evidence" aria-label="回答依据">
-    <div className="qa-evidence-head">{citations.length} 条依据</div>
-    {expanded && <span className="qa-paper-edge" aria-hidden="true" ref={edge}/>}
+  return <section className="qa-evidence" aria-label="回答依据" data-numbered={numbered} data-single={!many}>
+    {!numbered && <span className="qa-sr">{citations.length} 条依据</span>}
+    {numbered && disclosure}
     {item(citations[0], 0)}
-    {citations.length > 1 && <button type="button" className="qa-link" aria-expanded={expanded} onClick={e => { intent.current = e.detail > 0; onExpand(); }}>
-      {expanded ? "收起更多依据" : `展开其余 ${citations.length - 1} 条依据`}</button>}
-    {expanded && citations.slice(1).map((citation, index) => item(citation, index + 1))}
+    {many && <div className="qa-more" id={moreId} ref={more} data-open={expanded} inert={!expanded} aria-hidden={!expanded}>
+      <div>{(expanded || revealed) && citations.slice(1).map((citation, i) => item(citation, i + 1))}</div>
+    </div>}
   </section>;
 }
 
 export function verifiedDay(source: SourceRefVM, read: (uploadId: string) => DayPayload | null) {
   if (!source.canOpenTranscript || source.sourceOrigin === "user_reflection" || source.segmentIds.length !== 1) return null;
   const day = read(source.uploadId);
-  if (day?.upload.id !== source.uploadId) return null;
+  if (day?.upload.id !== source.uploadId ||
+    (day.upload.recordingDate && source.recordingDate && day.upload.recordingDate !== source.recordingDate)) return null;
   const matches = day.segments.filter(line => line.uploadId === source.uploadId && line.id === source.segmentIds[0]);
   if (matches.length !== 1) return null;
   const segment = matches[0];
@@ -125,7 +178,7 @@ export function QaReadingPaper({ evidence, day, fullSource, sourceDay, sourceSpe
         data-target={line.id === fullSource.segmentIds[0]}>
         <small>{[lineSpeaker(line, sourceSpeakerLabel), recordingTime(line.startSeconds)].filter(Boolean).join(" · ")}</small><p>{line.text}</p></section>)}
     </> : <p>这份全文目前不可用。</p> : <>
-      {evidence.kind === "derived" ? <p>{evidence.text}</p> : <blockquote>“{evidence.text}”</blockquote>}
+      {evidence.kind === "derived" ? <p>{evidence.text}</p> : <blockquote>{inQuotes(evidence.text)}</blockquote>}
       {evidence.sources.map((source, index) => <div className="qa-source-entry" key={source.uploadId + "/" + source.id}>
         {evidence.kind === "derived" && <blockquote>{source.quote}</blockquote>}
         <p className="qa-reading-kicker">{sourceMetadata(source, evidence.kind, sourceSpeakerLabel)}</p>

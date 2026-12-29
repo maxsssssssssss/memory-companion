@@ -116,7 +116,7 @@ test('A old entries, saved P1 JSON, linked source and editable choice reopen tog
   const baseline=unrelatedWrites(account);
   expect(baseline.promises).toBe(1);
   await page.reload();
-  await page.getByRole('link',{name:/回看准备卡/}).click();
+  await page.getByRole('link',{name:/见面前看一眼/}).click();
   await expect(page.getByRole('region',{name:'见面前准备卡'})).toBeVisible();
   await page.locator('summary').filter({hasText:'你答应过'}).click();
   // The legacy card only projects long-term eligible sources, even though the

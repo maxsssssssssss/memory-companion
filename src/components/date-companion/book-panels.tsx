@@ -9,6 +9,7 @@ import type { DateCompanionProactiveValuePresentation } from "@/lib/client/date-
 import type { DateCompanionMemorySubject, InteractionVM, RecapItemVM, SourceRefVM, TranscriptLineVM } from "@/lib/domain/date-companion";
 
 import { CompanionTranscript, formatTimestamp, type TranscriptChapterPresentation } from "./companion-transcript";
+import { indexLines, resolveNote } from "./recap-index";
 import styles from "./book-panels.module.css";
 import { containBookModalScroll } from "./book-modal-scroll";
 import { sourcePaperEntry, useSourcePaperMotion, type SourcePaperEntry } from "./source-paper-motion";
@@ -17,6 +18,8 @@ import { PaperChoiceInk, usePaperChoiceMotion } from "./paper-state-motion";
 
 type ReturnPoint = { element: HTMLElement; x: number; y: number; selection?: [number, number, "forward" | "backward" | "none"]; innerScroll?: number };
 type PanelContext = {
+  initialTarget?:string;
+  unavailable?:boolean;
   meetingTitle: string;
   lines: readonly TranscriptLineVM[];
   full: boolean;
@@ -210,6 +213,10 @@ export function BookPanelsProvider({interaction, meetingTitle=interaction?.title
     const available = full ? interaction!.transcript : savedLines(sources,uploadId);
     return available.filter(line=>line.uploadId===uploadId).map(line=>({...line,speakerLabel:speakerLabel(line.speakerId, line.id, line)}));
   },[full,interaction?.transcript,sources,speakerLabel,uploadId]);
+  const lineIndex=useMemo(()=>indexLines(lines),[lines]);
+  const initialTarget=initialSegmentId && lineIndex.get(initialSegmentId)
+    && sources.filter(s=>s.segmentIds.includes(initialSegmentId) && s.presentation==="direct_quote")
+      .every(s=>resolveNote(s,lineIndex).links.includes(initialSegmentId)) ? initialSegmentId : undefined;
   const [reader,setReader] = useState<{id?:string; initial?:boolean;entry?:SourcePaperEntry}|null>(null);
   const lastLink = useRef<string|null>(null);
   const mark = useRef<ReturnPoint | null>(null);
@@ -226,12 +233,16 @@ export function BookPanelsProvider({interaction, meetingTitle=interaction?.title
     return ()=>{for (const name of ["focusin","input","keyup","pointerup"]) document.removeEventListener(name,track,true);};
   },[]);
   useEffect(()=>{
-    if (!initialSegmentId || lastLink.current===initialSegmentId || !lines.some(line=>line.id===initialSegmentId)) return;
+    if (!initialSegmentId) {lastLink.current=null;return;}
+    if (lastLink.current===initialSegmentId) return;
+    if (!initialTarget) {setReader(null);return;}
     lastLink.current=initialSegmentId;
-    setReader({id:initialSegmentId,initial:true});
-  },[initialSegmentId,lines]);
+    mark.current=null;
+    urlBeforeRead.current="";
+    setReader({id:initialTarget,initial:true});
+  },[initialSegmentId,initialTarget]);
   function open(id?:string,trigger?:HTMLElement,editor?:HTMLTextAreaElement|null,detail=0) {
-    if (!lines.length || (id && !lines.some(line=>line.id===id))) return;
+    if (!lines.length || (id && !lineIndex.get(id))) return;
     const origin = editor || trigger || (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
     if (origin) mark.current = remember(origin, origin === editorPosition.current?.field ? editorPosition.current : undefined);
     const url = new URL(location.href);
@@ -260,11 +271,15 @@ export function BookPanelsProvider({interaction, meetingTitle=interaction?.title
     setReader(null);
     requestAnimationFrame(()=>{
       if (mark.current) restore(mark.current);
-      else document.querySelector<HTMLButtonElement>("[data-book-transcript-entry]")?.focus({preventScroll:true});
+      else {
+        const point=Array.from(document.querySelectorAll<HTMLButtonElement>("[data-book-item] [data-source-segment]"))
+          .find(button=>button.dataset.sourceSegment===reader?.id);
+        (point ?? document.querySelector<HTMLElement>("[data-book-recap] aside summary"))?.focus({preventScroll:true});
+      }
     });
   }
-  return <BookContext.Provider value={{lines,full,speakerLabel,open,meetingTitle}}>{children}
-    {reader && <PaperDialog variant="transcript" label={full?"完整文字稿":"已保存的来源片段"} onDismiss={close} entry={reader.entry}>{dismiss=><>
+  return <BookContext.Provider value={{lines,full,speakerLabel,open,meetingTitle,initialTarget,unavailable:!!initialSegmentId && !initialTarget}}>{children}
+    {reader && (!reader.initial || !!initialTarget) && (!reader.id || !!lineIndex.get(reader.id)) && <PaperDialog variant="transcript" label={full?"完整文字稿":"已保存的来源片段"} onDismiss={close} entry={reader.entry}>{dismiss=><>
       <header className={styles.readerHead}><button type="button" onClick={e=>dismiss(e.detail)} className={styles.returnButton}>← 返回刚才的位置</button></header>
       <CompanionTranscript scope={full ? "full" : "saved"} lines={lines} chapters={full?chapters:[]} highlightedSegmentId={reader.id} readerTitle={full?"完整文字稿":"已保存的来源片段"}/>
     </>}</PaperDialog>}
@@ -345,7 +360,7 @@ export function BookObservation({presentation}:{presentation:DateCompanionProact
 
 const subjects:ReadonlyArray<[DateCompanionMemorySubject,string]>=[["self","我"],["companion","Ta"],["both","我们"],["unknown","暂不确定"]];
 
-function MemorySubjectTabs({subject,counts,groupId,onChange}:{subject:DateCompanionMemorySubject;counts:Record<DateCompanionMemorySubject,number>;groupId:string;onChange:(subject:DateCompanionMemorySubject)=>void}) {
+function MemorySubjectTabs({subject,counts,groupId,onChange,skipEmpty}:{skipEmpty:boolean;subject:DateCompanionMemorySubject;counts:Record<DateCompanionMemorySubject,number>;groupId:string;onChange:(subject:DateCompanionMemorySubject)=>void}) {
   const tabs=useRef<HTMLDivElement>(null);
   const choice=usePaperChoiceMotion({container:tabs,value:subject,scope:groupId});
   const placed=useRef(false);
@@ -368,22 +383,28 @@ function MemorySubjectTabs({subject,counts,groupId,onChange}:{subject:DateCompan
     const frame=requestAnimationFrame(placeAfterOpening);
     return()=>cancelAnimationFrame(frame);
   },[placeAfterOpening]);
+  const available=subjects.filter(([key])=>!skipEmpty || counts[key]>0);
   return <div ref={tabs} className={styles.tabs} role="tablist" aria-label="内容归属" onPointerDownCapture={placeAfterOpening}>
-    {subjects.map(([key,label],i)=><button key={key} id={groupId+key} type="button" role="tab" tabIndex={subject===key?0:-1}
+    {subjects.map(([key,label])=><button key={key} disabled={skipEmpty && !counts[key]} id={groupId+key} type="button" role="tab" tabIndex={subject===key?0:-1}
       data-paper-choice-value={key} aria-selected={subject===key} aria-controls={groupId+"page"}
       onClick={event=>{if(choice.choose(key,event.detail))onChange(key);}}
       onKeyDown={event=>{
-        const next=event.key==="ArrowRight"?(i+1)%4:event.key==="ArrowLeft"?(i+3)%4:event.key==="Home"?0:event.key==="End"?3:-1;
+        const i=available.findIndex(([value])=>value===key), n=available.length;
+        if(i<0)return;
+        const next=event.key==="ArrowRight"?(i+1)%n:event.key==="ArrowLeft"?(i+n-1)%n:
+          event.key==="Home"?0:event.key==="End"?n-1:-1;
         if(next<0)return;
-        event.preventDefault();const [key]=subjects[next];
-        if(choice.choose(key,0))onChange(key);
-        document.getElementById(groupId+key)?.focus();
+        event.preventDefault();
+        const [target]=available[next];
+        if(choice.choose(target,0))onChange(target);
+        document.getElementById(groupId+target)?.focus();
       }}>{label}<small>{counts[key]}</small></button>)}
     <PaperChoiceInk inkRef={choice.ink}/>
   </div>;
 }
 
-export function BookMemory({meetingTitle,items,suggestedSubjects,status,statusLabel,controls,itemTitle,onDismiss}:{
+export function BookMemory({meetingTitle,items,suggestedSubjects,status,statusLabel,controls,itemTitle,onDismiss,restoreVisit,onViewed,batchKey}:{
+  restoreVisit?:boolean; onViewed?:(key:string)=>void; batchKey?:string;
   meetingTitle:string; items:readonly RecapItemVM[]; suggestedSubjects:ReadonlyMap<string,DateCompanionMemorySubject>;
   status:string;statusLabel:string;controls:ReactNode;itemTitle?:(item:RecapItemVM)=>string;onDismiss?:()=>void;
 }) {
@@ -397,7 +418,7 @@ export function BookMemory({meetingTitle,items,suggestedSubjects,status,statusLa
   const groupId=useId();
   const dir=useRef<HTMLElement>(null);
   const completed=status==="completed";
-  const owner=(source:SourceRefVM)=>source.memorySubject ?? (!completed?suggestedSubjects.get(source.id):undefined) ?? "unknown";
+  const owner=(source:SourceRefVM)=>(!completed?suggestedSubjects.get(source.id):undefined) ?? source.memorySubject ?? "unknown";
   const title=(item:RecapItemVM)=>itemTitle?.(item)||item.displayedText||item.title;
   // The server can maintain separate evidence snapshots for the same recorded
   // passage cited by two recap items. Its retained-subject catalog is keyed by
@@ -407,21 +428,44 @@ export function BookMemory({meetingTitle,items,suggestedSubjects,status,statusLa
       .map(id=>[JSON.stringify([source.uploadId,id]),source] as const))));
   const counts={self:0,companion:0,both:0,unknown:0};
   for (const source of unique.values()) counts[owner(source)]++;
-  const entries=items.filter(item=>item.sources.some(source=>owner(source)===subject));
+  const opener=useRef<HTMLButtonElement>(null);
+  const returned=useRef(false);
+  const first=subjects.find(([key])=>counts[key]>0)?.[0]??"self";
+  const active=batchKey && !counts[subject] ? first : subject;
+  useLayoutEffect(()=>{
+    if (!restoreVisit || returned.current || !opener.current) return;
+    returned.current=true;
+    const menu=opener.current.closest("details");
+    if (menu) menu.open=true;
+    mark.current=remember(opener.current);
+    setSubject(first);
+    setOpen(true);
+  },[restoreVisit,first]);
+  useLayoutEffect(()=>{
+    if (!open || !batchKey) return;
+    if (active!==subject) {
+      setSubject(active);
+      setSelected(null);
+      const tab=document.getElementById(groupId+active);
+      tab?.focus({preventScroll:true});
+      tab?.scrollIntoView?.({block:"nearest"});
+    }
+    onViewed?.(batchKey);
+  },[open,batchKey,subject,active,onViewed,groupId]);
+  const entries=items.filter(item=>item.sources.some(source=>owner(source)===active));
   const picked=entries.find(item=>item.id===selected)??entries[0];
   const dismiss=()=>{
     const owner=operation.current,point=mark.current;
     setOpen(false);
     returnFrame.current=requestAnimationFrame(()=>{if(owner===operation.current)restore(point);});
   };
-  const result=completed && unique.size>0?`已整理 ${unique.size-counts.unknown} 条来源${counts.unknown ? `，另有 ${counts.unknown} 条归属待确认，仍留在本次复盘。`:"。"}`:statusLabel;
+  const result=completed && unique.size>0?`已完成整理。可核对 ${unique.size} 段来源，其中 ${counts.unknown} 段未标明人物归属。`:statusLabel;
   return <>
     <section className={styles.memoryEntry}>
       <div><h2>长期记忆</h2><p>{statusLabel}</p></div>
-      <button type="button" className={styles.textButton} aria-haspopup="dialog" onClick={event=>{
+      <button type="button" ref={opener} className={styles.textButton} aria-haspopup="dialog" onClick={event=>{
         operation.current++;cancelAnimationFrame(returnFrame.current);
         mark.current=remember(event.currentTarget);
-        const first=subjects.find(([key])=>counts[key]>0)?.[0]??"self";
         if(!counts[subject])setSubject(first);
         setEntry(sourcePaperEntry(event.currentTarget,event.detail));
         setOpen(true);
@@ -431,19 +475,32 @@ export function BookMemory({meetingTitle,items,suggestedSubjects,status,statusLa
       <div className={styles.bookPaper}>
         <button className={styles.returnButton} type="button" data-book-appendix-return onClick={event=>close(event.detail)}>← 返回复盘</button>
         <header className={styles.bookHead}><p>{meetingTitle}</p><h2>长期记忆</h2><div aria-live="polite">{result}</div></header>
-        <MemorySubjectTabs subject={subject} counts={counts} groupId={groupId} onChange={key=>{setSubject(key);setSelected(null);}}/>
-        <div id={groupId+"page"} role="tabpanel" aria-labelledby={groupId+subject} className={styles.spread}>
+        <MemorySubjectTabs subject={active} counts={counts} skipEmpty={!!batchKey && unique.size>0} groupId={groupId}
+          onChange={key=>{setSubject(key);setSelected(null);}}/>
+        <div id={groupId+"page"} role="tabpanel" aria-labelledby={groupId+active} className={styles.spread}>
           {picked ? <>
             <nav className={styles.directory} aria-label="本页目录" ref={dir}>{entries.map(item=><button key={item.id} type="button" aria-current={picked.id===item.id?"true":undefined}
               onClick={()=>{setSelected(item.id);if(matchMedia("(max-width: 640px)").matches)requestAnimationFrame(()=>document.getElementById(groupId+"reading")?.scrollIntoView({block:"start"}));}}>
               {title(item)}
             </button>)}</nav>
             <article className={styles.reading} id={groupId+"reading"}>
-              {picked.sources.filter(source=>owner(source)===subject).map(source=><BookSource key={source.id} source={source}/>)}
+              {picked.sources.filter(source=>owner(source)===active).map(source=><BookSource key={source.id} source={source}/>)}
               {entries.length>1 && <button className={styles.mobileReturn} type="button" onClick={()=>{const entry=dir.current?.querySelector<HTMLButtonElement>('[aria-current="true"]');entry?.focus();entry?.scrollIntoView({block:"center"});}}>返回目录</button>}
             </article></>:<p className={styles.empty}>这一页还没有来源。</p>}
         </div>
-        <div className={styles.memoryControls}>{controls}</div>
+        <div className={styles.memoryControls}>
+          {batchKey && <nav className={styles.reviewLinks} aria-label="逐组查看原话">
+            {subjects.map(([key,label])=><button type="button" key={key} disabled={!counts[key]}
+              onClick={()=>{
+                setSubject(key);
+                setSelected(null);
+                const tab=document.getElementById(groupId+key);
+                tab?.focus({preventScroll:true});
+                tab?.scrollIntoView?.({block:"start"});
+              }}>{label} {counts[key]}</button>)}
+          </nav>}
+          {controls}
+        </div>
       </div>}
     </PaperDialog>}
   </>;

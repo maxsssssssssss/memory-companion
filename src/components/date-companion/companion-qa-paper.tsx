@@ -27,7 +27,7 @@ export type QaPaperProps = {
   openFromLink?: boolean;
   answers: QuestionAnswer[];
   withheldCount?: number;
-  qaState: QaState;
+  qaState: QaState & { historyUnavailable?: boolean };
   suggestedQuestions: readonly string[];
   sources: readonly SourceRefVM[];
   recordingId?: string;
@@ -39,6 +39,34 @@ export type QaPaperProps = {
   onCancel: () => void;
   onAsk: (question: string) => Promise<QuestionAnswer | null>;
 };
+
+function finishMotion(dialog: HTMLDialogElement) {
+  for (const action of dialog.getAnimations?.({ subtree: true }) ?? []) {
+    if (action.effect?.getTiming().iterations !== Infinity && action.playbackRate) action.finish();
+  }
+}
+
+function PaperHeading({ id, title }: { id: string; title: string }) {
+  const node = useRef<HTMLHeadingElement>(null);
+  const [clipped, setClipped] = useState(false);
+  const [full, setFull] = useState(false);
+  useLayoutEffect(() => {
+    const el = node.current;
+    if (!el || full || typeof ResizeObserver !== "function") return;
+    const measure = () => {
+      const text = el.firstElementChild ?? el;
+      if (text.clientWidth) setClipped(text.scrollWidth > text.clientWidth + 1);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    measure();
+    return () => observer.disconnect();
+  }, [title, full]);
+  return <h2 ref={node} id={id} title={title} data-full={full}>
+    {clipped ? <button type="button" aria-expanded={full} onBlur={() => setFull(false)}
+      onClick={() => setFull(!full)}>{title}</button> : title}
+  </h2>;
+}
 
 export function CompanionQaPaper(props: QaPaperProps) {
   const recording = props.mode === "current-interaction";
@@ -98,6 +126,47 @@ export function CompanionQaPaper(props: QaPaperProps) {
     toggle(true, true);
   }, [props.openFromLink]);
 
+  // Keep the real masthead in place (it can be off screen in a scrolled book).
+  // The native modal still covers it for hit testing and keyboard containment.
+  useLayoutEffect(() => {
+    const el = dialog.current;
+    if (!el || exited || !visited) return;
+    const mast = trigger.current?.closest<HTMLElement>("[data-companion-masthead]");
+    const viewport = window.visualViewport;
+    function measure() {
+      if (!el) return;
+      const visual = viewport && viewport.scale === 1 ? viewport : null;
+      const top = visual?.offsetTop ?? 0;
+      const height = visual?.height ?? window.innerHeight;
+      const bar = Math.max(0, (mast?.getBoundingClientRect().bottom ?? 0) - top);
+      const inset = height > 510 && bar < height / 3 ? bar : 0;
+      el.style.setProperty("--qa-top", top + "px");
+      el.style.setProperty("--qa-mast", inset + "px");
+      el.style.setProperty("--qa-view", height + "px");
+      el.style.setProperty("--qa-rail", Math.max(0, window.innerWidth - document.documentElement.clientWidth) + "px");
+    }
+    function settle() {
+      if (el) finishMotion(el);
+    }
+    measure();
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    if (mast) resize?.observe(mast);
+    const reflow = () => { settle(); measure(); };
+    window.addEventListener("resize", reflow);
+    viewport?.addEventListener("resize", measure);
+    viewport?.addEventListener("scroll", measure);
+    window.addEventListener("blur", settle);
+    document.addEventListener("visibilitychange", settle);
+    return () => {
+      resize?.disconnect();
+      window.removeEventListener("resize", reflow);
+      viewport?.removeEventListener("resize", measure);
+      viewport?.removeEventListener("scroll", measure);
+      window.removeEventListener("blur", settle);
+      document.removeEventListener("visibilitychange", settle);
+    };
+  }, [visited, exited]);
+
   useLayoutEffect(() => {
     const el = dialog.current, paper = panel.current;
     if (!el || !paper) return;
@@ -115,6 +184,7 @@ export function CompanionQaPaper(props: QaPaperProps) {
     function settle() {
       if (!media?.matches || !el) return;
       el.dataset.static = "true";
+      finishMotion(el);
       finish();
     }
     if (open) {
@@ -122,9 +192,9 @@ export function CompanionQaPaper(props: QaPaperProps) {
         el.dataset.phase = "closed";
         el.showModal();
         release.current = containBookModalScroll(el);
-        closeButton.current?.focus({ preventScroll: true });
         paper.getBoundingClientRect();
       }
+      closeButton.current?.focus({ preventScroll: true });
       el.dataset.phase = "open";
     } else if (el.open) {
       el.dataset.phase = "closed";
@@ -152,7 +222,7 @@ export function CompanionQaPaper(props: QaPaperProps) {
 
   return <>
     <button type="button" ref={trigger} className={recording ? `${styles.qaTrigger} ${bookStyles.bookTrigger}` : styles.qaTrigger}
-      aria-label={label} aria-controls={id} aria-haspopup="dialog" aria-expanded={open}
+      data-qa-trigger={props.mode} aria-label={label} aria-controls={id} aria-haspopup="dialog" aria-expanded={open}
       onClick={e => toggle(true, e.detail === 0)}>
       <span className={styles.qaTriggerMark} aria-hidden="true">?</span><span className={styles.qaTriggerLabel}>{label}</span>
     </button>
@@ -162,26 +232,39 @@ export function CompanionQaPaper(props: QaPaperProps) {
       onKeyDownCapture={e => {
         if (e.key !== "Escape" || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
         e.preventDefault(); e.stopPropagation();
+        const name = e.target instanceof Element && e.target.closest<HTMLButtonElement>(".qa-heading button[aria-expanded=true]");
+        if (name) { name.click(); return; }
         if (!e.repeat) dismiss(true);
       }}
       onPointerDown={e => { maskDown.current = e.target === e.currentTarget; }}
       onClick={e => {
         if (e.target !== e.currentTarget || !maskDown.current) return;
         maskDown.current = false;
-        if (open) toggle(false, false);
+        if (open) dismiss(false);
         else {
           const rect = trigger.current?.getBoundingClientRect();
           if (rect && e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) toggle(true, false);
         }
       }}>
       <article ref={panel} className="qa-panel">
-        <header className="qa-header">
-          <h2 id={id + "-title"}>{props.title}</h2>
-          <p id={id + "-scope"}>{recording ? "Daily Brief 根据这场录音可用的本机材料回答。" : "Daily Brief 根据当前关系中可用于问答的记录回答。"}</p>
-          <button type="button" className="qa-close" ref={closeButton} aria-label="关闭问答"
-            onClick={e => toggle(!open, e.detail === 0)}><span aria-hidden="true">×</span></button>
-        </header>
-        <QaPaperConversation key={props.scopeKey ?? "unverified"} {...props} open={open} exited={exited} back={back} />
+        <svg aria-hidden="true" className="qa-corner" viewBox="0 0 40 34">
+          <path d="M.5 33Q.6 30 5 27L35 2Q37 0 40 0C34 2 33 5 32 10L29 26Q28 32 23 32L6 31Q2 31 .5 33Z"/>
+        </svg>
+        <div className="qa-window"><div className="qa-print">
+        <QaPaperConversation key={props.scopeKey ?? "unverified"} {...props} open={open} exited={exited} back={back}
+          heading={<div className="qa-heading">
+            <PaperHeading key={props.title} id={id + "-title"} title={props.title}/>
+            <p id={id + "-scope"}>{recording ? "Daily Brief 根据这场录音可用的本机材料回答。" :
+              props.enabled ? "根据已确认的相处记录回答" : "仅限当前关系中可用的记录"}</p>
+          </div>}
+          closeControl={<button type="button" className="qa-close" ref={closeButton} aria-label="关闭问答"
+            onClick={e => toggle(!open, e.detail === 0)}>
+            <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24">
+              <path d="M3 3L21 21M3 21L21 3" fill="none" stroke="currentColor" strokeWidth="2"/>
+            </svg>
+          </button>}/>
+
+        </div></div>
       </article>
     </dialog>, document.body)}
   </>;

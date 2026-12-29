@@ -46,6 +46,26 @@ describe("entry handoff", () => {
     } finally { dispose(); }
   });
 
+  it("guards a touch begun on a flying material even after release", () => {
+    const route = document.body.appendChild(document.createElement("div"));
+    const link = route.appendChild(document.createElement("a"));
+    link.href = "#home";
+    const dispose = listenForEntryInput(route);
+    const down = (node: Element) => node.dispatchEvent(Object.assign(new Event("pointerdown", { bubbles: true }), { isPrimary: true }));
+    const click = () => link.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1, cancelable: true }));
+    try {
+      document.documentElement.dataset.authFlight = "spread";
+      down(route);
+      delete document.documentElement.dataset.authFlight;
+      expect(click()).toBe(false);
+      down(link);
+      expect(click()).toBe(true);
+    } finally {
+      delete document.documentElement.dataset.authFlight;
+      dispose();
+    }
+  });
+
   it("ends an Enter repeat at keyup without swallowing a new activation or navigation keys", () => {
     const route = document.body.appendChild(document.createElement("div"));
     const link = route.appendChild(document.createElement("a"));

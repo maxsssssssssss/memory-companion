@@ -1,3 +1,4 @@
+import { sessionFetch } from "./session-change";
 import { z } from "zod";
 
 import {
@@ -49,7 +50,7 @@ export async function requestDateCompanionSubjectSuggestions(
   draftPreview?: DcSubjectDraftPreview
 ): Promise<DcSubjectSuggestionBatch> {
   const id = DcIdSchema.parse(interactionId);
-  const response = await fetch(
+  const response = await sessionFetch(
     `/api/date-companion/interactions/${encodeURIComponent(id)}/subject-suggestions`,
     { method: "POST", signal, ...(draftPreview && {
       headers: { "Content-Type": "application/json" }, body: JSON.stringify(draftPreview)
@@ -64,7 +65,7 @@ export async function getDateCompanionSubjectSuggestionStatus(
   draftPreview?: DcSubjectDraftPreview
 ): Promise<DcSubjectSuggestionStatusResponse> {
   const id = DcIdSchema.parse(interactionId);
-  const response = await fetch(
+  const response = await sessionFetch(
     `/api/date-companion/interactions/${encodeURIComponent(id)}/subject-suggestions${draftPreview ? "?read=status" : ""}`,
     draftPreview ? {
       method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(draftPreview)
@@ -240,7 +241,7 @@ export async function confirmDateCompanionSubjectSuggestions(input: {
 }) {
   const interactionId = DcIdSchema.parse(input.interactionId);
   const confirmation = DcSubjectSuggestionConfirmationSchema.parse(input.confirmation);
-  const response = await fetch(
+  const response = await sessionFetch(
     `/api/date-companion/interactions/${encodeURIComponent(interactionId)}/memory-sync`,
     {
       method: "POST",

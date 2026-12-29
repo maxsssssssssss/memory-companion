@@ -16,7 +16,7 @@ function Home({ initiallyOpen = false, ...overrides }: Partial<Props> & { initia
     homeContent={{ status: "empty" }} relationshipName="虚构人物" onRetryRead={vi.fn()}
     {...overrides} />;
 }
-const toggle = () => screen.getByRole("button", { name: "上传这次相处的录音" });
+const toggle = () => screen.getByRole("button", { name: "上传录音" });
 const fold = () => document.querySelector<HTMLElement>("[data-upload-fold]")!;
 const click = (detail = 1) => fireEvent.click(toggle(), { detail });
 let reduced = false;
@@ -140,7 +140,9 @@ describe("BookHome upload fold", () => {
   });
   it("cleans preference listeners on leave, and a new mounted page accepts active openings", () => {
     const view = render(<StrictMode><Home /></StrictMode>);
-    expect(listeners.size).toBe(1);
+    // The empty paper also tracks its curl on viewport / motion changes.
+    // Both the upload fold and the calendar own one callback in this mock.
+    expect(listeners.size).toBe(2);
     click();
     view.unmount();
     expect(listeners.size).toBe(0);

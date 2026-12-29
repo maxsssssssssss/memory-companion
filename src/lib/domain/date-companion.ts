@@ -211,6 +211,8 @@ export type InteractionVM = {
   detailLoaded?: boolean;
   /** Final kept, evidence-backed excerpt belonging to this saved meeting. */
   savedExcerpt?: string | null;
+  /** Kept transcript evidence for this saved meeting. Never a generated summary. */
+  savedQuote?: { text: string; startSeconds?: number; role?: "self" | "companion" };
   id: string;
   uploadIds: string[];
   recordingDate: string;
@@ -325,7 +327,7 @@ export type PrepareVM = {
 
 export type DateCompanionRelationshipState =
   | { status: "idle" | "loading" }
-  | { status: "absent" }
+  | { status: "absent"; creation?: { message: string; checkRequired: boolean } }
   | { status: "creating" }
   | { status: "ready"; relationship: RelationshipVM }
   | { status: "error"; message: string };

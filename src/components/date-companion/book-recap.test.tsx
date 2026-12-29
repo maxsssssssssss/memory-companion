@@ -33,7 +33,14 @@ const role = (id?: string) => participants.find(p => p.speakerId === id)?.role;
 const now = "2026-11-13T10:00:00.000Z";
 const setting = {enabled:true,version:1,createdAt:now,updatedAt:now,enabledAt:now,disabledAt:null};
 const mapping = {id:"mapping-map",selfPersonId:"person-self",companionPersonId:"person-ta",relationshipType:"dating" as const,status:"confirmed" as const,version:4,confirmedAt:now,createdAt:now,updatedAt:now};
-const readyMemory = {status:"ready" as const,people:[],selfBinding:null,setting,mapping,review:{retention:setting,mapping,interactions:[]},
+const confirmedPeople = (now: string) => ({
+  people: [["person-self","明禾"],["person-ta","小满"],["person-other","小满"]].map(([id, displayName]) => ({
+    id, displayName, status:"confirmed" as const, explicitlyConfirmed:true as const, version:1, confirmedAt:now, createdAt:now, updatedAt:now
+  })),
+  selfBinding: {personId:"person-self", status:"active" as const, version:1, setAt:now, clearedAt:null, updatedAt:now}
+});
+
+const readyMemory = {status:"ready" as const,...confirmedPeople(now),setting,mapping,review:{retention:setting,mapping,interactions:[]},
   retainedSubjects:{},memoryRetainedSourceKeys:[],relationshipPersonSources:[],personQaSources:[]};
 const previewBatch = {batchId:"batch-map",interactionId:"interaction-map",interactionVersion:0,mappingVersion:4,
   evidenceDigest:"a".repeat(64),proposalDigest:"b".repeat(64),confirmationFingerprint:"c".repeat(64),
@@ -53,6 +60,178 @@ describe("book recap display contracts", () => {
     Object.defineProperty(HTMLDialogElement.prototype, "close", {configurable: true, value: function(this: HTMLDialogElement) {this.open = false; this.dispatchEvent(new Event("close"));}});
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it("switches directly across missing chapters and retains the chosen sources on a keyboard return", () => {
+    render(<CompanionRecap interaction={interaction} participants={participants}
+      items={[item,{...item,id:"last",kind:"continue",sources:[sourceSelf]}]}/>);
+    const heads=()=>document.querySelectorAll<HTMLButtonElement>("[data-book-group] h2 button");
+    expect(heads()).toHaveLength(2);
+    fireEvent.click(document.querySelector('[data-reading-focus="notes"]')!,{detail:1});
+    fireEvent.click(heads()[1],{detail:0});
+    expect(document.querySelector('[data-book-group="continue"] [role=region]')).toHaveFocus();
+    expect(document.querySelector("[data-book-source]")).toBeNull();
+    fireEvent.click(heads()[0],{detail:0});
+    expect(document.querySelector('[data-book-source]')).toHaveAttribute("data-book-source",source.id);
+    expect(document.querySelectorAll("[role=region]")).toHaveLength(1);
+    expect(document.querySelector("[data-motion],[data-unfold]")).toBeNull();
+  });
+
+  it("restores the trigger before a note with focus is withdrawn", () => {
+    render(<CompanionRecap interaction={interaction} participants={participants} items={[item]}/>);
+    const control=document.querySelector<HTMLButtonElement>('[data-reading-focus="notes"]')!;
+    fireEvent.click(control);
+    const link=document.querySelector<HTMLButtonElement>("[data-source-segment]")!;
+    act(()=>link.focus());
+    fireEvent.click(control);
+    expect(control).toHaveFocus();
+    expect(control).toHaveAttribute("aria-expanded","false");
+    expect(link.isConnected).toBe(false);
+  });
+
+  it("drops the previous record's open set when the same item ID appears under a different record", () => {
+    const panel=(record:string)=><CompanionRecap interaction={{...interaction,relationshipInteractionId:record}}
+      participants={participants} items={[item]}/>;
+    const {rerender}=render(panel("earlier"));
+    fireEvent.click(document.querySelector('[data-reading-focus="notes"]')!);
+    fireEvent.click(screen.getByRole("button",{name:"搜索本次复盘"}));
+    rerender(panel("later"));
+    expect(document.querySelector("[data-book-source], [role=search], [data-motion]")).toBeNull();
+    expect(document.querySelector("[data-book-item]")).toHaveAttribute("data-open","false");
+  });
+
+
+  it("counts the last fully clear title, tolerates fractional scroll and leaves manual stops alone", () => {
+    render(<CompanionRecap interaction={interaction} participants={participants}
+      items={[item,{...item,id:"other"}]}/>);
+    const area=document.querySelector<HTMLElement>("[data-active=true] [role=region]")!;
+    area.style.overflowY="auto";
+    area.style.setProperty("--fade-bottom","22px");
+    Object.defineProperties(area,{clientHeight:{value:472},scrollHeight:{value:780}});
+    const box=(top:number,height:number)=>new DOMRect(0,top,400,height);
+    const rows=area.querySelectorAll("[data-book-item]");
+    vi.spyOn(area,"getBoundingClientRect").mockReturnValue(box(372,472));
+    vi.spyOn(rows[0],"getBoundingClientRect").mockImplementation(()=>box(372-area.scrollTop,475));
+    vi.spyOn(rows[1],"getBoundingClientRect").mockImplementation(()=>box(847-area.scrollTop,305));
+    vi.spyOn(rows[1].querySelector("h4")!,"getBoundingClientRect").mockImplementation(()=>box(860-area.scrollTop,41));
+    const check=(y:number,above:boolean,below:boolean,position:string)=>{
+      area.scrollTop=y;
+      fireEvent.scroll(area);
+      expect(area.scrollTop).toBe(y);
+      expect(area.hasAttribute("data-above")).toBe(above);
+      expect(area.hasAttribute("data-below")).toBe(below);
+      expect(document.querySelector("output")).toHaveTextContent(position);
+    };
+    check(.5,false,true,"1 / 2");
+    check(50,true,true,"1 / 2");
+    check(80,true,true,"2 / 2");
+    check(307.5,true,false,"2 / 2");
+    area.style.overflowY="visible";
+    check(0,false,false,"1 / 2");
+  });
+
+  it("moves a unique current match with the keyboard, clears in place, then closes", () => {
+    render(<CompanionRecap interaction={interaction} participants={participants} items={[item]}/>);
+    const open=screen.getByRole("button",{name:"搜索本次复盘"});
+    fireEvent.click(open);
+    const field=screen.getByRole("textbox",{name:"搜索本次复盘"});
+    fireEvent.change(field,{target:{value:"地图"}});
+    expect(document.querySelector("h4 mark")).toHaveTextContent("地图");
+    fireEvent.keyDown(field,{key:"Enter"});
+    expect(document.querySelectorAll("mark")).toHaveLength(1);
+    expect(document.querySelector("blockquote mark")).toHaveTextContent("地图");
+    fireEvent.keyDown(field,{key:"Enter",shiftKey:true});
+    expect(document.querySelector("h4 mark")).toHaveTextContent("地图");
+    fireEvent.click(screen.getByRole("button",{name:"清除"}));
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue("");
+    expect(document.querySelector("[data-book-source]")).toBeNull();
+    fireEvent.keyDown(field,{key:"Escape"});
+    expect(open.isConnected).toBe(false);
+    expect(screen.getByRole("button",{name:"搜索本次复盘"})).toHaveFocus();
+  });
+
+  it.each(["一起在老街照相馆修好相机的朋友林夏","LongContinuousSpeakerName","来自工作室的同事👩🏽‍🎨林夏"])(
+    "keeps the confirmed name and time separate when text overflows (%s)",name=>{
+      const width=vi.spyOn(Element.prototype,"scrollWidth","get").mockReturnValue(320);
+      try {
+        const done=vi.fn();
+        render(<CompanionRecap interaction={interaction} participants={participants} items={[item]}
+          relationshipName={name} onFinalize={done}/>);
+        fireEvent.click(screen.getByRole("button",{name:"查看原话"}));
+        const button=screen.getByRole("button",{name:"查看完整称呼，"+name});
+        expect(button.textContent).toBe(name);
+        fireEvent.click(button);
+        const dialog=screen.getByRole("dialog",{name:"完整称呼"});
+        expect(dialog).toHaveTextContent(name);
+        fireEvent.click(within(dialog).getByRole("button",{name:"关闭"}));
+        expect(document.querySelector("dialog[open]")).toBeNull();
+        expect(document.querySelector("[data-book-source] blockquote")).toHaveTextContent(source.quote);
+        expect(done).not.toHaveBeenCalled();
+      } finally {width.mockRestore();}
+    });
+
+  it("searches an unmounted chapter, respects IME composition and restores the open item", () => {
+    const done=vi.fn();
+    render(<CompanionRecap interaction={interaction} participants={participants} onFinalize={done}
+      items={[item,{...item,kind:"promise",id:"item-other",sources:[sourceSelf]}]}/>);
+    const page=()=>document.querySelector('[data-active="true"][data-book-group]');
+    expect(page()).toHaveAttribute("data-book-group","moment");
+    expect(document.querySelectorAll("[data-book-source]")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button",{name:"查看原话"}));
+    fireEvent.click(screen.getByRole("button",{name:"搜索本次复盘"}));
+    const field=screen.getByRole("textbox",{name:"搜索本次复盘"});
+    fireEvent.compositionStart(field);
+    fireEvent.change(field,{target:{value:"下次我"}});
+    expect(page()).toHaveAttribute("data-book-group","moment");
+    fireEvent.compositionEnd(field);
+    expect(page()).toHaveAttribute("data-book-group","promise");
+    expect(document.querySelector("[data-book-source] mark")).toHaveTextContent("下次我");
+    fireEvent.change(field,{target:{value:"查无结果"}});
+    expect(screen.getByText("无结果")).toBeVisible();
+    fireEvent.keyDown(field,{key:"Escape"});
+    expect(screen.getByRole("button",{name:"搜索本次复盘"})).toHaveFocus();
+    expect(page()).toHaveAttribute("data-book-group","moment");
+    expect(document.querySelector("[data-book-source]")).toHaveTextContent(source.quote);
+    expect(done).not.toHaveBeenCalled();
+  });
+
+  it("does not submit an out-of-view manual draft or discard its editor on a chapter change", () => {
+    const done=vi.fn();
+    render(<CompanionRecap interaction={interaction} participants={participants} onFinalize={done}
+      items={[item,{...item,id:"other",kind:"promise",sources:[sourceSelf]}]}/>);
+    fireEvent.click(screen.getByRole("button",{name:"查看原话"}));
+    fireEvent.click(screen.getByRole("button",{name:"修改"}));
+    const field=screen.getByLabelText("修改摘要");
+    fireEvent.change(field,{target:{value:"长".repeat(10001)}});
+    expect(screen.getByRole("button",{name:"应用修改"})).toBeDisabled();
+    fireEvent.change(field,{target:{value:"说起回程的路线。"}});
+    fireEvent.click(screen.getByRole("button",{name:"收起原话"}));
+    fireEvent.click(screen.getByRole("button",{name:/这次出现的约定/}));
+    expect(screen.queryByLabelText("修改摘要")).toBeNull();
+    expect(screen.getByRole("button",{name:"完成本次复盘"})).toBeDisabled();
+    fireEvent.click(screen.getByRole("button",{name:"返回修改"}));
+    expect(screen.getByLabelText("修改摘要")).toHaveFocus();
+    expect(screen.getByLabelText("修改摘要")).toHaveValue("说起回程的路线。");
+    fireEvent.click(screen.getByRole("button",{name:"应用修改"}));
+    expect(document.querySelector("h4")).toHaveTextContent("说起回程的路线。");
+    expect(done).not.toHaveBeenCalled();
+  });
+
+  it("verifies a segment link against its snapshot and never seeks an unrelated line on a mismatch", () => {
+    const page=(record:InteractionVM)=><CompanionRecap interaction={record} participants={participants}
+      items={[item,{...item,id:"other",kind:"promise",sources:[sourceSelf]}]} initialSegmentId="line-promise"/>;
+    const changed={...interaction,transcript:interaction.transcript.map(line=>({...line,startSeconds:line.startSeconds+1}))};
+    const {rerender}=render(page(changed));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(/已无法核对/)).toBeVisible();
+    rerender(page(interaction));
+    expect(screen.getByRole("dialog",{name:"完整文字稿"})).toBeVisible();
+    expect(document.querySelector('[data-book-item="other"]')).toHaveAttribute("data-open","true");
+    expect(document.querySelector('[data-segment-id="line-promise"]')).toHaveAttribute("aria-current","true");
+    rerender(page(changed));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
 
   it("uses the real meeting title, filename, or date without inventing a scene", () => {
     expect(bookMeetingTitle({...interaction, title: "城南图书馆的午后"})).toBe("城南图书馆的午后");
@@ -92,6 +271,7 @@ describe("book recap display contracts", () => {
       items={[item]} participants={participants} memoryBridgeState={{status:"loading"}} /></Profiler>);
     expect(titles.length).toBeGreaterThan(0);
     expect(titles.every(title => !title.includes("待核对"))).toBe(true);
+    fireEvent.click(screen.getByLabelText("更多本次复盘工具"));
     expect(screen.getByText("正在读取人物设置…")).toBeVisible();
     expect(screen.queryByRole("link", {name: "查看人物设置"})).toBeNull();
   });
@@ -438,6 +618,7 @@ describe("book recap display contracts", () => {
       fireEvent.click(screen.getByRole("button",{name:"← 返回复盘"}));
     }
     expect(screen.getByRole("button",{name:"完成本次复盘"})).toBeEnabled();
+    if (choice === "included") expect(screen.getByText("我（明禾）和 Ta（小满 · 同名人物 2）")).toBeVisible();
     fireEvent.click(screen.getByRole("button",{name:"完成本次复盘"}));
     await waitFor(()=>expect(finalize).toHaveBeenCalledTimes(1));
     const included = choice === "included";
@@ -505,6 +686,71 @@ describe("book recap display contracts", () => {
     openBooklet();
     expect(screen.getByRole("button",{name:"开始长期整理"})).toBeEnabled();
     expect(fetchPreview).toHaveBeenCalledTimes(3);
+    expect(sync).not.toHaveBeenCalled();
+  });
+
+  it("shows the mapped pair even with a different relationship name and revokes a stale same-name grant",async()=>{
+    const saved: InteractionVM={...interaction,persistenceStatus:"confirmed",version:1};
+    const batch={...previewBatch,interactionVersion:1};
+    vi.stubGlobal("fetch",vi.fn(async ()=>Response.json({status:"ready",interactionId:batch.interactionId,
+      interactionVersion:1,mappingVersion:batch.mappingVersion,evidenceDigest:batch.evidenceDigest,batch})));
+    const sync=vi.fn();
+    const show=(state: typeof readyMemory)=><CompanionRecap interaction={saved} relationshipName="周末同伴"
+      participants={participants} items={[{...item,interactionId:saved.relationshipInteractionId}]}
+      memoryBridgeState={state} onMemorySync={sync}/>;
+    const {rerender}=render(show(readyMemory));
+    fireEvent.click(screen.getByRole("button",{name:"查看内容与归属"}));
+    fireEvent.click(screen.getByRole("button",{name:"生成归属建议"}));
+    expect(await screen.findByRole("button",{name:"开始长期整理"})).toBeEnabled();
+    expect(screen.getByText(/周末同伴 · 保留的/)).toBeVisible();
+    expect(screen.getByText("我（明禾）和 Ta（小满 · 同名人物 2）")).toBeVisible();
+    const changed={...mapping,companionPersonId:"person-other",version:5};
+    rerender(show({...readyMemory,mapping:changed,review:{...readyMemory.review,mapping:changed}}));
+    expect(screen.queryByRole("button",{name:"开始长期整理"})).toBeNull();
+    expect(screen.queryByText(/同名人物 2/)).toBeNull();
+    expect(sync).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing person","different self"])("blocks admission with unresolved identity (%s)",failure=>{
+    render(<CompanionRecap interaction={{...interaction,persistenceStatus:"confirmed",version:1}}
+      items={[{...item,interactionId:interaction.relationshipInteractionId}]} participants={participants}
+      memoryBridgeState={{...readyMemory,...(failure==="missing person"?{people:readyMemory.people.slice(0,1)}
+        :{selfBinding:{...readyMemory.selfBinding,personId:"person-other"}})}} onMemorySync={vi.fn()}/>);
+    fireEvent.click(screen.getByRole("button",{name:"查看内容与归属"}));
+    expect(screen.queryByRole("button",{name:"生成归属建议"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"开始长期整理"})).toBeNull();
+  });
+
+  it("leaves the empty tab when all proposed subjects move, then invalidates the grant on a setting change",async()=>{
+    const saved: InteractionVM={...interaction,persistenceStatus:"confirmed",version:1};
+    const batch={...previewBatch,status:"ready",interactionVersion:1,
+      suggestions:previewBatch.suggestions.map(row=>({...row,proposedSubject:"both",confidence:.95,reasonCode:"mutual_relationship_context"}))};
+    vi.stubGlobal("fetch",vi.fn(async (_url:RequestInfo|URL, init?:RequestInit)=>Response.json(
+      init?.method==="GET"?{status:"idle",interactionId:batch.interactionId,interactionVersion:1,
+        mappingVersion:batch.mappingVersion,evidenceDigest:batch.evidenceDigest}:{batch}
+    )));
+    const sync=vi.fn();
+    const renderRecap=(enabled:boolean)=><CompanionRecap interaction={saved} relationshipName="知遥"
+      participants={participants} items={[{...item,interactionId:saved.relationshipInteractionId}]}
+      memoryBridgeState={{...readyMemory,setting:{...setting,enabled}}} onMemorySync={sync}/>;
+    const {rerender}=render(renderRecap(true));
+    fireEvent.click(screen.getByRole("button",{name:"查看内容与归属"}));
+    expect(screen.getByRole("tab",{selected:true})).toHaveTextContent("暂不确定");
+    fireEvent.click(screen.getByRole("button",{name:"生成归属建议"}));
+    expect(await screen.findByRole("button",{name:"开始长期整理"})).toBeEnabled();
+    const active = screen.getByRole("tab",{selected:true});
+    expect(active).toHaveTextContent("我们1");
+    expect(screen.getByRole("tab",{name:/暂不确定/})).toBeDisabled();
+    for (const key of ["End","Home","ArrowRight","ArrowLeft"]) {
+      fireEvent.keyDown(active,{key});
+      expect(active).toHaveFocus();
+      expect(active).toHaveAttribute("aria-selected","true");
+    }
+    expect(screen.getByRole("tabpanel")).not.toHaveTextContent("这一页还没有来源");
+    expect(screen.getByText(/知遥 · 保留的 1 条复盘内容/)).toHaveTextContent(saved.recordingDate);
+    expect(screen.getByText(/共 1 段原话，确认其中 1 段的归属/)).toBeVisible();
+    rerender(renderRecap(false));
+    expect(screen.queryByRole("button",{name:"开始长期整理"})).toBeNull();
     expect(sync).not.toHaveBeenCalled();
   });
 

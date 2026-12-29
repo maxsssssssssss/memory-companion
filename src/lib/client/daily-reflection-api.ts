@@ -1,3 +1,4 @@
+import { sessionFetch } from "./session-change";
 import { createSessionLogout } from "./session-logout";
 import { z } from "zod";
 
@@ -660,7 +661,7 @@ export function createDailyReflectionApi(
     init?: RequestInit
   ): Promise<Response> => {
     try {
-      return await fetchImpl(input, { ...init, credentials: "same-origin" });
+      return await sessionFetch(input, { ...init, credentials: "same-origin" }, fetchImpl);
     } catch (cause) {
       if (isAbortError(cause) || init?.signal?.aborted) throw cause;
       throw new DailyReflectionApiError(

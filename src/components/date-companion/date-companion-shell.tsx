@@ -2,7 +2,7 @@
 
 import { useInitialEntryRead, useLetterIdentity } from "@/components/product-system/entry-navigation";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import {
@@ -24,28 +24,33 @@ import {
 } from "@/lib/client/date-companion-proactive-value";
 import type { AuthState, DateCompanionMemoryBridgeState, SourceRefVM, UploadState } from "@/lib/domain/date-companion";
 import type { PreparationSource } from "@/lib/domain/date-companion-preparation";
-import { LearningId } from "@/lib/domain/learning";
+import { safeProductReturn } from "@/lib/domain/product-return";
 import { bookPersonHref, bookPreparationHref, canonicalCompanionPath, preparationDiscussionFromQuery, safePersonReturnTo, safePreparationReturnTo } from "@/lib/domain/date-companion-book-navigation";
-import { clearFormalNotebookDraftsForAccount } from "@/lib/client/date-companion-notebook";
 import { keepPreparationSourceReturnFor } from "@/lib/client/preparation-source-return";
 import { ProductAccountMenu } from "@/components/product-system/product-account-menu";
 import { ProductState } from "@/components/product-system/product-primitives";
 import { ProductSwitcher } from "@/components/product-system/product-switcher";
 
 import { CompanionHome, type CompanionUploadPresentation } from "./companion-home";
+import { sessionGeneration } from "@/lib/client/session-change";
+import { usePersonPassage } from "./person-passage";
+import { useNotebookPassage } from "./notebook-passage";
+import { useDayPassage } from "./day-passage";
+import { retainRecapScope } from "./recap-index";
 import { BookRecapDetailReading, bookMeetingTitle } from "./book-recap";
 import { bookHomeReading, keepBookHomeReadingFor } from "./book-home-reading-state";
-import { CompanionLogin, type CompanionAuthMode } from "./companion-login";
+import { authMessages, translatedAuthError } from "./companion-auth-errors";
 import { CompanionMasthead } from "./companion-masthead";
 import { onPreparationClick } from "./prepare-notebook/load-editor";
 import { CompanionPersonEdition, PersonEditionReading } from "./companion-person-edition";
 import { confirmedDirectory, currentScrapbookPerson } from "./companion-person-scrapbook-model";
 import { usePersonBookEntryCapture } from "./person-book-entrance";
 import { CompanionPreparationBook, PreparationRestoring, type CompanionPreparationBookProps } from "./companion-preparation-book";
-import { CompanionPrepare } from "./companion-prepare";
+import { CompanionPrepare, matchesPrepareSource } from "./companion-prepare";
+import { dateCompanionUploadError } from "@/lib/client/date-companion-adapter";
 import { CompanionQaPaper } from "./companion-qa-paper";
 import { BookObservation, BookTranscriptButton } from "./book-panels";
-import { activateQaDraftAccount, clearQaDrafts, qaDraftKey } from "./companion-qa-drafts";
+import { activateQaDraftAccount, qaDraftKey } from "./companion-qa-drafts";
 import { CompanionRecap } from "./companion-recap";
 import { CompanionRelationshipSetup } from "./companion-relationship-setup";
 import type { TranscriptChapterPresentation } from "./companion-transcript";
@@ -62,31 +67,29 @@ function emptyMaterialNote(bridge: DateCompanionMemoryBridgeState) {
   const saved = bridge.review.interactions;
   if (saved.some(row => row.sourceState !== "explicitly_deleted" &&
     (row.status === "waiting_for_cleanup" || row.status === "pending" || row.status === "processing"))) {
-    return "复盘已保存，相关材料正在处理。";
+    return { text: "复盘已保存，相关材料正在处理。", qaOnly: false };
   }
-  if (bridge.qaCatalogStatus === "withdrawn") return "这段关系的长期资料已撤回。可在已保存的单场复盘中重新选择并授权。";
-  if (!saved.length) return "这段关系还没有已保存的相处资料，可以先完成一次相处复盘。";
+  if (bridge.qaCatalogStatus === "withdrawn") return { text: "这段关系的长期资料已撤回。可在已保存的单场复盘中重新选择并授权。", qaOnly: false };
+  if (!saved.length) return { text: "这段关系还没有已保存的相处资料，可以先完成一次相处复盘。", qaOnly: true };
   if (bridge.qaCatalogStatus === "unlinked" && saved.every(row =>
     row.sourceState === "explicitly_deleted" || row.status === "not_queued" || row.status === "cancelled")) {
-    return "已有复盘，目前还没有可用于这段关系的材料。";
+    return { text: "已有复盘，目前还没有可用于这段关系的材料。", qaOnly: true };
   }
 }
 
-type DateCompanionShellProps =
-  | { entry: "login" }
-  | {
-      entry: "companion";
-      screen: DateCompanionScreen;
-      dailyReflectionEnabled?: boolean;
-      toySyncEnabled?: boolean;
-      showPreparationRecords?: boolean;
-      initialPersonId?: string | null;
-      initialSegmentId?: string | null;
-      initialInteractionId?: string | null;
-      initialRecordingId?: string | null;
-      initialDiscussionId?: string | null;
-      preparationReturnTo?: string | null;
-    };
+type DateCompanionShellProps = {
+  entry: "companion";
+  screen: DateCompanionScreen;
+  dailyReflectionEnabled?: boolean;
+  toySyncEnabled?: boolean;
+  showPreparationRecords?: boolean;
+  initialPersonId?: string | null;
+  initialSegmentId?: string | null;
+  initialInteractionId?: string | null;
+  initialRecordingId?: string | null;
+  initialDiscussionId?: string | null;
+  preparationReturnTo?: string | null;
+};
 
 const SCREEN_LABELS: Record<DateCompanionScreen, string> = {
   home: "首页",
@@ -108,34 +111,11 @@ function recapHref(target: { interaction?: string; recording?: string; segment?:
   return screenPath("recap") + (query.size ? `?${query}` : "");
 }
 
-function safeProductReturn(value: string | null | undefined) {
-  if (!value?.startsWith("/") || value.startsWith("//") || /[\\\u0000-\u001f\u007f]/u.test(value)) return null;
-  const url = new URL(value, "http://localhost");
-  if (url.origin !== "http://localhost") return null;
-  if (/^\/work-review(?:\/(?:todos|weekly|(?:meetings|projects)(?:\/[\w-]+)?))?\/?$/u.test(url.pathname))
-    return url.pathname + url.search + url.hash;
-  if (/^\/reflection(?:\/(?:(?:sessions|cards|memory)(?:\/[^/]+)?|reflect|think|capture|ask))?\/?$/u.test(url.pathname))
-    return url.pathname + url.search + url.hash;
-  const learningPageId = /^\/learning\/([^/]+)\/?$/u.exec(url.pathname)?.[1];
-  if (/^\/learning\/?$/u.test(url.pathname) || LearningId.safeParse(learningPageId).success)
-    return url.pathname + url.search + url.hash;
-  return /^\/date-companion\/a(?:\/(?:home|person|recap|prepare|people(?:\/[^/]+)?))?\/?$/u.test(url.pathname)
-    ? canonicalCompanionPath(url) : null;
-}
-
 function translatedError(message: string) {
   const messages: Record<string, string> = {
     "Failed to fetch": "暂时无法连接服务，请检查连接后重试。",
     "Load failed": "暂时无法连接服务，请检查连接后重试。",
     "NetworkError when attempting to fetch resource.": "暂时无法连接服务，请检查连接后重试。",
-    invalid_credentials: "邮箱或密码不正确。",
-    invalid_login_input: "请检查邮箱和密码后再试。",
-    invalid_register_input: "请检查邮箱、密码和邀请码后再试。密码至少需要 8 位。",
-    invalid_invite_code: "邀请码不正确，请重新输入。",
-    invite_not_configured: "注册暂未开放，请联系管理员。",
-    user_exists: "这个邮箱已经注册过，可以直接登录。",
-    invalid_json: "提交的信息格式不正确，请重新填写。",
-    unauthenticated: "登录状态已失效，请重新登录。",
     missing_file: "请选择一段录音。",
     empty_file: "这段录音没有内容。",
     file_too_large: "录音超过服务允许的大小。",
@@ -146,15 +126,7 @@ function translatedError(message: string) {
     qa_stream_failed: "回答服务暂时没有完成这次提问，请重新发送。",
     qa_stream_incomplete: "这次回答没有完整返回，请重新发送。"
   };
-  return messages[message] ?? message;
-}
-
-function translatedAuthError(message: string, mode: CompanionAuthMode) {
-  const translated = translatedError(message);
-  if (translated !== message || message.startsWith("暂时无法")) return translated;
-  return mode === "register"
-    ? "注册没有完成，请稍后再试。"
-    : "登录没有完成，请稍后再试。";
+  return messages[message] ?? authMessages.get(message) ?? message;
 }
 
 function LoadingScreen({ label = "正在确认你的私人空间…" }: { label?: string }) {
@@ -212,12 +184,12 @@ function uploadPresentation(uploadState: UploadState, currentReady: boolean): Co
         uploadId: uploadState.uploadId,
         ...(uploadState.serverCleanupStatus === "not_completed"
           ? {
-              cleanupWarningMessage: `本机结果和已确认内容仍在；服务器原结果尚未清理，可重新读取后重试${uploadState.cleanupMessage ? `：${translatedError(uploadState.cleanupMessage)}` : "。"}`
+              cleanupWarningMessage: "本机结果和已确认内容仍在。服务器原结果尚未清理，可重新读取后重试。"
             }
           : {})
       };
     case "failed": {
-      const message = translatedError(uploadState.message);
+      const message = dateCompanionUploadError(uploadState.message, uploadState.failureStage);
       if (uploadState.failureStage === "cache" && uploadState.serverDataRetained && currentReady) {
         return { status: "ready", uploadId: uploadState.uploadId, failureStage: "cache", hasReceipt: true, cacheErrorMessage: message };
       }
@@ -225,6 +197,7 @@ function uploadPresentation(uploadState: UploadState, currentReady: boolean): Co
         status: "failed",
         uploadId: uploadState.uploadId, failureStage: uploadState.failureStage,
         hasReceipt: Boolean(uploadState.receipt || uploadState.failedReceipt || uploadState.uploadId),
+        toyUnavailable: ["toy_ingestion_disabled", "toy_ingestion_mode_not_supported"].includes(uploadState.message),
         errorMessage: message
       };
     }
@@ -251,6 +224,7 @@ function DateCompanionShellContent({
   const router = useRouter();
   const searchParams = useSearchParams();
   const signingOut = useRef(false);
+  const preparationRecheck = useRef<string | null>(null);
   const { auth, viewModel } = session;
   // A return point only lives on the prepare → its source recap → prepare path.
   const returnTarget = props.entry === "companion" && props.screen === "recap"
@@ -258,11 +232,23 @@ function DateCompanionShellContent({
   const permittedDiscussion = props.entry === "companion" && props.screen === "prepare" && !props.showPreparationRecords
     ? searchParams?.get("preparation") : returnTarget ? new URL(returnTarget, "http://localhost").searchParams.get("preparation") : null;
   const scopeAccount = auth.status === "authenticated" ? auth.user.id : undefined;
-  useEffect(() => { if (scopeAccount) activateQaDraftAccount(scopeAccount); }, [scopeAccount]);
+  useEffect(() => {
+    preparationRecheck.current = null;
+    if (scopeAccount) activateQaDraftAccount(scopeAccount);
+  }, [scopeAccount]);
   const scopeRelationship = session.relationshipState.status === "ready" ? session.relationshipState.relationship.id : undefined;
   useEffect(() => keepPreparationSourceReturnFor(scopeAccount, scopeRelationship, permittedDiscussion), [scopeAccount, scopeRelationship, permittedDiscussion]);
   const homeReadingScope = auth.status === "authenticated" && session.relationshipState.status === "ready"
     ? JSON.stringify([auth.user.id,session.relationshipState.relationship.id]) : undefined;
+  const readingScope = homeReadingScope && JSON.stringify([homeReadingScope,sessionGeneration()]);
+  const forgetReading = auth.status === "anonymous" || session.relationshipState.status === "error"
+    || session.relationshipState.status === "absent";
+  const blockedRecap = viewModel.recap.interaction?.sourceState === "explicitly_deleted"
+    || ((session.detailReadState.status === "error" || session.detailReadState.status === "loading") && session.detailReadState.targetUnavailable
+      && session.detailReadState.interactionId === viewModel.recap.interaction?.relationshipInteractionId);
+  useEffect(() => {
+    if (forgetReading || readingScope) retainRecapScope(forgetReading || blockedRecap ? undefined : readingScope);
+  }, [readingScope,forgetReading,blockedRecap]);
   usePersonBookEntryCapture(homeReadingScope);
   useEffect(() => keepBookHomeReadingFor(homeReadingScope), [homeReadingScope]);
   const homeScreen = props.entry === "companion" && props.screen === "home";
@@ -272,16 +258,41 @@ function DateCompanionShellContent({
   const recapScreen = props.entry === "companion" && props.screen === "recap";
   const personSection = searchParams?.get("section") ?? null;
   const lastSaved = viewModel.home.lastSaved;
-  const historyDetailId = lastSaved?.interaction.detailLoaded === false ? lastSaved.interaction.relationshipInteractionId : undefined;
-  const historyRead = historyDetailId && (session.detailReadState.status === "loading" || session.detailReadState.status === "error")
-    && session.detailReadState.interactionId === historyDetailId ? session.detailReadState : null;
-  const unavailable = session.relationshipState.status === "error" || session.relationshipState.status === "absent"
-    || historyRead?.status === "error";
+  // The session owns one cancellable detail reader. Warm only these three, in
+  // recording-date order. Flipping the stack never selects a session interaction.
+  const calendar = homeScreen ? viewModel.recap.history.slice(-3) : [];
+  // Another detail can drop out of the list while this record remains denied.
+  // Keep denials per relationship until the specific record loads successfully.
+  const calendarKey = homeReadingScope ?? "";
+  type Failure = { id: string; message: string; unavailable?: boolean; retrying?: boolean };
+  const [failedReads, setFailedReads] = useState<{key: string; rows: Failure[]}>({key:"",rows:[]});
+  const failures = failedReads.key === calendarKey ? failedReads.rows.filter(failure =>
+    !viewModel.recap.history.some(row => row.relationshipInteractionId === failure.id && row.detailLoaded)) : [];
+  const errors = failures.filter(failure => calendar.some(row => row.relationshipInteractionId === failure.id));
+  const historyDetailId = [...calendar].reverse().find(row =>
+    row.detailLoaded === false && !errors.some(error => error.id === row.relationshipInteractionId && !error.retrying)
+  )?.relationshipInteractionId;
+  const read = session.detailReadState;
+  const handledError = useRef<typeof read | null>(null);
+  useEffect(() => {
+    if (read.status !== "error" || !historyDetailId || read.interactionId !== historyDetailId ||
+        handledError.current === read) return;
+    handledError.current = read;
+    setFailedReads(old => {
+      const prior = old.key === calendarKey ? old.rows : [];
+      const unavailable = read.targetUnavailable || prior.some(row => row.id === historyDetailId && row.unavailable);
+      return {key:calendarKey, rows:[...prior.filter(row => row.id !== historyDetailId),
+        {id:historyDetailId, message:read.message, unavailable}]};
+    });
+  }, [calendarKey, read, historyDetailId]);
+  // Failures on visible sheets have their own retry. Access failures
+  // have no sheet and must keep a separate, non-identifying notice.
+  const failedRead = errors.find(row => row.unavailable && !row.retrying) ?? errors.find(row => !row.retrying);
+  const unavailable = session.relationshipState.status === "error" || session.relationshipState.status === "absent" || errors.length > 0;
   useLetterIdentity(!homeScreen || auth.status === "checking" ? undefined : unavailable ? null : scopeAccount ?? null);
   useEffect(() => {
     if (homeScreen && historyDetailId && session.relationshipState.status === "ready") void session.readSavedMeeting(historyDetailId);
   }, [homeScreen, historyDetailId, session.readSavedMeeting, session.relationshipState.status]);
-  const [authMode, setAuthMode] = useState<CompanionAuthMode>("login");
   const explicitInteractionId = recapScreen ? props.initialInteractionId?.trim() || null : null;
   const recordingLinkId = recapScreen && !explicitInteractionId ? props.initialRecordingId : null;
   // A saved recap remains readable after browser-cache cleanup of the raw upload.
@@ -293,17 +304,17 @@ function DateCompanionShellContent({
   const requestedRecapInteractionId = explicitInteractionId ?? savedRecordingInteractionId ?? null;
   const requestedRecordingId = requestedRecapInteractionId ? null : recordingLinkId;
   const activeRecordingId = viewModel.currentInteraction?.sourceUploadId ?? viewModel.currentInteraction?.id;
-  const loginReturn = props.entry === "login" ? safeProductReturn(searchParams?.get("returnTo")) : null;
   useEffect(() => {
-    if (props.entry === "login" && auth.status === "authenticated") router.replace(loginReturn ?? "/");
     if (props.entry === "companion" && auth.status === "anonymous" && !signingOut.current) {
       const { pathname, search, hash } = window.location;
       const target = safeProductReturn(pathname + search + hash);
       router.replace(target ? "/date-companion?" + new URLSearchParams({returnTo:target}) : "/date-companion");
     }
-  }, [auth.status, loginReturn, props.entry, router]);
+  }, [auth.status, props.entry, router]);
 
-  useEffect(() => {
+  // Resolve an already-authorized calendar selection in the route commit.
+  // The session still owns request deduplication, cancellation and permission.
+  useLayoutEffect(() => {
     if (
       props.entry === "companion"
       && props.screen === "recap"
@@ -401,7 +412,7 @@ function DateCompanionShellContent({
   const currentProactiveTarget: DateCompanionProactiveValueTarget | null = trustedProactiveTarget
     && props.entry === "companion"
     && props.screen === "recap"
-    && currentQaInteraction?.status === "ready"
+    && !blockedRecap && currentQaInteraction?.status === "ready"
     && currentQaInteraction.detailLoaded !== false
     && currentQaInteraction.persistenceStatus === "confirmed"
     && currentQaInteraction.relationshipInteractionId
@@ -447,14 +458,17 @@ function DateCompanionShellContent({
       : null,
     [currentProactiveSources, currentProactiveState]
   );
-  const materialNote = emptyMaterialNote(session.memoryBridgeState);
+  // Absence of long-term sources limits relationship QA, not the saved
+  // meetings or the independently loaded preparation notebook.
+  const material = emptyMaterialNote(session.memoryBridgeState);
+  const materialNote = material?.text;
   const homeContent: DateCompanionHomeContentState = useMemo(() => {
     if (session.memoryBridgeState.status === "idle" || session.memoryBridgeState.status === "loading") return { status: "loading" };
     if (session.memoryBridgeState.status === "error") return { status: "unavailable" };
     if (session.memoryBridgeState.status === "ready" && session.memoryBridgeState.qaCatalogStatus === "withdrawn" && materialNote) return { status: "empty", note: materialNote };
     if (relationshipProactiveState.status === "idle") {
       if (session.memoryBridgeState.status === "ready" && session.memoryBridgeState.mapping?.status === "confirmed") {
-        if (materialNote) return { status: "empty", note: materialNote };
+        if (materialNote) return material?.qaOnly ? { status: "empty", quiet: true } : { status: "empty", note: materialNote };
         if (session.memoryBridgeState.qaCatalogStatus === "needs_review") return { status: "unavailable", reason: "qualification" };
         if (session.memoryBridgeState.qaCatalogStatus === "unavailable" || session.memoryBridgeState.qaCatalogStatus === "unlinked") return { status: "unavailable" };
       }
@@ -471,21 +485,59 @@ function DateCompanionShellContent({
     return content.about.length > 0 || content.beforeMeeting.length > 0
       ? { status: "ready", content, refresh: relationshipProactiveState.refresh }
       : { status: "empty" };
-  }, [homeCanonicalSources, relationshipProactiveState, viewModel.person.promises, session.memoryBridgeState, materialNote]);
+  }, [homeCanonicalSources, relationshipProactiveState, viewModel.person.promises, session.memoryBridgeState, materialNote, material?.qaOnly]);
   const requestedPersonId = props.entry === "companion" && props.screen === "person"
     ? props.initialPersonId?.trim() || null
     : null;
   const readyMemoryBridge = session.memoryBridgeState.status === "ready"
     ? session.memoryBridgeState
     : null;
-  const selfPersonId = readyMemoryBridge?.mapping?.selfPersonId ?? readyMemoryBridge?.selfBinding?.personId ?? null;
+  // The shared People link also needs the verified sole-person shortcut.
+  const directoryPeople = useMemo(() => confirmedDirectory(session.memoryBridgeState), [session.memoryBridgeState]);
   const verifiedCompanionId = currentScrapbookPerson(session.memoryBridgeState);
-  const singleConfirmedPersonId = verifiedCompanionId && confirmedDirectory(session.memoryBridgeState).length === 1
+  const notebookPassage = useNotebookPassage();
+  useLayoutEffect(() => {
+    notebookPassage?.sync({
+      scope: homeReadingScope,
+      person: JSON.stringify([verifiedCompanionId, proactiveMapping?.version]),
+      screen: homeScreen ? "calendar" : recapScreen && explicitInteractionId ? "recap" :
+        props.entry === "companion" && props.screen === "prepare" && !showPreparationRecords ? "journal" : "other",
+      selected: viewModel.recap.interaction?.relationshipInteractionId,
+      denied: blockedRecap || (read.status === "error" && read.interactionId === explicitInteractionId),
+      records: viewModel.recap.history.slice(-3).filter(row=>row.sourceState !== "explicitly_deleted").map(row=>row.relationshipInteractionId)
+    });
+  });
+  const passage = useDayPassage();
+  useLayoutEffect(() => {
+    if (!passage) return;
+    const current = viewModel.recap.interaction;
+    const available = viewModel.recap.history.slice(-3).filter(row => row.sourceState !== "explicitly_deleted");
+    passage.sync({
+      scope: readingScope,
+      person: JSON.stringify([verifiedCompanionId, proactiveMapping?.version]),
+      screen: homeScreen ? "calendar" : recapScreen && explicitInteractionId ? "recap" : "other",
+      requested: explicitInteractionId,
+      selected: current?.relationshipInteractionId,
+      loaded: current?.detailLoaded !== false,
+      denied: blockedRecap || (read.status === "error" && read.interactionId === explicitInteractionId),
+      records: available.map(row => row.relationshipInteractionId)
+    },id=>{
+      const row=available.find(it=>it.relationshipInteractionId===id);
+      if (!row) return;
+      // The calendar already displays this label while the saved excerpt loads.
+      if (row.detailLoaded===false) return {title:bookMeetingTitle(row)};
+      const quote=row.savedQuote;
+      return {title:bookMeetingTitle(row),excerpt:quote?.text || row.savedExcerpt,
+        speaker:quote?.role==="self" ? "我" : quote?.role==="companion" && session.relationshipState.status==="ready"
+          ? session.relationshipState.relationship.displayName : undefined, time:quote?.startSeconds};
+    });
+  });
+  const singleConfirmedPersonId = verifiedCompanionId && directoryPeople.length === 1
     ? verifiedCompanionId : null;
   const singlePerson = props.entry === "companion" && props.screen === "people" && !personSection ? singleConfirmedPersonId : null;
   useEffect(() => {
     if (props.entry === "companion" && props.screen === "people" && !personSection &&
-      ["#people-mapping-title", "#trust-controls"].includes(window.location.hash)) {
+      ["#people-mapping-title", "#trust-controls", "#retention-title", "#new-person-name", "#sync-title", "#purge-title"].includes(window.location.hash)) {
       router.replace(bookPersonHref(null, "manage") + window.location.hash, {scroll: false});
       return;
     }
@@ -496,15 +548,23 @@ function DateCompanionShellContent({
     ? requestedPersonId ?? verifiedCompanionId
     : null);
   const selectedConfirmedPerson = selectedPersonId
-    ? readyMemoryBridge?.people.find((person) => person.id === selectedPersonId) ?? null
+    ? directoryPeople.find((person) => person.id === selectedPersonId) ?? null
     : null;
-  const personArchiveTarget = selectedConfirmedPerson && selectedConfirmedPerson.id !== selfPersonId
-    ? selectedConfirmedPerson.id
-    : null;
+  const personArchiveTarget = selectedConfirmedPerson?.id ?? null;
   const [archiveRevision, setArchiveRevision] = useState(0);
   const archiveScope = JSON.stringify([scopeAccount, scopeRelationship, readyMemoryBridge?.mapping?.id,
     readyMemoryBridge?.mapping?.version, readyMemoryBridge?.selfBinding?.version, readyMemoryBridge?.withdrawalVersion,
     readyMemoryBridge?.relationshipPersonSources.map(source => [source.evidenceSnapshotId, source.authorizationRevision])]);
+  const peoplePassage = usePersonPassage();
+  useLayoutEffect(() => {
+    peoplePassage?.sync({
+      scope: scopeAccount && scopeRelationship && readyMemoryBridge ? archiveScope : undefined,
+      page: personScreen && !selectedPersonId && (!personSection || personSection === "directory") ? "deck" :
+        personScreen && selectedPersonId && !personSection ? "folio" :
+        personScreen && selectedPersonId && personSection === "archive" ? "index" : undefined,
+      id: personArchiveTarget, people: directoryPeople, current: verifiedCompanionId
+    });
+  });
   const personArchiveState = useDateCompanionPersonArchive(personArchiveTarget, archiveScope, archiveRevision);
   const needsPersonDetails = personScreen && verifiedCompanionId !== null && verifiedCompanionId === selectedPersonId;
   useEffect(() => {
@@ -517,7 +577,8 @@ function DateCompanionShellContent({
       <div className={`${styles.companionChrome} ${homeChrome.mast} ${homeChrome.openingMast}`} aria-hidden="true">
         <span>Daily Brief</span><span className={homeChrome.product}>约会陪伴</span><div>首页　准备　复盘　<b>人物</b></div>
       </div>
-      <PersonEditionReading error={session.relationshipState.status === "error" ? translatedError(session.relationshipState.message) : undefined}
+      <PersonEditionReading folio={props.screen === "person" && !personSection}
+        error={session.relationshipState.status === "error" ? translatedError(session.relationshipState.message) : undefined}
         retry={() => void session.refreshRelationship()} />
     </main>;
   }
@@ -540,27 +601,21 @@ function DateCompanionShellContent({
   }
   if (auth.status === "checking") return <LoadingScreen />;
 
-  if (props.entry === "login") {
-    if (auth.status === "authenticated") return <LoadingScreen label="正在进入你的空间…" />;
-    return (
-      <CompanionLogin
-        errorMessage={auth.status === "error" ? translatedAuthError(auth.message, authMode) : undefined}
-        mode={authMode}
-        onLogin={session.login}
-        onModeChange={(mode) => {
-          session.clearAuthError();
-          setAuthMode(mode);
-        }}
-        onRegister={session.register}
-      />
-    );
-  }
-
   if (auth.status === "anonymous") return <LoadingScreen label="正在返回登录页…" />;
   if (auth.status === "error") return <AuthProblem auth={auth} />;
 
   if (session.relationshipState.status === "idle" || session.relationshipState.status === "loading") {
     return <LoadingScreen label="正在找回你和 Ta 的记录…" />;
+  }
+
+  if (homeScreen && session.relationshipState.status === "error") {
+    return <main className={homeChrome.paperState}>
+      <section role="alert">
+        <h1>暂时没能读到见面记录</h1>
+        <p>{translatedError(session.relationshipState.message)}</p>
+        <button type="button" onClick={() => void session.refreshRelationship()}>重新读取</button>
+      </section>
+    </main>;
   }
 
   if (
@@ -570,7 +625,11 @@ function DateCompanionShellContent({
   ) {
     return (
       <CompanionRelationshipSetup
-        errorMessage={session.relationshipState.status === "error" ? translatedError(session.relationshipState.message) : undefined}
+        key={auth.user.id}
+        errorMessage={session.relationshipState.status === "error" ? translatedError(session.relationshipState.message)
+          : session.relationshipState.status === "absent" ? session.relationshipState.creation?.message : undefined}
+        onCheck={session.relationshipState.status === "absent" && session.relationshipState.creation?.checkRequired
+          ? () => session.createRelationship(undefined, true) : undefined}
         onCreate={session.createRelationship}
       />
     );
@@ -633,7 +692,7 @@ function DateCompanionShellContent({
   const recapRead = (detailRead.status === "loading" || detailRead.status === "error")
     && detailRead.interactionId === recapInteraction?.relationshipInteractionId ? detailRead : undefined;
   const canPersistRecap = Boolean(
-    recapInteraction?.relationshipInteractionId
+    !blockedRecap && recapInteraction?.relationshipInteractionId
     && recapInteraction.persistenceStatus === "draft"
     && typeof recapInteraction.version === "number"
   );
@@ -667,18 +726,20 @@ function DateCompanionShellContent({
       recording: source.uploadId,
       segment: segmentId
     });
-    router.push(destination + "#full-transcript");
+    router.push(destination + (showPreparationRecords ? "&from=prepare-records" : "") + "#full-transcript");
   };
   const resolvedPersonArchiveState = props.entry === "companion"
     && props.screen === "person"
     && !readyMemoryBridge
     ? { status: "loading" as const }
-    : requestedPersonId && readyMemoryBridge && (!selectedConfirmedPerson || requestedPersonId === selfPersonId)
+    : requestedPersonId && readyMemoryBridge && !selectedConfirmedPerson
       ? { status: "not_found" as const }
       : personArchiveState;
 
   const masthead = <CompanionMasthead
     relationshipName={relationshipName}
+    folio={personScreen && (props.screen === "people" ? !personSection || personSection === "directory" || personSection === "manage" : !personSection || personSection === "archive")}
+    directoryHref={homeScreen || recapScreen ? bookPersonHref(null, "directory") : undefined}
     productMenu={<ProductSwitcher
       accountId={auth.user.id}
       brandLabel="Daily Brief"
@@ -693,7 +754,6 @@ function DateCompanionShellContent({
         signingOut.current = true;
         try { await session.logout(); }
         catch (error) { signingOut.current = false; throw error; }
-        clearQaDrafts(auth.user.id);
         router.replace("/date-companion");
       }}
       userLabel={auth.user.name?.trim() || auth.user.email}
@@ -731,11 +791,11 @@ function DateCompanionShellContent({
   />;
   if (showingNotebook) return <BookPreparationPage masthead={masthead} session={session}
     initialDiscussionId={currentDiscussionId} recordHref={preparationSourceHref} onVisitSource={href => router.push(href)}
-    onUnauthorized={() => { clearQaDrafts(auth.user.id); clearFormalNotebookDraftsForAccount(auth.user.id); router.replace("/date-companion"); }} />;
+    onUnauthorized={() => router.replace("/date-companion")} />;
 
   return (
     <main className={[styles.companionPage, homeChrome.home].join(" ")}
-      data-edition={personScreen ? "book-person" : homeScreen ? "book-home" : "book"}
+      data-edition={personScreen ? "book-person" : homeScreen || showPreparationRecords ? "book-home" : "book"}
       data-screen={showPreparationRecords ? "prepare-records" : screen}>
       {masthead}
       <div className={`${styles.shell} ${homeChrome.canvas}`}>
@@ -755,11 +815,10 @@ function DateCompanionShellContent({
               personId={selectedPersonId} currentPersonId={verifiedCompanionId} section={personSection}
               screen={singlePerson || screen === "person" ? "person" : "people"} archiveState={resolvedPersonArchiveState}
               retryArchive={() => setArchiveRevision(value => value + 1)} />
-          ) : recapScreen && relationship && recapInteraction?.relationshipInteractionId &&
-            recapInteraction.sourceState !== "explicitly_deleted" && recapInteraction.detailLoaded === false ? (
+          ) : recapScreen && (blockedRecap || relationship && recapInteraction?.relationshipInteractionId && recapInteraction.detailLoaded === false) ? (
             <BookRecapDetailReading
-              interaction={recapRead?.targetUnavailable ? null : recapInteraction}
-              error={recapRead?.status === "error" ? recapRead.message : undefined}
+              interaction={blockedRecap ? null : recapInteraction}
+              error={recapRead?.status === "error" ? recapRead.message : blockedRecap && recapRead?.status !== "loading" ? "这次记录已无法访问。" : undefined}
               onRetry={() => void session.retryInteractionDetail()}
             />
           ) : detailPending ? (
@@ -774,13 +833,40 @@ function DateCompanionShellContent({
             <CompanionHome
               book={{
                 scopeKey:homeReadingScope, relationshipId: relationship?.id,
-                lastSaved: lastMeeting?.relationshipInteractionId && !historyRead?.targetUnavailable ? {
+                personKey: JSON.stringify([verifiedCompanionId, proactiveMapping?.version]),
+                verifyingPerson,
+                onPreparationAccess: authorized => {
+                  // A 401 rechecks the session. A persistent notebook-only
+                  // denial must not remount the home in a request loop.
+                  if (authorized) preparationRecheck.current = null;
+                  else if (homeReadingScope && preparationRecheck.current !== homeReadingScope) {
+                    preparationRecheck.current = homeReadingScope;
+                    void session.refreshRelationship();
+                  }
+                },
+                archiveHref: verifiedCompanionId
+                  ? bookPersonHref(verifiedCompanionId) + "?section=archive&filter=meeting"
+                  : undefined,
+                calendar: calendar.flatMap(row => {
+                  const id = row.relationshipInteractionId;
+                  if (!id || errors.some(e => e.id === id && e.unavailable)) return [];
+                  return [{
+                    id, sourceUploadId: row.sourceUploadId, date: row.recordingDate, title: bookMeetingTitle(row), summary: row.savedExcerpt,
+                    loading: row.detailLoaded === false, failed: errors.some(e => e.id === id && !e.retrying),
+                    quote: row.savedQuote && {
+                      ...row.savedQuote,
+                      speaker: row.savedQuote.role === "self" ? "我" : row.savedQuote.role === "companion" ? relationshipName : undefined
+                    }
+                  }];
+                }),
+                lastSaved: lastMeeting?.relationshipInteractionId && !failures.some(e => e.id === lastMeeting.relationshipInteractionId && e.unavailable) ? {
                   id:lastMeeting.relationshipInteractionId, title:bookMeetingTitle(lastMeeting),
                   date:lastMeeting.recordingDate, summary:lastSaved?.summary
                 } : null,
-                historyStatus: historyDetailId ? historyRead?.status === "error" ? "error" : "loading" : "ready",
-                historyError: historyRead?.status === "error" ? historyRead.message : undefined,
-                onRetryHistory: historyDetailId ? () => void session.readSavedMeeting(historyDetailId) : undefined,
+                historyStatus: failedRead ? "error" : historyDetailId ? "loading" : "ready",
+                historyError: failedRead?.unavailable ? failedRead.message : undefined,
+                onRetryHistory: failedRead ? () => setFailedReads({key:calendarKey,
+                  rows: failures.map(row => errors.includes(row) ? {...row, retrying:true} : row)}) : undefined,
                 onRetryContent: () => {
                   if (session.memoryBridgeState.status === "error" || (session.memoryBridgeState.status === "ready" &&
                     session.memoryBridgeState.qaCatalogStatus !== "ready")) void session.ensureMemoryBridgeLoaded(true);
@@ -807,9 +893,19 @@ function DateCompanionShellContent({
           ) : null}
           {screen === "recap" ? (
             <CompanionRecap
-              key={recapInteraction?.sourceUploadId ?? recapInteraction?.id}
+              key={JSON.stringify([readingScope,recapInteraction?.sourceUploadId ?? recapInteraction?.id])}
+              readingScope={readingScope}
+              archiveHref={verifiedCompanionId
+                ? bookPersonHref(verifiedCompanionId) + "?section=archive&filter=meeting"
+                : bookPersonHref(null, "directory")}
               bookHomeHref={screenPath("home")}
-              onReturnToSourceOrigin={preparationReturnTo ? () => router.push(preparationReturnTo, { scroll: false }) : returningToHomeSource ? () => router.back() : undefined}
+              onReturnToSourceOrigin={preparationReturnTo ? () => router.push(preparationReturnTo, { scroll: false })
+                : returningToHomeSource || (searchParams?.get("from") === "prepare-records" &&
+                  matchesPrepareSource(readingScope, recapInteraction?.sourceUploadId ?? recapInteraction?.id, props.initialSegmentId))
+                  ? () => router.back() : undefined}
+              accountId={auth.user.id} relationshipId={scopeRelationship}
+              onReread={recapInteraction?.relationshipInteractionId
+                ? () => session.readSavedMeeting(recapInteraction.relationshipInteractionId!, true) : undefined}
               relationshipName={relationshipName}
               chapters={chapters}
               initialSegmentId={props.initialSegmentId}
@@ -873,6 +969,7 @@ function DateCompanionShellContent({
             />
           ) : null}
           {showPreparationRecords && <CompanionPrepare
+            readingScope={readingScope} notebookId={searchParams?.get("preparation")} newDraft={searchParams?.get("draft")==="new"}
             items={viewModel.prepare.items} openPromises={viewModel.prepare.openPromises}
             relationshipName={relationshipName} latestInteractionId={latestConfirmedInteractionId} onOpenSource={openSource}
           />}

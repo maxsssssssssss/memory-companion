@@ -6,6 +6,7 @@ import type { DayPayload } from "@/lib/domain/day-payload";
 import { QA_INSUFFICIENT_EVIDENCE_ANSWER } from "@/lib/domain/qa-copy";
 import type { QuestionAnswer } from "@/lib/domain/types";
 import { CompanionQaPaper, type QaPaperProps } from "./companion-qa-paper";
+import { needsReadingLayout } from "./companion-qa-paper-conversation";
 import { clearQaDrafts, qaDraftKey, readQaDraft } from "./companion-qa-drafts";
 
 const key = qaDraftKey("fixture-account", "relationship", "rel-a", "person-a", 1);
@@ -30,6 +31,114 @@ beforeEach(() => {
 afterEach(() => { cleanup(); clearQaDrafts("fixture-account"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("正式问答纸面", () => {
+  const messages = (id: string, n: number): QuestionAnswer => ({
+    id, uploadId: "person-a", question: "同一个问题", answer: "简短答复", createdAt: "2026-12-22T12:00:00Z",
+    citedSegmentIds: [], citations: Array.from({ length: n }, (_, i) => ({
+      id: "E" + i, title: "原始转写片段", startSeconds: i, endSeconds: i + 1,
+      excerpt: "原话" + i, sourceSegmentIds: ["seg" + i]
+    }))
+  });
+
+  it("distinguishes two plus one sources from three in one response, and handles long plain answers", () => {
+    const a = messages("a", 2), b = messages("b", 1);
+    expect(needsReadingLayout([a, b], 960)).toBe(false);
+    expect(needsReadingLayout([messages("c", 3)], 960)).toBe(true);
+    expect(needsReadingLayout([{ ...messages("d", 0), answer: "很长的答复。".repeat(40) }], 960)).toBe(true);
+    expect(needsReadingLayout([a, b, messages("c", 0)], 960)).toBe(true);
+  });
+
+  it("keeps the streamed paragraph nodes and text measure when a long reply is signed", async () => {
+    const text = "首先。\n" + "细节和长一点的补充。".repeat(30);
+    const reply = { ...messages("long", 0), answer: text };
+    let finish!: (answer: QuestionAnswer) => void;
+    const onAsk = () => new Promise<QuestionAnswer>(resolve => { finish = resolve; });
+    const { rerender } = render(<CompanionQaPaper {...base} onAsk={onAsk}/>);
+    open();
+    fireEvent.change(input(), { target: { value: reply.question } });
+    fireEvent.click(button("发送"));
+    rerender(<CompanionQaPaper {...base} onAsk={onAsk}
+      qaState={{ status:"streaming", question:reply.question, committedText:text }}/>);
+    const paragraphs = () => Array.from(document.querySelectorAll(".qa-prose p"));
+    const before = paragraphs();
+    const pane = before[0].closest(".qa-scroll");
+    const density = pane?.getAttribute("data-dense");
+    expect(before.map(p => p.textContent)).toEqual(text.split("\n"));
+    rerender(<CompanionQaPaper {...base} onAsk={onAsk} answers={[reply]}
+      qaState={{ status:"complete", answer:reply }}/>);
+    await act(async () => { finish(reply); });
+    expect(paragraphs()[1]).toBe(before[1]);
+    expect(pane).toHaveAttribute("data-dense", density);
+    expect(document.querySelector(".qa-pending")).toBeNull();
+  });
+
+  it("keeps the pending row while the external history store completes before the request promise", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => Object.assign(new EventTarget(), { matches: query.includes("reduce") }));
+    const first = messages("a", 0), second = messages("b", 0);
+    let resolve!: (value: QuestionAnswer) => void;
+    const onAsk = vi.fn(() => new Promise<QuestionAnswer>(done => { resolve = done; }));
+    const {rerender} = render(<CompanionQaPaper {...base} answers={[first]} onAsk={onAsk}/>);
+    open();
+    fireEvent.change(input(), { target: { value: second.question } });
+    fireEvent.compositionStart(input());
+    fireEvent.keyDown(input(), {key:"Enter", keyCode:229});
+    fireEvent.compositionEnd(input());
+    fireEvent.keyDown(input(), {key:"Enter", repeat:true});
+    expect(onAsk).not.toHaveBeenCalled();
+    fireEvent.keyDown(input(), {key:"Enter"});
+    fireEvent.keyDown(input(), {key:"Enter"});
+    expect(onAsk).toHaveBeenCalledOnce();
+    const rows = () => Array.from(document.querySelectorAll(".qa-pair"));
+    const before = rows();
+    expect(before).toHaveLength(2);
+    rerender(<CompanionQaPaper {...base} answers={[first, second]} onAsk={onAsk}
+      qaState={{status:"complete", answer:second}}/>);
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0]).toBe(before[0]);
+    expect(rows()[1]).toBe(before[1]);
+    expect(rows()[1]).toHaveTextContent(second.answer);
+    await act(async () => resolve(second));
+    expect(rows()[1]).toBe(before[1]);
+  });
+
+  it("pins saved evidence by citation and segment ids across reordered results and removes stale details", () => {
+    const record = messages("a", 2);
+    const sources: QaPaperProps["sources"] = record.citations!.map((c, i) => ({
+      id:"seg" + i, uploadId:"album", segmentIds:c.sourceSegmentIds, recordingDate:"2026-01-30",
+      quote:c.excerpt, startSeconds:i, endSeconds:i+1, presentation:"direct_quote", kind:"transcript", canOpenTranscript:false
+    }));
+    const view = (item: QuestionAnswer) => <CompanionQaPaper {...base} answers={[item]} sources={sources}/>;
+    const {rerender} = render(view(record));
+    open();
+    fireEvent.click(button("展开其余 1 条依据"));
+    fireEvent.click(button(/查看原话，第 2/));
+    const active = () => document.querySelector(".qa-reading-paper");
+    expect(active()).toHaveTextContent("原话1");
+    rerender(view({...record, citations:[...record.citations!].reverse()}));
+    expect(active()).toHaveTextContent("原话1");
+    rerender(view({...record, citations:record.citations!.slice(0, 1)}));
+    expect(active()).toHaveTextContent("无法核验");
+    expect(active()).not.toHaveTextContent("原话1");
+  });
+
+  it("stops following a stream at the new question and preserves an explicit upward reading position", () => {
+    const onAsk = () => new Promise<null>(() => {});
+    const {rerender} = render(<CompanionQaPaper {...base} onAsk={onAsk}/>);
+    open();
+    const pane = screen.getByLabelText("问答内容");
+    Object.defineProperties(pane, {clientHeight:{value:400}, scrollHeight:{value:1200}});
+    fireEvent.change(input(), {target:{value:"这次的问句"}});
+    fireEvent.click(button("发送"));
+    const stream = (committedText: string) => rerender(<CompanionQaPaper {...base} onAsk={onAsk}
+      qaState={{status:"streaming", question:"这次的问句", committedText}}/>);
+    pane.scrollTop = 153;
+    fireEvent.scroll(pane);
+    stream("第一段");
+    stream("第一段。第二段。");
+    expect(pane.scrollTop).toBe(153);
+    fireEvent.click(button(/查看新回答/));
+    expect(input()).toHaveFocus();
+  });
+
   it("cancels an active recording answer on Escape and returns focus to the recap trigger", () => {
     const onCancel = vi.fn();
     const props: QaPaperProps = { ...base, mode: "current-interaction", title: "散步",

@@ -15,6 +15,7 @@ import { PreviewError, type PreviewRecord, type PreviewSnapshot } from "./prepar
 import { loadPreparationEditor } from "./prepare-notebook/load-editor";
 import type { DiscussionFocusRequest } from "./prepare-notebook/notebook";
 import "./prepare-notebook/notebook.css";
+import "./prepare-notebook/inserts.css";
 
 export interface CompanionPreparationBookProps {
   session: DateCompanionSessionValue;
@@ -34,6 +35,16 @@ const onSpreadResize = (notify: () => void) => {
   return () => viewport.removeEventListener("change", notify);
 };
 
+// Only the hint is deferred. The reader and its layout never wait for it.
+function SwitchHint() {
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setWaiting(true), 200);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return <p role="status">{waiting ? preparationRestoreLabel : null}</p>;
+}
+
 function OpeningChat() {
   return <>
     <div className="prep-chat-scroll" aria-hidden="true"><div className="prep-opening-chat-lines"><i /><i /></div></div>
@@ -43,20 +54,21 @@ function OpeningChat() {
   </>;
 }
 
-export function PreparationRestoring({ existing = false, chatTab = false, error, retry }: {
-  existing?: boolean; chatTab?: boolean; error?: string; retry?: () => void;
+export function PreparationRestoring({ existing = false, chatTab = false, switching = false, error, retry }: {
+  existing?: boolean; chatTab?: boolean; switching?: boolean; error?: string; retry?: () => void;
 }) {
   const narrow = useSyncExternalStore(onSpreadResize, () => window.matchMedia?.(narrowSpread).matches ?? false, () => false);
   const showContours = existing && !error;
   const mobileChat = showContours && narrow && chatTab;
-  return <div className="prep-app prep-opening" data-embedded="true" data-mobile-view={mobileChat ? "chat" : "preparations"}>
-    <div className="prep-toolbar" aria-hidden="true"><span className="prep-opening-title" /><div className="prep-opening-tools" /></div>
+  return <div className="prep-app prep-opening" data-switching={switching || undefined} data-embedded="true" data-mobile-view={mobileChat ? "chat" : "preparations"}>
+    <div className="prep-toolbar" aria-hidden="true"><span className="prep-opening-title">{switching && "准备手帐"}</span>
+      <div className="prep-opening-tools">{switching && <><span className="prep-opening-records">见面前看一眼 <span>↗</span></span><span>资料范围</span><span>关联复盘</span><span>···</span></>}</div></div>
     <div className="prep-mobile-tabs" aria-hidden="true"><span>留下的准备</span><span>继续聊聊</span></div>
     <section className="prep-book" aria-label="准备手帐">
       <section className={mobileChat ? "prep-right prep-right-content prep-opening-mobile-chat" : "prep-left"}><header className="prep-page-head">
         <h1>{mobileChat ? "继续聊聊" : "这次想记得的事"}</h1>
         {error ? <><p role="alert">{error}</p><button className="prep-text-button" onClick={retry}>重新读取</button></> :
-          <p role="status">{preparationRestoreLabel}</p>}
+          switching ? <SwitchHint /> : <p role="status">{preparationRestoreLabel}</p>}
       </header>{mobileChat ? <OpeningChat /> : showContours ? <>
         <div className="prep-section-tabs" aria-hidden="true" />
         <div className="prep-notes-scroll" aria-hidden="true"><div className="prep-notes">
@@ -64,11 +76,12 @@ export function PreparationRestoring({ existing = false, chatTab = false, error,
             <div className="prep-note-text prep-opening-ink"><i /><i /></div>
           </div>
         </div></div>
-      </> : null}</section>
+      </> : switching ? <div className="prep-notes-scroll" aria-hidden="true" /> : null}</section>
       {!mobileChat && <section className="prep-right"><div className="prep-right-content"><header className="prep-page-head">
         <h2>继续聊聊</h2>
         {showContours && <p className="prep-opening-subtitle" aria-hidden="true" />}
-      </header>{showContours && <OpeningChat />}</div></section>}
+      </header>{(showContours || switching) && <OpeningChat />}</div></section>}
+      {switching && <div className="prep-side-tabs" aria-hidden="true"><span>聊过的</span><span>过往线索</span></div>}
       {mobileChat && <div className="prep-side-tabs prep-opening-side-space" aria-hidden="true" />}
     </section>
     <div className="prep-footer" aria-hidden="true" />
@@ -118,7 +131,10 @@ export function CompanionPreparationBook({ session, initialDiscussionId, recordH
       onUnauthorized: () => current.current.onUnauthorized?.(),
       readRecord: async source => {
         if (!alive() || !relationshipId || !source.valid || !source.interactionId) return null;
-        const detail = await api.getInteractionDetail(relationshipId, source.interactionId);
+        const detail = await api.getInteractionDetail(relationshipId, source.interactionId).catch((error: unknown) => {
+          if (alive()) current.current.session.handleSourceError(accountId, relationshipId, source.interactionId, error);
+          throw error;
+        });
         if (!alive()) return null;
         if (detail.relationshipId !== relationshipId || detail.id !== source.interactionId || detail.sourceState === "explicitly_deleted"
           || detail.status !== "confirmed" || !detail.confirmedAt) throw new PreviewError("unavailable", "这份来源记录已不可用，请重新读取讨论。");
@@ -133,7 +149,7 @@ export function CompanionPreparationBook({ session, initialDiscussionId, recordH
           sources: [source], segments: [{ id: evidence.sourceSegmentId, speaker: savedSpeaker, text: source.quote,
             time: preparationSourceTime(evidence.startSeconds) ?? "" }],
           sourceDetails: { [source.id]: { presentation: "direct_quote", speakerLabel: savedSpeaker, time: preparationSourceTime(evidence.startSeconds) } } };
-        const parsed = DayPayloadSchema.safeParse(readLocalDayPayload(detail.sourceUploadId));
+        const parsed = DayPayloadSchema.safeParse(readLocalDayPayload(detail.sourceUploadId, accountId));
         if (!parsed.success || parsed.data.upload.id !== detail.sourceUploadId || (parsed.data.job?.status ?? parsed.data.upload.status) !== "ready") return record;
         const target = parsed.data.segments.find(segment => segment.id === evidence.sourceSegmentId);
         if (!target || target.text.normalize("NFKC").trim() !== source.quote.normalize("NFKC").trim()
@@ -174,11 +190,25 @@ export function CompanionPreparationBook({ session, initialDiscussionId, recordH
     if (!adapter) return;
     // history.replaceState can bind a first send before Next's search-param
     // snapshot rerenders the shell. Its stale null prop must not erase that ID.
-    const target = browserDiscussionTarget(initialDiscussionId);
-    if (requestedNavigation.current?.adapter === adapter && requestedNavigation.current.id === target) return;
-    requestedNavigation.current = { adapter, id: target };
-    if (target && adapter.getSnapshot().currentDiscussionId !== target) void adapter.openDiscussion(target).catch(() => {});
-    else if (target === null && adapter.getSnapshot().currentDiscussionId !== null) adapter.setCurrentDiscussion(null);
+    const syncDiscussion = (fromHistory: boolean) => {
+      const target = browserDiscussionTarget(initialDiscussionId);
+      if (!fromHistory && requestedNavigation.current?.adapter === adapter && requestedNavigation.current.id === target) return;
+      requestedNavigation.current = { adapter, id: target };
+      const current = adapter.getSnapshot();
+      if (current.loggedOut || current.currentDiscussionId === target) return;
+      if (target) void adapter.openDiscussion(target).catch(() => {});
+      else if (target === null) adapter.setCurrentDiscussion(null);
+    };
+    // A local push can still be awaiting its receipt when Back restores the
+    // original URL. The shell prop can remain unchanged throughout that trip.
+    const restore = () => {
+      const { pathname, search } = window.location;
+      if (pathname !== "/date-companion/a/prepare" || new URLSearchParams(search).get("section") === "records") return;
+      syncDiscussion(true);
+    };
+    syncDiscussion(false);
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
   }, [adapter, initialDiscussionId]);
   useLayoutEffect(() => { adapter?.updateContext({ relationshipName, relationshipStatus }); }, [adapter, relationshipName, relationshipStatus]);
 
@@ -247,16 +277,16 @@ function BookMaterials({ adapter, initialDiscussionId, session, relationshipName
     interactions: [...session.viewModel.person.interactions, ...session.viewModel.recap.history],
     speakerLabel: session.sourceSpeakerLabel
   }), [session.viewModel.prepare, session.viewModel.person.interactions, session.viewModel.recap.history, session.sourceSpeakerLabel, relationshipName]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!adapter) return;
     const detailError = session.detailReadState.status === "error" ? session.detailReadState.message : null;
     const memoryError = session.memoryBridgeState.status === "error" ? session.memoryBridgeState.message : null;
     const loading = session.relationshipState.status === "ready" && (!session.relationshipDetailsLoaded || session.memoryBridgeState.status === "idle" || session.memoryBridgeState.status === "loading");
     const unmapped = session.memoryBridgeState.status === "ready" && session.memoryBridgeState.mapping?.status !== "confirmed";
-    adapter.updateMaterials({ ...materials,
+    adapter.updateMaterials({ ...materials, withheldInteractionIds: session.withheldInteractionIds,
       status: detailError || memoryError ? "error" : loading ? "loading" : unmapped && !materials.clues?.length ? "unmapped" : materials.status,
       error: detailError ?? memoryError });
-  }, [adapter, materials, session.relationshipState.status, session.relationshipDetailsLoaded, session.detailReadState, session.memoryBridgeState]);
+  }, [adapter, materials, session.withheldInteractionIds, session.relationshipState.status, session.relationshipDetailsLoaded, session.detailReadState, session.memoryBridgeState]);
   const formalRecordHref = (source: PreparationSource) => {
     if (recordHref) return recordHref(source);
     const url = new URL(source.href, window.location.origin);
@@ -271,8 +301,9 @@ function BookMaterials({ adapter, initialDiscussionId, session, relationshipName
   // account, discussion draft and identity projection all belong to this read.
   // A later refresh of optional person materials must not unmount a composer
   // that the user is already typing in.
-  if (adapter && snapshot?.error && restoredAdapter.current !== adapter) {
-    return <PreparationRestoring error={snapshot.error} retry={() => void adapter.load().catch(() => {})} />;
+  if (adapter && snapshot?.error) {
+    return <PreparationRestoring switching={restoredAdapter.current === adapter} error={snapshot.error}
+      retry={() => void adapter.load().catch(() => {})} />;
   }
   if (editor === "failed") {
     return <PreparationRestoring error="准备手帐未能加载。" retry={() => setEditor(null)} />;
@@ -284,7 +315,7 @@ function BookMaterials({ adapter, initialDiscussionId, session, relationshipName
     // a cached mobile tab. Bind that preference to a confirmed discussion.
     const firstRead = !adapter || restoredAdapter.current !== adapter;
     const existing = firstRead && !!target && (!known || !!(known.items.length || known.messages.length));
-    return <PreparationRestoring existing={existing} chatTab={!!known && adapter?.readDraft(known.id).mobileView === "chat"} />;
+    return <PreparationRestoring key={firstRead ? "initial" : target ?? "new"} switching={!firstRead} existing={existing} chatTab={!!known && adapter?.readDraft(known.id).mobileView === "chat"} />;
   }
   const visitSource = (href: string) => {
     const discussion = snapshot.currentDiscussionId && adapter.getDiscussion(snapshot.currentDiscussionId);

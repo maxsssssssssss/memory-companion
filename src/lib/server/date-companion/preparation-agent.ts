@@ -3,7 +3,7 @@ import type Database from "better-sqlite3";
 import { z } from "zod";
 import { qaQuotedRanges } from "@/lib/domain/qa-citation-text";
 import type { PreparationSource, PreparationView } from "@/lib/domain/date-companion-preparation";
-import { effectivePreparationInteractionIds, preparationChoiceState, PreparationCreateSchema, PreparationTurnSchema, PreparationRetrySchema, PreparationMutationSchema, PreparationDeleteSchema } from "@/lib/domain/date-companion-preparation";
+import { effectivePreparationInteractionIds, preparationChoiceState, preparationTurnEffects, PreparationCreateSchema, PreparationTurnSchema, PreparationRetrySchema, PreparationMutationSchema, PreparationDeleteSchema } from "@/lib/domain/date-companion-preparation";
 import { AgentRuntime } from "@/lib/server/agent/runtime";
 import { AgentStore } from "@/lib/server/agent/store";
 import { agentDecisionRequest, createAgentDecisionProvider } from "@/lib/server/agent/model";
@@ -128,10 +128,6 @@ function explicitWithdrawal(view: PreparationView, text: string) {
   return choices.length === 1 ? choices[0].id : undefined;
 }
 
-function anotherEncounter(text: string) {
-  return /^(?:(?:后来|之后|这几天|这周|昨天|今天|周末|我们|我和\s*Ta|跟\s*Ta|和\s*Ta)[，,\s]*){0,3}(?:又见(?:了一(?:次面?|面)|面了|过一(?:次|面))|(?:第二次|第三次|又一次)(?:见完面|见面结束|见了面))(?=$|[。，,！!\s]|是|时|之后)/u.test(text)
-    && !/[？?]|(?:没有|还没|计划|打算|要不要)/u.test(text.split(/[。！!\n]/u, 1)[0]);
-}
 function planningUpdates(view: PreparationView, {date, constraints}: z.infer<typeof Reply>) {
   const user = view.messages.at(-1)!;
   // In a retrospective, the recording's date and circumstances describe the
@@ -810,20 +806,14 @@ export class PreparationAgentService {
       if (!message) throw new DcConflictError("preparation_retry_unavailable");
       parsed = { operationKey: input.operationKey, expectedVersion: input.expectedVersion, text: message.text, kind: message.kind };
     }
-    const firstClause = parsed.text.split(/[，,。！？!?\n]/u, 1)[0];
-    const reportedLastMeeting = /^(?:上次|那次)(?:见面(?:时|后)?)?(?:并)?没(?:有)?(?:聊|提|用)/u.test(firstClause)
-      && !/[吗么吧]$/u.test(firstClause) && !/^[^，,。！!\n]*[？?]/u.test(parsed.text);
-    const newEncounter = anotherEncounter(parsed.text);
-    const feedback = newEncounter || reportedLastMeeting || /(?:回来(?:了|记一下)|后来(?:发生|我们|我|Ta|她|他)|没用上|见完(?:了|面)|实际发生|准备的内容)/u.test(parsed.text);
-    const kind = parsed.kind !== "message" ? parsed.kind : /^(?:不是|不对|纠正|我说错|其实|(?:我)?(?:改主意|改变主意)了)/u.test(parsed.text) ? "correction" : feedback ? "feedback" : "message";
-    const unlinkCommand = /^(?:这次|本次|现在)?(?:请)?(?:(?:不再用|不用|别用)(?:这份|刚关联的|这次关联的)(?:相处记录|记录|复盘)|取消(?:本次|这次)?关联)(?:了)?(?=$|[。！，!,\s])/u.exec(parsed.text);
+    const { kind, newEncounter, unlinkCommand, revokeHistory } = preparationTurnEffects(parsed);
     const before = this.repository.active(accountId, id);
     const retryStart = retry && this.repository.retry(accountId, id, retry);
     if (retryStart?.replayed) return this.get(accountId, id);
     const start = retryStart ?? this.repository.begin(accountId, id, {
       ...parsed, kind, ...(newEncounter ? {newEncounter:true} : {}),
       withdrawItemId: explicitWithdrawal(view,parsed.text),
-      unlinkReview: !!unlinkCommand, revokeHistory: /^(?:这次|本次|现在|我)?(?:不(?:用|想用|要用)|别用|撤回)(?:以前的?|之前的?|旧的?|全部的?|所有的?)?(?:历史(?:资料|记录)?|资料|记录)/u.test(parsed.text.trim())
+      unlinkReview: !!unlinkCommand, revokeHistory
     });
     if (!start.generationId || !start.taskId || start.version === undefined)
       return this.get(accountId, id);

@@ -1,3 +1,4 @@
+import { sessionFetch } from "./session-change";
 import type { LearningPage, LearningPageSummary, LearningSource } from "@/lib/domain/learning";
 import type { FrameworkEdit, FrameworkView } from "@/lib/domain/learning-framework";
 import type { NodeConversation, OverviewView } from "@/lib/domain/learning-study";
@@ -141,20 +142,27 @@ export function learningErrorMessage(error: unknown, stage?: "overview"): string
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`/api/learning/pages${path}`, { ...init, cache: "no-store", credentials: "same-origin" });
+  const response = await sessionFetch(`/api/learning/pages${path}`, { ...init, cache: "no-store", credentials: "same-origin" });
   const body = await response.json();
   if (!response.ok) throw new LearningApiError(response.status, typeof body.error === "string" ? body.error : "request_failed");
   return body as T;
 }
 const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 export const LEARNING_INVALIDATION_CHANNEL = "learning-material-deletion";
+export function learningInvalidationChannel() {
+  try {
+    return typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(LEARNING_INVALIDATION_CHANNEL);
+  } catch { return null; }
+}
 function notifyDeletion(pageId: string) {
-  if (typeof BroadcastChannel === "undefined") return;
-  const channel = new BroadcastChannel(LEARNING_INVALIDATION_CHANNEL);
-  channel.postMessage({ pageId }); channel.close();
+  const channel = learningInvalidationChannel();
+  if (!channel) return;
+  try { channel.postMessage({ pageId }); }
+  catch { /* A notification failure cannot undo the server receipt. */ }
+  finally { channel.close(); }
 }
 export async function learningPdfResponse(pageId: string, materialId: string, signal: AbortSignal, head = false) {
-  const response = await fetch(`/api/learning/pages/${encodeURIComponent(pageId)}/materials/${encodeURIComponent(materialId)}/pdf`, {
+  const response = await sessionFetch(`/api/learning/pages/${encodeURIComponent(pageId)}/materials/${encodeURIComponent(materialId)}/pdf`, {
     method: head ? "HEAD" : "GET", credentials: "same-origin", cache: "no-store", signal
   });
   if (!response.ok) throw new LearningApiError(response.status, response.status === 410 ? "material_deleted" : response.status === 401 ? "unauthenticated" : "pdf_not_found");

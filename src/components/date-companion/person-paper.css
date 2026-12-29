@@ -1,0 +1,85 @@
+/* The route still owns layout. Only unprinted public materials cross its boundary. */
+[data-person-passage] {
+  --grain:url("/companion-home/fiber.webp");
+  --texture:var(--grain);
+  --edge:clamp(14px,1.32vw,22px);
+  --index:clamp(52px,5.86vw,96px);
+  --band:clamp(38px,3.7vw,63px);
+  --pocket:clamp(52px,5.66vw,96px);
+  position:fixed; left:0; top:0; width:0; height:0;
+  z-index:8; pointer-events:none; user-select:none;
+}
+[data-person-passage] * { pointer-events:none; box-sizing:border-box; }
+.pp-card,.pp-folder.folio-cover,.pp-swatch:is(.folio-shared,.folio-meeting),.pp-reading {
+  position:absolute; left:0; top:0; margin:0; padding:0;
+  isolation:isolate;
+}
+.pp-folder .pp-swatch .folio-stock { inset:0; }
+.pp-card { container-type:inline-size; }
+.pp-peer { position:absolute;top:0;left:0;border-radius:4%; background-image:linear-gradient(var(--tone),var(--tone)),var(--grain);background-blend-mode:multiply;box-shadow:1px 9px 15px -4px #67321b38; }
+[data-reveal="deck"] .person-directory-link[data-returning="title"] {opacity:1;z-index:9;}
+[data-reveal="deck"] [data-returning="title"] > :not(.cc-name) {opacity:var(--pp-paper);}
+[data-reveal="deck"] [data-returning="title"] > .cc-name {opacity:var(--pp-early);transform-origin:top left;}
+.person-scrapbook > .scrap-board:is([data-reveal],:has([data-at-card])) { isolation:auto; }
+[data-reveal="folio"] .folio-name,[data-at-card] { pointer-events:none; }
+.pp-card .cc-shadow { box-shadow:0 10px 14px -4px #67321b44,5px 23px 28px -9px #71463859; }
+.pp-card .cc-shadow::after { box-shadow:0 5px 10px -2px #78462b4f; }
+.pp-card .cc-face { background-size:auto,540px 430px,auto; }
+.pp-folder .folio-vellum::after,.pp-folder .folio-stock::after {filter:none;opacity:.23;}
+.pp-folder .folio-index {filter:none;}
+.pp-folder .folio-shared .folio-stock { filter:drop-shadow(3px 5px 5px #6d47582a); }
+.pp-swatch .folio-stock::before {box-shadow:inset 1px 1px #fff9fa87, 0 6px 13px #75483824;}
+.pp-reading .ix-stock { filter:drop-shadow(2px 6px 7px #703d422d);}
+.pp-reading .ix-curl {filter:drop-shadow(1px 3px 3px #703d4234);}
+.pp-folder .folio-bind {overflow:hidden;}
+[data-reveal="folio"] .folio-lead {translate:0 calc(var(--pp-cut,0) * -1px);}
+
+.pp-card[data-stock="0"] :is(.cc-face,.cc-edge) { inset:-1.85% -.95% -2.85% -2%; }
+.pp-card[data-stock="0"] .cc-press { top:.3%; }
+.pp-card[data-stock="1"] .cc-press { top:-6%; }
+.pp-card .pp-silk { padding:0; }
+.pp-wait { position:fixed; inset:56% 12px auto; text-align:center; color:#6e3e38; font:clamp(16px,1.5vw,22px)/1.45 var(--home-serif); }
+.pp-wait:empty {display:none;}
+.pp-peer {background-size:auto,420px auto;}
+[data-reveal="index"] .ix-directory {clip-path:inset(-18px var(--pp-trim,0%) -16px -18px);}
+/* During a measured arrival only the card's wait cue is visible. Keep the
+   existing live status, without growing the hidden cover by one line. */
+html[data-arriving="folio"] [data-flight-status="pending"] > .scrap-read-status {
+  position:absolute; width:1px; height:1px; margin:0; overflow:hidden; clip-path:inset(50%);
+}
+html[data-arriving] main[data-edition="book-person"] :is(.person-scrapbook:not(:has([data-at-card])),.calling-cards),
+html[data-arriving] main[data-edition="book-person"] .person-scrapbook:has([data-at-card]) :is(.scrap-read-status,.folio-back,.folio-end,.folio-cover,.folio-name > span) {
+  opacity:0; pointer-events:none;
+}
+[data-reveal="deck"] .person-directory-link[data-returning] {opacity:var(--pp-paper);}
+[data-reveal="deck"] :is(.cc-heading,footer,.cc-check,.cc-blank) {opacity:var(--pp-early);}
+[data-reveal="deck"] .person-directory-link:not([data-returning]) {opacity:var(--pp-peers);}
+[data-reveal="folio"] .folio-name,[data-at-card] {position:relative;z-index:9;opacity:var(--pp-label,1);transform-origin:top left;}
+[data-reveal="folio"] .folio-name h1 { transform-origin:top left; }
+[data-reveal="folio"] .folio-name > span {opacity:var(--pp-early);}
+[data-reveal="folio"] .folio-meeting {translate:0 calc(var(--pp-peach,0) * 1px);}
+[data-reveal="folio"] .folio-shared {translate:0 calc(var(--pp-purple,0) * 1px);}
+[data-reveal="folio"] .folio-turn {translate:calc(var(--pp-turn,0) * -4px) calc(var(--pp-turn,0) * -7px);rotate:calc(var(--pp-turn,0) * -1.7deg);}
+[data-reveal="folio"] .folio-back {opacity:var(--pp-early);}
+[data-reveal="folio"] .folio-end {opacity:var(--pp-notes);}
+[data-reveal="folio"] .folio-cover {opacity:var(--pp-paper);}
+[data-reveal="folio"] :is(.folio-lead,.folio-message) {opacity:var(--pp-lead);}
+[data-reveal="folio"] .folio-notes section > :not(.folio-stock) {opacity:var(--pp-notes);}
+[data-reveal="index"] :is(.ix-top,.ix-filters,.ix-status) {opacity:var(--pp-early);}
+[data-reveal="index"] .ix-directory {opacity:var(--pp-rail); translate:calc(-1px * var(--pp-offset)) 0;}
+[data-reveal="index"] [data-index-paper] {opacity:var(--pp-paper);}
+[data-reveal="index"] .ix-letter > :not(.ix-stock,.ix-curl,.ix-liner) {opacity:var(--pp-lead);}
+[data-drying] :is(.folio-cover,.folio-end,.ix-directory,[data-index-paper],.cc-stack) {pointer-events:none;}
+@media(max-width:760px) {
+  [data-person-passage] {--index:clamp(32px,7.8vw,50px); --band:clamp(18px,4.85vw,30px); --edge:12px; --pocket:35px;}
+}
+@media(prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  @media(hover:hover) and (pointer:fine) {
+    .calling-cards .person-directory-link { transition:translate 135ms cubic-bezier(.22,.72,.18,1); }
+    .calling-cards:not([data-reveal]) .person-directory-link:hover {translate:0 -2px;}
+    .calling-cards .cc-stack .person-directory-link:active {translate:0 1px; transition-duration:70ms;}
+  }
+  .ix-row[data-selected=true]::before {animation:ink-dry 128ms ease-out;}
+  .ix-promise span {transition:background-color 138ms,color 138ms;}
+}
+@keyframes ink-dry {from{opacity:.42} to{opacity:1}}

@@ -508,6 +508,138 @@ describe("DateCompanionSessionController", () => {
     if (action === "logout") expect(controller.getSnapshot().auth.status).toBe("anonymous");
   });
 
+  it.each([403, 404])("withdraws a previously loaded recap on %i until an authorized detail read succeeds", async status => {
+    const full = confirmedPersonCatalogView(), record = full.interactions[0];
+    const refused = new DateCompanionApiError({ status, code: "interaction_detail_unavailable" });
+    const getInteractionDetail = vi.fn(async () => record)
+      .mockResolvedValueOnce(record).mockRejectedValueOnce(refused)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch")).mockRejectedValueOnce(refused);
+    const controller = new DateCompanionSessionController({
+      api: fakeApi({ getRelationshipView: async () => full, getInteractionDetail }),
+      cache: memoryCache().cache, storage: window.localStorage
+    });
+    await controller.initialize();
+    controller.selectRelationshipInteraction(record.id);
+    await controller.retryInteractionDetail();
+    expect(controller.getSnapshot().viewModel.recap.items).toHaveLength(1);
+    await expect(controller.readSavedMeeting(record.id,true)).rejects.toThrow();
+    const hidden = () => {
+      const {viewModel} = controller.getSnapshot();
+      expect(viewModel.recap.items).toHaveLength(0);
+      expect(viewModel.recap.history).toHaveLength(0);
+      expect(JSON.stringify(viewModel)).not.toContain(record.recapItems[0].displayedText);
+      expect(controller.relationshipQaSources()).toHaveLength(0);
+    };
+    hidden();
+    // Removing the denied detail re-runs the route selection in the shell.
+    expect(controller.selectRelationshipInteraction(record.id)).toBe(true);
+    await Promise.resolve();
+    expect(getInteractionDetail).toHaveBeenCalledTimes(2);
+    expect(controller.getSnapshot().detailReadState).toMatchObject({status:"error",targetUnavailable:true});
+    hidden();
+    const retry = controller.retryInteractionDetail();
+    await Promise.resolve();
+    expect(controller.getSnapshot().detailReadState).toMatchObject({status:"loading",targetUnavailable:true});
+    hidden();
+    await retry;
+    expect(controller.getSnapshot().detailReadState).toMatchObject({status:"error",targetUnavailable:true});
+    controller.selectRelationshipInteraction(null);
+    hidden();
+    controller.selectRelationshipInteraction(record.id);
+    await controller.retryInteractionDetail();
+    hidden();
+    expect(getInteractionDetail).toHaveBeenCalledTimes(4);
+    await controller.retryInteractionDetail();
+    expect(getInteractionDetail).toHaveBeenCalledTimes(5);
+    expect(controller.getSnapshot().viewModel.recap.items).toHaveLength(1);
+    controller.dispose();
+  });
+
+  it("cannot recover a refused transcript from an active cached day", async () => {
+    const full = confirmedPersonCatalogView(), record = full.interactions[0];
+    const cache = memoryCache({ upload_1:payload() });
+    const getInteractionDetail = vi.fn(async () => record).mockResolvedValueOnce(record)
+      .mockRejectedValueOnce(new DateCompanionApiError({status:403, code:"forbidden"}));
+    const controller = new DateCompanionSessionController({
+      api: fakeApi({getRelationshipView: async () => full, getInteractionDetail}), cache:cache.cache, storage:window.localStorage
+    });
+    await controller.initialize();
+    expect(controller.selectCachedInteraction("upload_1")).toBe(true);
+    await controller.retryInteractionDetail();
+    expect(controller.currentInteractionQaAvailability().enabled).toBe(true);
+    await expect(controller.readSavedMeeting(record.id,true)).rejects.toThrow();
+    expect(controller.currentInteractionQaAvailability().enabled).toBe(false);
+    expect(controller.selectCachedInteraction("upload_1")).toBe(false);
+    expect(controller.getSnapshot().viewModel.recap.interaction?.transcript).toEqual([]);
+    expect(controller.getSnapshot().viewModel.recap.interaction?.detailLoaded).toBe(false);
+    expect(controller.qaSourceDay("upload_1")).toBeNull();
+    controller.selectRelationshipInteraction(null);
+    await Promise.resolve();
+    expect(getInteractionDetail).toHaveBeenCalledTimes(2);
+    controller.dispose();
+  });
+
+  it.each([403,404])("hides shared detail when an independent source reader receives %i and ignores late reads", async status => {
+    const full = confirmedPersonCatalogView(), record = full.interactions[0];
+    let release!: (value: typeof record) => void;
+    const getInteractionDetail = vi.fn(async () => record).mockResolvedValueOnce(record)
+      .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const controller = new DateCompanionSessionController({
+      api: fakeApi({getRelationshipView: async () => full, getInteractionDetail}),
+      cache: memoryCache().cache, storage: window.localStorage
+    });
+    await controller.initialize();
+    controller.selectRelationshipInteraction(record.id);
+    await controller.retryInteractionDetail();
+    const rejected = new DateCompanionApiError({status,code:"not_found"});
+    controller.handleSourceError("other",record.relationshipId,record.id,rejected);
+    controller.handleSourceError("user_1","other",record.id,rejected);
+    controller.handleSourceError("user_1",record.relationshipId,record.id,new TypeError("Failed to fetch"));
+    expect(controller.getSnapshot().viewModel.recap.items).toHaveLength(1);
+    const late = controller.readSavedMeeting(record.id,true);
+    await Promise.resolve();
+    controller.handleSourceError("user_1",record.relationshipId,record.id,rejected);
+    expect(controller.getSnapshot().viewModel.recap.items).toHaveLength(0);
+    release(record);
+    await expect(late).rejects.toThrow();
+    controller.selectRelationshipInteraction(record.id);
+    await Promise.resolve();
+    expect(getInteractionDetail).toHaveBeenCalledTimes(2);
+    expect(controller.getSnapshot().viewModel.recap.history).toHaveLength(0);
+    expect(controller.getSnapshot().withheldUploadIds).toContain(record.sourceUploadId);
+    expect(controller.relationshipQaSources()).toHaveLength(0);
+    await controller.retryInteractionDetail();
+    expect(controller.getSnapshot().viewModel.recap.items).toHaveLength(1);
+    expect(getInteractionDetail).toHaveBeenCalledTimes(3);
+    controller.dispose();
+  });
+
+  it("withdraws only the matching peer deletion and blocks an earlier in-flight detail", async () => {
+    const full = confirmedPersonCatalogView(), record = full.interactions[0];
+    let release!: (value: typeof record) => void;
+    const getInteractionDetail = vi.fn(async () => record).mockResolvedValueOnce(record)
+      .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const controller = new DateCompanionSessionController({
+      api: fakeApi({ getRelationshipView: async () => full, getInteractionDetail }),
+      cache: memoryCache().cache, storage: window.localStorage
+    });
+    await controller.initialize();
+    controller.selectRelationshipInteraction(record.id);
+    await controller.retryInteractionDetail();
+    const event = {accountId:"user_1",relationshipId:record.relationshipId,kind:"purge",interactionId:record.id};
+    controller.refreshWithdrawalScope({...event,accountId:"other"});
+    expect(controller.getSnapshot().viewModel.recap.items).toHaveLength(1);
+    const pending = controller.readSavedMeeting(record.id,true);
+    await Promise.resolve();
+    controller.refreshWithdrawalScope(event);
+    expect(controller.getSnapshot().viewModel.recap.items).toHaveLength(0);
+    expect(controller.getSnapshot().withheldInteractionIds).toEqual([record.id]);
+    release(record);
+    await expect(pending).rejects.toThrow();
+    expect(controller.getSnapshot().viewModel.recap.history).toHaveLength(0);
+    controller.dispose();
+  });
+
   it("rejects mismatched detail without converting missing content to an empty successful recap", async () => {
     const full = relationshipView(["upload_1"]);
     full.interactions[0].status = "confirmed";
@@ -605,6 +737,27 @@ describe("DateCompanionSessionController", () => {
     expect(controller.getSnapshot().viewModel.currentInteraction?.id).toBe("upload_1");
   });
 
+  it("keeps a recording receipt and its index with the original editor across a peer login", async () => {
+    const controller = new DateCompanionSessionController({
+      api: fakeApi({
+        pollDay: async () => {
+          // The peer completed login while our pending reply was buffered.
+          localStorage.setItem("daily-brief:active-user-id", "user_2");
+          return payload("upload_1", "ready");
+        }
+      }), storage: localStorage, pollIntervalMs: 0
+    });
+    try {
+      await controller.initialize();
+      await controller.upload(new File(["audio"], "date.m4a", { type: "audio/mp4" }), "2026-08-04");
+      expect(localStorage.getItem("daily-brief:active-user-id")).toBe("user_2");
+      for (const part of ["local-day:upload_1", "local-day-index"]) {
+        expect(localStorage.getItem("daily-brief:user_2:" + part)).toBeNull();
+        expect(localStorage.getItem("daily-brief:user_1:" + part)).toContain("upload_1");
+      }
+    } finally { controller.dispose(); }
+  });
+
   it("clears the cache user boundary when the session is anonymous", async () => {
     window.localStorage.setItem("daily-brief:active-user-id", "old_user");
     const controller = new DateCompanionSessionController({
@@ -617,6 +770,25 @@ describe("DateCompanionSessionController", () => {
 
     expect(controller.getSnapshot().auth).toEqual({ status: "anonymous" });
     expect(window.localStorage.getItem("daily-brief:active-user-id")).toBeNull();
+  });
+
+  it("keeps the public entry on the identity API and ignores a superseded failure", async () => {
+    const user = { id: "user_new", email: "new@example.test" };
+    const listRelationships = vi.fn(async () => []);
+    let fail!: (error: Error) => void;
+    const login = vi.fn(() => new Promise<typeof user>((_, reject) => { fail = reject; }));
+    const api = fakeApi({ getCurrentUser: async () => user, listRelationships, login, register: async () => user });
+    const controller = new DateCompanionSessionController({ api, identityOnly: true, storage: window.localStorage });
+    await controller.initialize();
+    expect(controller.getSnapshot().auth).toEqual({ status: "authenticated", user });
+    const slow = controller.login({ email: "old@example.test", password: "password-123" });
+    await controller.register({ email: user.email, password: "password-123", inviteCode: "invitation" });
+    fail(new DateCompanionApiError({ status: 401, code: "invalid_credentials" }));
+    await slow;
+    expect(controller.getSnapshot().auth).toEqual({ status: "authenticated", user });
+    expect(window.localStorage.getItem("daily-brief:active-user-id")).toBe(user.id);
+    expect(listRelationships).not.toHaveBeenCalled();
+    controller.dispose();
   });
 
   it("registers through the real client contract and restores the authenticated session state", async () => {
@@ -1962,6 +2134,25 @@ describe("DateCompanionSessionController", () => {
     expect(createRelationship).not.toHaveBeenCalled();
   });
 
+  it("reconciles a lost creation receipt before enabling another create", async () => {
+    const view = relationshipView();
+    const listRelationships = vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue([view.relationship]);
+    const createRelationship = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    const controller = new DateCompanionSessionController({
+      api: fakeApi({ listRelationships, createRelationship, getRelationshipView: async () => view }),
+      cache: memoryCache().cache, storage: window.localStorage
+    });
+    await controller.initialize();
+    await Promise.all([controller.createRelationship("小满"),controller.createRelationship("小满")]);
+    expect(controller.getSnapshot().relationshipState).toMatchObject({status:"absent",creation:{checkRequired:true}});
+    await controller.createRelationship(undefined,true);
+    expect(controller.getSnapshot().relationshipState).toMatchObject({status:"ready",relationship:{id:view.relationship.id}});
+    expect(createRelationship).toHaveBeenCalledOnce();
+    expect(listRelationships).toHaveBeenCalledTimes(3);
+    controller.dispose();
+  });
+
   it("creates the single relationship only after the explicit user action", async () => {
     const createdView = relationshipView();
     createdView.relationship.displayName = "小满";
@@ -2850,6 +3041,76 @@ describe("DateCompanionSessionController", () => {
     expect(controller.getSnapshot().qaHistory).toEqual([personAnswer]);
   });
 
+  it("keeps separately confirmed turns in this session on quota failure and never retries a completed question", async () => {
+    const storage = window.localStorage;
+    const api = fakeApi(validPersonQaApi({
+      getRelationshipView: async () => relationshipView(["upload_1"]),
+      async *streamPersonQa(input) {
+        yield { type: "meta", version: 1, streamId: "11111111-1111-4111-8111-111111111111" };
+        yield { type: "final", answer: {...answer(input.question, "person_ta"), question:input.question}, source: "provider_stream" };
+        yield { type: "complete", status: "completed" };
+      }
+    }));
+    const controller = new DateCompanionSessionController({ api, cache: memoryCache({ upload_1: payload() }).cache, storage });
+    await controller.initialize();
+    const original = Storage.prototype.setItem;
+    const fail = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function(this: Storage, key, value) {
+      if (key.includes(":person-qa:")) throw new DOMException("full", "QuotaExceededError");
+      original.call(this, key, value);
+    });
+    try {
+      await controller.ask("first");
+      await controller.ask("second");
+      expect(controller.getSnapshot().qaHistory.map(item => item.id)).toEqual(["first", "second"]);
+      expect(controller.getSnapshot().qaState).toMatchObject({status:"complete", historyUnavailable:true});
+      expect(storage.getItem(personQaHistoryKey())).toBeNull();
+    } finally {
+      fail.mockRestore();
+    }
+    await controller.ask("third");
+    await controller.ask("fourth");
+    expect(controller.getSnapshot().qaHistory.map(item => item.id)).toEqual(["first", "second", "third", "fourth"]);
+    expect(JSON.parse(storage.getItem(personQaHistoryKey())!).map((item: QuestionAnswer) => item.id)).toEqual(["third", "fourth"]);
+    controller.dispose();
+  });
+
+  it("retains an unsaved single-meeting turn through same-scope refresh and quota recovery, never another meeting", async () => {
+    const view = relationshipView(["upload_old", "upload_new"]);
+    for (const interaction of view.interactions) {
+      Object.assign(interaction, { status: "confirmed", confirmedAt: PERSON_QA_NOW, sourceState: "server_cleaned" });
+    }
+    const local = memoryCache({ upload_old: payload("upload_old"), upload_new: payload("upload_new") });
+    const append = vi.spyOn(local.cache, "appendQaHistory").mockImplementationOnce(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    const controller = new DateCompanionSessionController({
+      api: fakeApi({
+        getRelationshipView: async () => view,
+        async *streamCurrentInteractionQa(input) {
+          const reply = { ...answer(input.question, input.uploadId), question: input.question, answer: QA_INSUFFICIENT_EVIDENCE_ANSWER };
+          yield { type: "final", answer: reply, source: "provider_stream" };
+          yield { type: "complete", status: "completed" };
+        }
+      }),
+      storage: window.localStorage, cache: local.cache
+    });
+    await controller.initialize();
+    const ids = () => controller.getSnapshot().currentQaHistory.map(turn => turn.id);
+    expect(controller.selectRelationshipInteraction("interaction_1")).toBe(true);
+    await controller.askCurrentInteraction("first");
+    expect(controller.getSnapshot().currentQaState).toMatchObject({ status: "complete", historyUnavailable: true });
+    controller.selectRelationshipInteraction("interaction_1");
+    expect(ids()).toEqual(["first"]);
+    await controller.askCurrentInteraction("second");
+    await controller.askCurrentInteraction("third");
+    expect(ids()).toEqual(["first", "second", "third"]);
+    expect(append).toHaveBeenCalledTimes(3);
+    expect(local.history().map(turn => turn.id)).toEqual(["second", "third"]);
+    expect(controller.selectRelationshipInteraction("interaction_2")).toBe(true);
+    expect(ids()).toEqual([]);
+    controller.dispose();
+  });
+
   it("keeps old person-wide history on disk but sends no unverified prior answer prose into the current relationship", async () => {
     const priorHistory = [1, 2, 3, 4, 5].map((index) => answer(`prior_${index}`, "person_ta"));
     const legacyKey = personQaHistoryKey().replace(/v2$/, "v1");
@@ -3565,6 +3826,51 @@ describe("DateCompanionSessionController", () => {
     await controller.savePersonMapping({ selfPersonId: "person_self", companionPersonId: "person_ta", relationshipType: "partner" });
     expect(setSelfBinding).toHaveBeenCalledWith("person_self", 0, expect.any(AbortSignal));
     expect(updatePersonMapping).toHaveBeenCalledWith("relationship_1", expect.objectContaining({ expectedVersion: 0, relationshipType: "partner" }), expect.any(AbortSignal));
+  });
+
+  it("does not first change the account self binding when a processed relationship cannot follow", async () => {
+    const now = "2026-08-11T10:00:00.000Z";
+    const people = ["person_self", "person_ta", "person_other"].map(id => ({ id, displayName: id, status: "confirmed" as const,
+      explicitlyConfirmed: true as const, version: 1, confirmedAt: now, createdAt: now, updatedAt: now }));
+    const setSelfBinding = vi.fn();
+    const updatePersonMapping = vi.fn();
+    const api = fakeApi({
+      listConfirmedPeople: async () => people,
+      getSelfBinding: async () => ({ personId: "person_self", status: "active", version: 1, setAt: now, clearedAt: null, updatedAt: now }),
+      getMemoryReview: async () => ({
+        retention: { enabled: true, version: 1, createdAt: now, updatedAt: now, enabledAt: now, disabledAt: null },
+        mapping: { id: "map", selfPersonId: "person_self", companionPersonId: "person_ta", relationshipType: "dating",
+          status: "confirmed", version: 1, confirmedAt: now, createdAt: now, updatedAt: now },
+        interactions: [{ interactionId: "row", sourceUploadId: "upload", recordingDate: "2026-08-11", sourceState: "available",
+          status: "completed", attemptCount: 1, selectionCount: 1, unknownCount: 0, updatedAt: now }]
+      }),
+      setSelfBinding, updatePersonMapping
+    });
+    const controller = new DateCompanionSessionController({ api, cache: memoryCache().cache, storage: window.localStorage });
+    await controller.initialize();
+    await controller.ensureMemoryBridgeLoaded();
+    await expect(controller.savePersonMapping({ selfPersonId: "person_other", companionPersonId: "person_ta", relationshipType: "dating" }))
+      .rejects.toThrow("暂时不能更换本人绑定");
+    expect(setSelfBinding).not.toHaveBeenCalled();
+    expect(updatePersonMapping).not.toHaveBeenCalled();
+    controller.dispose();
+  });
+
+  it("checks server truth after a lost retention receipt without reversing the choice", async () => {
+    const now = "2026-08-11T10:00:00.000Z";
+    let enabled = false;
+    const getMemoryReview = vi.fn(async () => ({ retention: { enabled, version: Number(enabled), createdAt: now,
+      updatedAt: now, enabledAt: null, disabledAt: null }, mapping: null, interactions: [] }));
+    const updateMemorySetting = vi.fn(async () => { enabled = true; throw new TypeError("lost receipt"); });
+    const controller = new DateCompanionSessionController({
+      api: fakeApi({ getMemoryReview, updateMemorySetting }), cache: memoryCache().cache, storage: window.localStorage
+    });
+    await controller.initialize();
+    await controller.ensureMemoryBridgeLoaded();
+    await expect(controller.setLongTermRetention(true)).rejects.toThrow();
+    expect(controller.getSnapshot().memoryBridgeState).toMatchObject({ status: "ready", setting: { enabled: true, version: 1 } });
+    expect(updateMemorySetting).toHaveBeenCalledTimes(1);
+    expect(getMemoryReview).toHaveBeenCalledTimes(2);
   });
 
   it("refreshes server truth after a stale mapping version instead of overwriting it", async () => {

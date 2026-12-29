@@ -43,6 +43,8 @@ export type DateCompanionRelationshipAdapterOptions = {
   hasLocalDay?: (uploadId: string) => boolean;
   getLocalDay?: (uploadId: string) => DayPayload | null;
   selectedInteractionId?: string | null;
+  withheldUploads?: Pick<ReadonlySet<string>, "has">;
+  withheldCurrentUploadId?: string;
   retainedSubjects?: Readonly<Record<string, DateCompanionMemorySubject>>;
   memoryRetainedSourceKeys?: readonly string[];
   relationshipPersonSources?: readonly DateCompanionRelationshipPersonSource[];
@@ -385,12 +387,70 @@ function buildChapters(payload: DayPayload, segmentById: Map<string, TranscriptS
   }];
 }
 
+const incompleteTranscription = "这段录音未能完整转成文字，暂时无法查看复盘。";
+const analysisFailed = "录音已收到，但分析没有完成。可以重新读取结果，查看最新状态。";
+
 export function dateCompanionProcessingError(message: string | undefined) {
-  // The job contract uses processing_failed for each stage, including older saved jobs.
-  if (message && /^chunked transcription incomplete: \d+ chunk\(s\) failed$/u.test(message)) {
-    return "这段录音未能完整转成文字，暂时无法查看复盘。";
+  // processing_failed can cover several stages. Never render free-form provider text.
+  if (message === incompleteTranscription || /^chunked transcription incomplete: \d+ chunk\(s\) failed$/u.test(message ?? "")) {
+    return incompleteTranscription;
   }
-  return message;
+  return analysisFailed;
+}
+
+export function dateCompanionUploadError(
+  message: string,
+  stage?: "upload" | "read" | "processing" | "cache" | "relationship_import"
+) {
+  if (stage === "processing") return dateCompanionProcessingError(message);
+  if (stage === "cache") {
+    if (message === "本机保存失败，服务端结果仍保留，尚未清理：浏览器存储空间不足") return message;
+    return "本机保存失败，服务端结果仍保留，尚未清理。请检查本机存储空间，再重新读取结果。";
+  }
+  if (stage === "relationship_import") {
+    if (message === "这条未完成的玩偶录音属于另一段关系。请切回原来的关系后恢复，系统不会把它导入当前关系。"
+      || message === "这次相处已保存在本机，但还没有明确建立一段关系；服务端结果仍保留，尚未清理。") return message;
+    return "长期保存没有完成，服务端结果仍保留。请重新读取结果。";
+  }
+  switch (message) {
+    case "unauthenticated":
+    case "http_401":
+    case "请先登录":
+      return "登录状态已失效，请重新登录。";
+    case "forbidden":
+    case "http_403":
+      return "访问权限已变化，请确认当前账号和关系后再试。";
+    case "toy_ingestion_disabled":
+    case "toy_ingestion_mode_not_supported":
+      return "暂时无法接收玩偶录音。你可以改用“上传录音”，从设备选择文件。";
+    case "toy_ingestion_relationship_mismatch":
+    case "toy_ingestion_relationship_conflict":
+    case "toy_ingestion_relationship_scope_invalid":
+      return "请切回原来的关系，再查看这条玩偶录音。";
+    case "toy_ingestion_operation_conflict":
+      return "这条玩偶录音的接收记录有变化，请重新连接玩偶查看。";
+    case "pipeline_failed": return "录音已收到，整理未完成。可以重新读取结果。";
+    case "storage_failed": return "录音暂时未能保存，请重新上传。";
+    case "missing_file": return "请选择一段录音。";
+    case "empty_file": return "上传文件为空。";
+    case "file_too_large": return "录音超过服务允许的大小，请选择较小的录音。";
+    case "unsupported_audio_format": return "不支持该音频格式。";
+    case "invalid_recording_date": return "请检查相处日期，再提交录音。";
+    case "queue_unavailable":
+    case "pipeline_queue_unavailable":
+    case "http_503":
+      return stage === "read" ? "整理服务暂时不可用，请稍后重新读取结果。" : "接收服务暂时不可用，请稍后再试。";
+    case "请先由你明确建立这段关系，再上传相处录音。":
+    case "玩偶录音不属于当前关系，请重新选择录音。":
+    case "服务器正在确认这条录音，请保留文件并稍后用同一次操作重试。":
+    case "这次玩偶录音仍在服务器整理，可稍后重新读取，不需要再次上传音频。":
+    case "读取整理结果已暂停，可稍后重新读取，不需要再次上传音频。":
+      return message;
+  }
+  if (/failed to fetch|networkerror|load failed|fetch failed|network request failed|未能连上服务/i.test(message)) {
+    return stage === "read" ? "未能连上服务，请检查网络后重新读取结果。" : "未能确认接收，请检查网络后重试。";
+  }
+  return stage === "read" ? "暂时无法读取整理结果，请稍后重新读取，无需再次上传。" : "未能确认接收，请保留录音并稍后重试。";
 }
 
 function interactionFromPayload(payload: DayPayload): InteractionVM {
@@ -404,7 +464,7 @@ function interactionFromPayload(payload: DayPayload): InteractionVM {
     durationSeconds: payload.upload.durationSeconds,
     status: status === "ready" ? "ready" : status === "failed" ? "failed" : "processing",
     progress: payload.job?.progress,
-    errorMessage: dateCompanionProcessingError(payload.job?.errorMessage),
+    errorMessage: status === "failed" ? dateCompanionProcessingError(payload.job?.errorMessage) : undefined,
     transcript: sortedTranscript(payload)
   };
 }
@@ -529,13 +589,55 @@ function persistentRecapItem(
   };
 }
 
-function savedMeetingExcerpt(record: DcInteractionRead): string | null {
+function savedMeetingQuote(record: DcInteractionRead): InteractionVM["savedQuote"] {
+  if (!("recapItems" in record) || record.status !== "confirmed" || record.sourceState === "explicitly_deleted") return;
+  const source = record.recapItems
+    .filter(item => item.interactionId === record.id && item.disposition === "kept")
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id))
+    .flatMap(item => item.evidence.filter(e => e.recapItemId === item.id))
+    .find(e => e.uploadId === record.sourceUploadId && e.quote.trim());
+  if (!source) return;
+  return {
+    text: source.quote.trim(),
+    startSeconds: Number.isFinite(source.startSeconds) && source.startSeconds >= 0 ? source.startSeconds : undefined,
+    role: dateCompanionEvidenceSpeakerRole(record, source)
+  };
+}
+
+function savedMeetingExcerptItem(record: DcInteractionRead) {
   if (record.status !== "confirmed" || record.sourceState === "explicitly_deleted" || !("recapItems" in record)) return null;
-  const excerpt = record.recapItems.filter(item => item.disposition === "kept" && item.displayedText.trim() &&
+  return record.recapItems.filter(item => item.disposition === "kept" && item.displayedText.trim() &&
     item.evidence.some(source => source.uploadId === record.sourceUploadId && source.quote.trim()))
     .sort((a, b) => Number(Boolean(b.userText)) - Number(Boolean(a.userText))
       || a.sortOrder - b.sortOrder || a.id.localeCompare(b.id))[0];
-  return excerpt?.displayedText ?? null;
+}
+
+// Presentation-only provenance. No text, serialized fields or session-wide ID lookup.
+// A stale, cloned or incomplete history row cannot establish a duplicate.
+const excerptOrigins = new WeakMap<InteractionVM, {
+  interaction: string; item: string; evidence: string; segment: string;
+}>();
+
+function historyMeeting(record: DcInteractionRead): InteractionVM {
+  const item = savedMeetingExcerptItem(record);
+  const meeting = { ...persistentInteraction(record, {}), savedExcerpt: item?.displayedText ?? null,
+    savedQuote: savedMeetingQuote(record) };
+  if (item?.interactionId === record.id && item.evidence.length === 1) {
+    const [source] = item.evidence;
+    if (source.recapItemId === item.id && source.id && source.sourceSegmentId) {
+      excerptOrigins.set(meeting, { interaction: record.id, item: item.id, evidence: source.id, segment: source.sourceSegmentId });
+    }
+  }
+  return meeting;
+}
+
+export function repeatsMeetingExcerpt(meeting: InteractionVM, itemId: string, text: string, sources: readonly SourceRefVM[]) {
+  if (!text || text !== meeting.savedExcerpt || sources.length !== 1) return false;
+  const origin = excerptOrigins.get(meeting);
+  const [source] = sources;
+  return !!origin && origin.interaction === meeting.relationshipInteractionId && origin.item === itemId &&
+    source.uploadId === meeting.sourceUploadId && source.id === origin.evidence &&
+    source.segmentIds.length === 1 && source.segmentIds[0] === origin.segment;
 }
 
 function persistentInteraction(
@@ -752,18 +854,19 @@ export function applyDateCompanionRelationshipView(
   const openPromises = promises.filter((promise) => promise.status === "open");
   // The home leaf follows the last confirmation, including a backdated meeting.
   // Confirmation is independent of admitting its contents to long-term memory.
-  const lastSaved = view.interactions
+  const visible = view.interactions.filter(record => !options.withheldUploads?.has(record.sourceUploadId));
+  const lastSaved = visible
     .filter(record => record.relationshipId === view.relationship.id &&
       record.status === "confirmed" && record.sourceState !== "explicitly_deleted")
     .sort((a, b) => (b.confirmedAt ?? b.updatedAt).localeCompare(a.confirmedAt ?? a.updatedAt)
       || b.id.localeCompare(a.id))[0];
   // The record directory contains meeting metadata, never material for Person QA or preparation.
-  const recapHistory = view.interactions.filter((record) => record.relationshipId === view.relationship.id && record.status === "confirmed" &&
+  const recapHistory = visible.filter((record) => record.relationshipId === view.relationship.id && record.status === "confirmed" &&
     record.sourceState !== "explicitly_deleted" && (!("recapItems" in record) ||
       record.recapItems.some(item => item.disposition === "kept" && item.evidence.length > 0)))
     .sort((left, right) => left.recordingDate.localeCompare(right.recordingDate) || left.id.localeCompare(right.id))
-    .map(record => ({ ...persistentInteraction(record, {}), savedExcerpt: savedMeetingExcerpt(record) }));
-  const currentUploadId = current.currentInteraction?.sourceUploadId ?? current.currentInteraction?.id;
+    .map(historyMeeting);
+  const currentUploadId = current.currentInteraction?.sourceUploadId ?? current.currentInteraction?.id ?? options.withheldCurrentUploadId;
   const importedCurrent = currentUploadId
     ? view.interactions.find((interaction) => interaction.sourceUploadId === currentUploadId)
     : undefined;
@@ -817,7 +920,7 @@ export function applyDateCompanionRelationshipView(
     currentInteraction,
     home: {
       ...current.home,
-      lastSaved: lastSaved ? { interaction: persistentInteraction(lastSaved, {}), summary: savedMeetingExcerpt(lastSaved) } : null,
+      lastSaved: lastSaved ? { interaction: persistentInteraction(lastSaved, {}), summary: savedMeetingExcerptItem(lastSaved)?.displayedText ?? null } : null,
       preparePreview: prepareItems.at(-1) ?? null,
       participantNotice: unresolved ? "这次相处中的人物还没有全部核对" : null
     },

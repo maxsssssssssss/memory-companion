@@ -72,7 +72,7 @@ async function enterCompanion(page: Page) {
   await productCard.click();
   await expect(page).toHaveURL(/\/date-companion\/a$/u);
   const setupHeading = page.getByRole("heading", { name: "你想怎样称呼 Ta？" });
-  const homeHeading = page.getByRole("heading", { name: /今天，有什么/u });
+  const homeHeading = page.getByRole("heading", { name: /^和.+的见面$/u });
   await expect(setupHeading.or(homeHeading)).toBeVisible();
   if (await setupHeading.isVisible()) {
     await page.getByRole("button", { name: "开始记录这段关系" }).click();
@@ -230,7 +230,7 @@ test("real local fixture closes the current-interaction browser loop without ext
   await page.setViewportSize({ width: 1920, height: 1080 });
   progress(3, 20, "authenticated empty home verified at two desktop sizes");
 
-  await page.getByText("上传这次相处的录音", { exact: true }).click();
+  await page.getByText("上传录音", { exact: true }).click();
   const fileInput = page.locator('input[type="file"]');
   await fileInput.setInputFiles(fixturePath);
   await expect(page.getByText(basename(fixturePath))).toBeVisible();
@@ -287,6 +287,45 @@ test("real local fixture closes the current-interaction browser loop without ext
   await page.screenshot({ path: `${artifactDir}/phase-a-recap-source-expanded.png`, fullPage: true });
   progress(8, 20, "recap rendered a real evidence source");
 
+  // Use a live reading window: jsdom cannot verify clipping, native hit
+  // testing or whether an interrupted reveal leaves a second document.
+  await expect(recap.locator("[data-reader][data-motion]")).toHaveCount(0);
+  const control=sourceEntry.locator('[data-reading-focus="notes"]');
+  const y=await control.evaluate(el=>el.getBoundingClientRect().top+el.closest('[role=region]')!.scrollTop);
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  const interruption=await control.evaluate(async button=>{
+    const root=button.closest("[data-reader]")!;
+    const row=button.closest("[data-book-item]")!;
+    const tap=()=>button.dispatchEvent(new MouseEvent("click",{bubbles:true,detail:1}));
+    const next=()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+    tap();
+    await Promise.resolve();
+    const began=root.getAttribute("data-motion");
+    const locked=row.querySelector("[data-reveal]")!.hasAttribute("inert");
+    await next();
+    const height=()=>row.querySelector("[data-reveal]")!.getBoundingClientRect().height;
+    const before=height();
+    tap();
+    await Promise.resolve();
+    const after=height();
+    return {began,locked,jump:Math.abs(after-before)};
+  });
+  expect(interruption.began).toBe("notes");
+  expect(interruption.locked).toBe(true);
+  expect(interruption.jump).toBeLessThanOrEqual(1);
+  await expect(recap.locator("[data-unfold],[data-reader][data-motion]")).toHaveCount(0);
+  await expect(control).toHaveAttribute("aria-expanded","true");
+  await expect(transcriptLink).toHaveCount(1);
+  expect(Math.abs(await control.evaluate(el=>el.getBoundingClientRect().top+el.closest('[role=region]')!.scrollTop)-y)).toBeLessThanOrEqual(1);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await control.click();
+  await expect(recap.locator("[data-motion], [data-unfold]")).toHaveCount(0);
+  await expect(transcriptLink).toHaveCount(0);
+  await control.press("Space");
+  await expect(transcriptLink).toBeVisible();
+  await page.emulateMedia({reducedMotion:"no-preference"});
+
+
   await transcriptLink.click();
   const recapSourceSegmentId = new URL(page.url()).searchParams.get("segment");
   expect(recapSourceSegmentId).toBeTruthy();
@@ -300,6 +339,35 @@ test("real local fixture closes the current-interaction browser loop without ext
   await expect(transcript).not.toBeVisible();
   await expect(transcriptLink).toBeFocused();
 
+  // A search from a real quote must return to this same source on clear.
+  const firstQuote = sourceEntry.locator("[data-book-source]").first();
+  const term = (await firstQuote.locator("blockquote,p").first().innerText()).trim().slice(0, 6);
+  expect(term).toBeTruthy();
+  await recap.getByRole("button", {name:"搜索本次复盘", exact:true}).click();
+  const find = recap.getByRole("textbox", {name:"搜索本次复盘"});
+  await find.fill(term);
+  await expect(recap.locator("mark")).toHaveText(term);
+  const originalSize=page.viewportSize()!;
+  await page.setViewportSize({width:360,height:800});
+  await find.press("Enter");
+  await find.press("Shift+Enter");
+  const hit=recap.locator("mark");
+  await expect(hit).toHaveText(term);
+  await expect.poll(async()=>hit.evaluate(node=>{
+    const bounds=node.getBoundingClientRect();
+    const toolbar=document.querySelector('[data-reader] [role="search"]')!;
+    return bounds.top>=toolbar.getBoundingClientRect().bottom && bounds.bottom<=innerHeight;
+  })).toBe(true);
+  await expect(recap.locator('[data-active=true] [role=region]')).toHaveCSS("overflow-y","visible");
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await recap.getByRole("button",{name:"清除",exact:true}).click();
+  await expect(find).toBeFocused();
+  await expect(find).toHaveValue("");
+  await find.press("Escape");
+  await page.setViewportSize(originalSize);
+  await expect(transcriptLink).toHaveAttribute("data-source-segment",recapSourceSegmentId!);
+  await expect(sourceEntry).toHaveAttribute("data-open","true");
+  await recap.getByLabel("更多本次复盘工具").click();
   await page.getByRole("button", { name: "问问这次相处" }).click();
   await page.getByRole("textbox", { name: "你的问题" }).fill("这次相处记录了什么？");
   await page.getByRole("button", { name: "发送" }).click();
@@ -322,8 +390,10 @@ test("real local fixture closes the current-interaction browser loop without ext
   await page.screenshot({ path: `${artifactDir}/phase-a-qa-answer-source.png`, fullPage: true });
   progress(10, 20, "current/date QA request and deterministic NDJSON citation passed");
 
-  const serverDayAfterDelete = await page.request.get(`/api/days/${uploadReceipt.uploadId}`);
-  expect(serverDayAfterDelete.status()).toBe(404);
+  // Use the browser session for Secure cookies on a production loopback origin.
+  const serverDayStatus = await page.evaluate(async id =>
+    (await fetch(`/api/days/${encodeURIComponent(id)}`, {cache:"no-store"})).status, uploadReceipt.uploadId);
+  expect(serverDayStatus).toBe(404);
   await page.reload();
   await expect(recap).toBeVisible();
   progress(11, 20, "reload restored the cleaned upload from the same-user browser cache");

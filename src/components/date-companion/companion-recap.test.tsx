@@ -6,6 +6,13 @@ import type { InteractionVM, RecapItemVM } from "@/lib/domain/date-companion";
 import { CompanionRecap } from "./companion-recap";
 import { BookObservation } from "./book-panels";
 
+const confirmedPeople = (now: string) => ({
+  people: [["person-self","明禾"],["person-ta","小满"],["person-other","小满"]].map(([id, displayName]) => ({
+    id, displayName, status:"confirmed" as const, explicitlyConfirmed:true as const, version:1, confirmedAt:now, createdAt:now, updatedAt:now
+  })),
+  selfBinding: {personId:"person-self", status:"active" as const, version:1, setAt:now, clearedAt:null, updatedAt:now}
+});
+
 const interaction: InteractionVM = {
   id: "upload-1",
   uploadIds: ["upload-1"],
@@ -180,7 +187,7 @@ describe("CompanionRecap", () => {
     openSpeakers();
     fireEvent.click(screen.getByRole("button",{name:"混有不同声音，逐段核对"}));
     expect(screen.getByRole("button",{name:"完成本次复盘"})).toBeDisabled();
-    const selects = screen.getAllByRole("combobox");
+    const selects = within(screen.getByRole("dialog", {name:"核对说话人"})).getAllByRole("combobox");
     expect(selects.every(el=>(el as HTMLSelectElement).value==="unresolved")).toBe(true);
     fireEvent.click(screen.getByRole("button",{name:"保存分段核对，继续留作草稿"}));
     await waitFor(()=>expect(onSaveSegmentReview).toHaveBeenCalledWith([{speakerId:"speaker_1",role:"unresolved",reviewedSegments:[]}]));
@@ -242,8 +249,7 @@ describe("CompanionRecap", () => {
         ]}
         memoryBridgeState={{
           status: "ready",
-          people: [],
-          selfBinding: null,
+          ...confirmedPeople(now),
           setting: { enabled: true, version: 1, createdAt: now, updatedAt: now, enabledAt: now, disabledAt: null },
           mapping: { id: "mapping-1", selfPersonId: "person-self", companionPersonId: "person-ta", relationshipType: "dating", status: "confirmed", version: 4, confirmedAt: now, createdAt: now, updatedAt: now },
           review: { retention: { enabled: true, version: 1, createdAt: now, updatedAt: now, enabledAt: now, disabledAt: null }, mapping: { id: "mapping-1", selfPersonId: "person-self", companionPersonId: "person-ta", relationshipType: "dating", status: "confirmed", version: 4, confirmedAt: now, createdAt: now, updatedAt: now }, interactions: [] },
@@ -369,8 +375,7 @@ describe("CompanionRecap", () => {
         ]}
         memoryBridgeState={{
           status: "ready",
-          people: [],
-          selfBinding: null,
+          ...confirmedPeople(now),
           setting: retention,
           mapping,
           review: { retention, mapping, interactions: [] },
@@ -463,8 +468,7 @@ describe("CompanionRecap", () => {
         }]}
         memoryBridgeState={{
           status: "ready",
-          people: [],
-          selfBinding: null,
+          ...confirmedPeople(now),
           setting: retention,
           mapping,
           review: {
@@ -547,8 +551,7 @@ describe("CompanionRecap", () => {
         items={items}
         memoryBridgeState={{
           status: "ready",
-          people: [],
-          selfBinding: null,
+          ...confirmedPeople(now),
           setting: retention,
           mapping,
           review: {
@@ -613,8 +616,7 @@ describe("CompanionRecap", () => {
         items={[{ ...items[0], id: "recap-1", interactionId: "interaction-1", version: 3, sources: [{ ...items[0].sources[0], id: "evidence-1" }] }]}
         memoryBridgeState={{
           status: "ready",
-          people: [],
-          selfBinding: null,
+          ...confirmedPeople(now),
           setting: retention,
           mapping,
           review: { retention, mapping, interactions: [] },
@@ -637,6 +639,8 @@ describe("CompanionRecap", () => {
     const memory = openMemory();
     fireEvent.click(screen.getByRole("checkbox", { name: /这次也整理进长期记忆/u }));
     expect(await screen.findByRole("alert")).toHaveTextContent("仍可完成本次复盘");
+    expect(screen.getByRole("checkbox",{name:/这次也整理进长期记忆/})).not.toBeChecked();
+    expect(screen.getByRole("button",{name:"仅完成本次"})).toBeEnabled();
     expect(screen.getByRole("button", { name: "完成本次复盘" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "完成本次复盘" }));
     await waitFor(() => expect(onFinalize).toHaveBeenCalledWith(
@@ -662,8 +666,7 @@ describe("CompanionRecap", () => {
         items={items}
         memoryBridgeState={{
           status: "ready",
-          people: [],
-          selfBinding: null,
+          ...confirmedPeople(now),
           setting: retention,
           mapping,
           review: {
@@ -689,6 +692,7 @@ describe("CompanionRecap", () => {
       />
     );
 
+    fireEvent.click(screen.getByLabelText("更多本次复盘工具"));
     expect(screen.getByRole("button", { name: "翻看长期记忆" })).toBeVisible();
     expect(screen.queryByText("等待整理")).not.toBeInTheDocument();
   });
@@ -767,8 +771,7 @@ describe("CompanionRecap", () => {
         items={items}
         memoryBridgeState={{
           status: "ready",
-          people: [],
-          selfBinding: null,
+          ...confirmedPeople(now),
           setting: retention,
           mapping,
           review: {
@@ -1044,7 +1047,9 @@ describe("CompanionRecap", () => {
     openItem();
     expect(screen.getByRole("button", { name: "修改" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "这条不留下" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Ta 说起了什么/ }));
     expect(itemCard("mentioned-1")).toHaveAttribute("data-disposition", "excluded");
+    fireEvent.click(screen.getByRole("button", { name: /这次值得记住/ }));
     fireEvent.click(screen.getByRole("button", { name: "修改" }));
     const editor = screen.getByRole("textbox", { name: "修改摘要" });
     fireEvent.change(editor, { target: { value: "用户修改后的内容" } });

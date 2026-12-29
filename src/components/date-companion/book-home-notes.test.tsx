@@ -117,7 +117,7 @@ describe("Book home meeting notes and person journal", () => {
     const { rerender } = render(<CompanionHome {...config} />);
     expect(screen.getByText("暂时没有可展示的见面准备。")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "关于林知遥与海边书店的朋友" })).toHaveAttribute("href", "/date-companion/a/person?from=book-home");
-    expect(screen.getByRole("link", { name: "回看准备卡" })).toHaveAttribute("href", "/date-companion/a/prepare?section=records&from=book-home");
+    expect(screen.getByRole("link", { name: "见面前看一眼" })).toHaveAttribute("href", "/date-companion/a/prepare?section=records&from=book-home");
     rerender(<CompanionHome {...config} homeContent={{ status: "loading" }} />);
     expect(screen.getByText("正在读取人物近况与见面准备…")).toHaveAttribute("role", "status");
     expect(within(screen.getByRole("region", { name: "上次留下的内容" })).getAllByRole("status")).toHaveLength(1);
@@ -131,6 +131,6 @@ describe("Book home meeting notes and person journal", () => {
     expect(screen.queryByText("暂时没有可展示的人物近况。")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "重新读取相关内容" }));
     expect(config.book!.onRetryContent).toHaveBeenCalledOnce();
-    expect(screen.getByRole("link", { name: "回看准备卡" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "见面前看一眼" })).toBeInTheDocument();
   });
 });

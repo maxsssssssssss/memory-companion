@@ -1,5 +1,6 @@
 "use client";
 
+import { storeDailyReading } from "@/lib/client/draft-revocation";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createContext, type MouseEvent, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -60,7 +61,7 @@ function restore(key: string): Reading | undefined {
 }
 
 function persist(key: string, value: Reading) {
-  try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* Navigation still works. */ }
+  try { storeDailyReading(key, JSON.stringify(value)); } catch { /* Navigation still works. */ }
 }
 
 function dateLabel(value: string, full = false) {

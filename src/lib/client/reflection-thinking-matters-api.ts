@@ -1,3 +1,4 @@
+import { sessionFetch } from "./session-change";
 import { z } from "zod";
 
 import {
@@ -43,14 +44,14 @@ export function createThinkingMattersApi(fetcher: typeof fetch = fetch): Thinkin
   async function request(path: string, body?: unknown, signal?: AbortSignal) {
     let response: Response;
     try {
-      response = await fetcher(path, {
+      response = await sessionFetch(path, {
         method: body === undefined ? "GET" : "POST",
         cache: "no-store",
         credentials: "same-origin",
         headers: { accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal,
-      });
+      }, fetcher);
     } catch (error) {
       if (signal?.aborted) throw error;
       throw new ThinkingMattersApiError(0, "unknown", "连接中断，保存或回复的结果尚未确认。请先重新读取进展。");

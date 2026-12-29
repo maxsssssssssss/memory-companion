@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -79,6 +80,12 @@ export type ToyAudioSyncProps = Readonly<{
   mode?: "upload" | "select";
   relationshipId?: string;
   onSelect?: (selection: ToySyncSelection) => void;
+  onManualUpload?: () => void;
+  receptionUnavailable?: boolean;
+  recordingResult?: (uploadId: string) => {
+    status: "ready" | "failed" | "processing";
+    href?: string;
+  } | undefined;
   onResolveReceipt?: (
     operation: ToySyncUploadOperation
   ) => Promise<ToyIngestionReceipt | null>;
@@ -118,7 +125,7 @@ function friendlyConnectionError(error: unknown): string | null {
   ) {
     return "没有获得读取录音的权限。请确认后重新连接。";
   }
-  return "暂时无法读取玩偶录音。你仍可使用下方的手动上传。";
+  return "暂时无法读取玩偶录音。你可以关闭窗口，选择“上传录音”。";
 }
 
 function hasMismatchedPendingToyAnchor(
@@ -145,6 +152,9 @@ export function ToyAudioSync({
   mode = "upload",
   relationshipId,
   onSelect,
+  onManualUpload,
+  receptionUnavailable,
+  recordingResult,
   onResolveReceipt,
   onUpload,
   runtime: providedRuntime,
@@ -163,6 +173,8 @@ export function ToyAudioSync({
   >>({});
   const [editingDateKey, setEditingDateKey] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [cannotReceive, setCannotReceive] = useState(false);
+  const [savingChoice, setSavingChoice] = useState(false);
   const recordScope = useMemo(() => (
     destination === "date_companion" && relationshipId
       ? { relationshipId }
@@ -208,8 +220,14 @@ export function ToyAudioSync({
     setRecordingDates({});
     setSourceOrigins({});
     setEditingDateKey(null);
+    setCannotReceive(false);
+    setSavingChoice(false);
     setMessage(null);
   }, [accountId, destination, relationshipId, runtime]);
+
+  useEffect(() => {
+    if (receptionUnavailable) setCannotReceive(true);
+  }, [receptionUnavailable, accountId, destination, relationshipId, runtime]);
 
   const saveState = useCallback(async (nextState: ToySyncState) => {
     if (!runtime || !isCurrentScope()) return;
@@ -252,11 +270,15 @@ export function ToyAudioSync({
         } catch (error) {
           // Preserve the operation anchor. A failed recovery must never fall
           // back to an implicit audio POST.
-          if (
-            error instanceof Error
-            && error.message === "toy_ingestion_relationship_mismatch"
-            && isCurrentScope()
-          ) {
+          if (!isCurrentScope()) return persistedState;
+          const code = error instanceof Error
+            ? "code" in error ? error.code : error.message
+            : undefined;
+          if (code === "toy_ingestion_disabled" || code === "toy_ingestion_mode_not_supported") {
+            setCannotReceive(true);
+            break;
+          }
+          if (code === "toy_ingestion_relationship_mismatch") {
             setMessage(TOY_RELATIONSHIP_RECOVERY_MESSAGE);
           }
         }
@@ -445,7 +467,7 @@ export function ToyAudioSync({
 
   const updateRecord = async (
     recording: ToySyncScannedRecording,
-    status: "ignored" | "uploading" | "uploaded" | "failed",
+    status: "new" | "ignored" | "uploading" | "uploaded" | "failed",
     options: { errorMessage?: string; recordingDate?: string; operationKey?: string } = {},
     baseState: ToySyncState | null = syncStateRef.current
   ) => {
@@ -460,14 +482,21 @@ export function ToyAudioSync({
     return next;
   };
 
-  const ignore = async (recording: ToySyncScannedRecording) => {
-    if (busy) return;
+  const changeIgnored = async (recording: ToySyncScannedRecording, ignored: boolean) => {
+    if (busy || !isCurrentScope() || inFlightUploadsRef.current.size > 0) return;
+    // The stored list is one snapshot. Serialize with uploads so restoring one
+    // recording cannot replace a newer receipt for another recording.
+    const lock = scopeKey + ":choice";
+    inFlightUploadsRef.current.add(lock);
+    setSavingChoice(true);
+    setMessage(null);
     try {
-      await updateRecord(recording, "ignored");
+      await updateRecord(recording, ignored ? "ignored" : "new");
     } catch {
-      if (isCurrentScope()) {
-        setMessage("暂时无法保存忽略状态，请稍后重试。不同步操作没有发生。");
-      }
+      if (isCurrentScope()) setMessage("暂时无法保存忽略选择，请稍后重试。");
+    } finally {
+      inFlightUploadsRef.current.delete(lock);
+      if (isCurrentScope()) setSavingChoice(false);
     }
   };
 
@@ -640,6 +669,7 @@ export function ToyAudioSync({
   const newCount = rows.filter((row) => row.state?.status === "new").length;
   const latestKey = scanResult?.recordings[0]?.duplicateKey ?? null;
   const selectionMode = mode === "select";
+  const unavailable = selectionMode && (cannotReceive || receptionUnavailable);
   const titleId = `toy-audio-sync-title-${destination}`;
   const presentation = selectionMode
     ? {
@@ -683,16 +713,23 @@ export function ToyAudioSync({
       {viewState === "unsupported" ? (
         <div className={styles.toyCompatibility} role="status">
           <b>当前浏览器暂不支持连接玩偶。</b>
-          <p>请使用最新版 Chrome 或 Edge，或继续使用下方“上传已有录音”。</p>
+          <p>{selectionMode
+            ? "请使用最新版 Chrome 或 Edge，或关闭窗口，在首页选择“上传录音”。"
+            : "如需上传已有录音，请关闭窗口，回到“今天”选择“上传录音”。"}</p>
         </div>
       ) : null}
+      {unavailable && viewState !== "unsupported" && <p role="status" className={styles.inlineError}>
+        暂时无法接收玩偶录音。可关闭窗口，在首页选择“上传录音”。
+      </p>}
+      {selectionMode && onManualUpload && (unavailable || ["unsupported", "error", "disconnected", "permission_required"].includes(viewState)) &&
+        <button type="button" className={styles.quietButton} disabled={busy} onClick={onManualUpload}>改用上传录音</button>}
       {viewState === "opening_picker" ? (
         <div className={styles.toyCompatibility} role="status">
           <b>正在打开文件夹选择器…</b>
           <p>如果没有看到选择窗口，请确认正在使用最新版 Chrome 或 Edge。</p>
         </div>
       ) : null}
-      {["disconnected", "permission_required", "error"].includes(viewState) ? (
+      {!unavailable && ["disconnected", "permission_required", "error"].includes(viewState) ? (
         <button className={styles.primaryButton} disabled={busy} onClick={() => void connect()} type="button">
           {selectionMode ? viewState === "permission_required" ? "重新授权录音文件夹" : "选择录音文件夹" : viewState === "permission_required" ? "重新连接玩偶" : "连接玩偶"}
         </button>
@@ -706,11 +743,11 @@ export function ToyAudioSync({
             <b>发现 {scanResult.recordings.length} 条录音</b>
             <span>{newCount > 0 ? `发现新的录音 ${newCount} 条` : "暂时没有新的录音"}</span>
             <div className={styles.toySyncSummaryActions}>
-              <button className={styles.quietButton} disabled={busy} onClick={() => {
+              <button className={styles.quietButton} disabled={busy || savingChoice} onClick={() => {
                 const handle = directoryRef.current;
                 if (handle) void scan(handle);
               }} type="button">检查新录音</button>
-              <button className={styles.quietButton} disabled={busy} onClick={() => void replaceDirectory()} type="button">
+              <button className={styles.quietButton} disabled={busy || savingChoice} onClick={() => void replaceDirectory()} type="button">
                 重新选择文件夹
               </button>
             </div>
@@ -727,6 +764,9 @@ export function ToyAudioSync({
               有 {scanResult.unreadableFileCount} 个文件暂时无法读取，其他录音仍可继续处理。
             </p>
           ) : null}
+          {rows.some(row => row.state?.status === "ignored") && <p className={styles.toyScopeNote} role="status">
+            此浏览器会保留忽略选择。撤销后仅恢复可选，不会自动上传。
+          </p>}
           {rows.length === 0 ? <p>这个文件夹中还没有可用录音。</p> : (
             <ol className={styles.toyRecordingList}>
               {rows.map(({ recording, state }) => {
@@ -736,6 +776,11 @@ export function ToyAudioSync({
                 const date = lockedDate ?? recordingDates[recording.duplicateKey] ?? "";
                 const canUpload = state.status === "new" || state.status === "failed";
                 const selected = selectedDuplicateKey === recording.duplicateKey;
+                const result = selectionMode && state.uploadId && state.relationshipId === relationshipId
+                  ? recordingResult?.(state.uploadId) : undefined;
+                const complete = result?.status === "ready" || state.receiptStatus === "completed";
+                const failed = result?.status === "failed" || state.receiptStatus === "failed";
+                const processing = result?.status === "processing" || state.receiptStatus === "processing";
                 return (
                   <li className={styles.toyRecordingCard} key={recording.duplicateKey}>
                     <div className={styles.toyRecordingTop}>
@@ -761,7 +806,7 @@ export function ToyAudioSync({
                         />
                       </label>
                     ) : !selectionMode ? <p>录音日期：{date}</p> : null}
-                    {lockedDate ? (
+                    {lockedDate && canUpload && !unavailable ? (
                       <p className={styles.toyLockedDate}>
                         {selectionMode
                           ? "重试会沿用第一次上传时记录的录音日期。"
@@ -797,7 +842,7 @@ export function ToyAudioSync({
                         </label>
                       </fieldset>
                     ) : null}
-                    {state.status === "failed" ? (
+                    {state.status === "failed" && !unavailable ? (
                       <p className={styles.inlineError}>{state.errorMessage ?? "上传没有完成，可以重试。"}</p>
                     ) : null}
                     <div className={styles.toyRecordingActions}>
@@ -806,31 +851,29 @@ export function ToyAudioSync({
                           <button
                             className={styles.primaryButton}
                             data-toy-action="select"
-                            disabled={busy || !date || !onSelect}
+                            disabled={busy || savingChoice || unavailable || !date || !onSelect}
                             onClick={() => selectRecording(recording)}
                             type="button"
                           >{selected ? "已选择这条录音" : "选择这条录音"}</button>
                         ) : (
                           <button
                             className={styles.primaryButton}
-                            disabled={busy || !date || !onUpload || !sourceOrigins[recording.duplicateKey]}
+                            disabled={busy || savingChoice || !date || !onUpload || !sourceOrigins[recording.duplicateKey]}
                             onClick={() => void upload(recording)}
                             type="button"
                           >{state.status === "failed" ? "重试上传" : "上传并开始整理"}</button>
                         )
                       ) : null}
                       {state.status === "uploading" ? <span role="status">正在上传…</span> : null}
-                      {state.status === "uploaded" ? (
+                      {state.status === "uploaded" ? <>
                         <span className={styles.toyStateLabel}>
-                          {state.receiptStatus === "completed"
-                            ? "整理完成"
-                            : state.receiptStatus === "failed"
-                                ? "录音已收到，整理未完成"
-                                : state.receiptId
-                                  ? "录音已收到，正在整理"
-                                  : "录音已收到"}
+                          {complete ? "整理完成"
+                            : failed ? "录音已收到，整理未完成"
+                              : processing ? "录音已收到，正在整理" : "录音已收到"}
                         </span>
-                      ) : null}
+                        {result?.status === "ready" && result.href &&
+                          <Link data-toy-recap="" href={result.href} prefetch={false}>查看复盘 <span aria-hidden="true">→</span></Link>}
+                      </> : null}
                       {state.status === "ignored" ? <span className={styles.toyStateLabel}>已忽略</span> : null}
                       {canUpload && !lockedDate && !selectionMode ? (
                         <button
@@ -839,8 +882,11 @@ export function ToyAudioSync({
                           type="button"
                         >{editingDate ? "确认日期" : "修改日期"}</button>
                       ) : null}
-                      {canUpload && !selected ? (
-                        <button className={styles.quietButton} disabled={busy} onClick={() => void ignore(recording)} type="button">忽略</button>
+                      {state.status === "ignored" || (canUpload && !selected) ? (
+                        <button className={styles.quietButton} disabled={busy} aria-disabled={savingChoice}
+                          onClick={() => void changeIgnored(recording, state.status !== "ignored")} type="button">
+                          {state.status === "ignored" ? "撤销忽略" : "忽略"}
+                        </button>
                       ) : null}
                     </div>
                   </li>

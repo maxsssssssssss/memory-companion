@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { LearningMaterial, LearningPage, LearningSource } from "@/lib/domain/learning";
-import { LEARNING_INVALIDATION_CHANNEL, learningApi, learningErrorMessage } from "@/lib/client/learning-api";
+import { learningInvalidationChannel, learningApi, learningErrorMessage } from "@/lib/client/learning-api";
 import { ProductDialog } from "@/components/product-system/product-primitives";
 import PdfOriginal from "./learning-pdf-viewer";
 import book from "./learning-library.module.css";
@@ -56,7 +56,7 @@ function TextOriginal({ pageId, item, initialOffset, onOffset, onProgress }: {
     };
     void read();
     const refresh = () => { if (!document.hidden) void read(); };
-    const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(LEARNING_INVALIDATION_CHANNEL) : null;
+    const channel = learningInvalidationChannel();
     if (channel) channel.onmessage = event => { if (event.data?.pageId === pageId) { setSource(null); refresh(); } };
     window.addEventListener("focus", refresh); document.addEventListener("visibilitychange", refresh);
     return () => { current.abort(); channel?.close(); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };

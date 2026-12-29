@@ -7,6 +7,7 @@ import type { DcRelationshipView } from "@/lib/domain/date-companion-stage2";
 
 import {
   applyDateCompanionRelationshipView,
+  repeatsMeetingExcerpt,
   buildDateCompanionSearchResults,
   buildDateCompanionViewModel,
   DateCompanionAdapterError
@@ -254,6 +255,31 @@ function relationshipViewFixture(): DcRelationshipView {
 }
 
 describe("date-companion adapter", () => {
+  it("only matches the exact kept item and evidence selected for the meeting preview", () => {
+    const view = relationshipViewFixture();
+    const record = view.interactions[0];
+    const item = record.recapItems[1];
+    const text = "选了两张照片。";
+    item.userText = text;
+    item.displayedText = text;
+    // A different item has the same words, but it did not supply the excerpt.
+    record.recapItems[0].displayedText = text;
+    const vm = applyDateCompanionRelationshipView(emptyDateCompanionViewModel(), view,
+      { selectedInteractionId: record.id });
+    const latest = vm.recap.history[0];
+    const [evidence] = vm.recap.items.find(x => x.id === item.id)!.sources;
+    expect(latest.savedExcerpt).toBe(text);
+    expect(repeatsMeetingExcerpt(latest, item.id, text, [evidence])).toBe(true);
+    expect(repeatsMeetingExcerpt(latest, record.recapItems[0].id, text, [evidence])).toBe(false);
+    expect(repeatsMeetingExcerpt(latest, item.id, text + " ", [evidence])).toBe(false);
+    expect(repeatsMeetingExcerpt(latest, item.id, text, [])).toBe(false);
+    expect(repeatsMeetingExcerpt(latest, item.id, text, [evidence, evidence])).toBe(false);
+    for (const change of [{ id: "other" }, { uploadId: "other" }, { segmentIds: ["other"] }]) {
+      expect(repeatsMeetingExcerpt(latest, item.id, text, [{ ...evidence, ...change }])).toBe(false);
+    }
+    expect(repeatsMeetingExcerpt({ ...latest, relationshipInteractionId: "another" }, item.id, text, [evidence])).toBe(false);
+  });
+
   it("chooses the last saved home recap by confirmation time and stable ID within the current relationship", () => {
     const view = relationshipViewFixture();
     const base = view.interactions[0];
@@ -272,6 +298,27 @@ describe("date-companion adapter", () => {
     view.interactions.push({ ...base, id: "legacy_saved", confirmedAt: undefined, updatedAt: "2026-08-06T11:00:00.000Z" });
     expect(applyDateCompanionRelationshipView(emptyDateCompanionViewModel(), view).home.lastSaved?.interaction.relationshipInteractionId)
       .toBe("legacy_saved");
+  });
+
+  it("only quotes retained evidence matching the saved meeting and its recording", () => {
+    const view = relationshipViewFixture();
+    const record = view.interactions[0];
+    const item = record.recapItems[0];
+    const evidence = { ...item.evidence[0], recapItemId:item.id, uploadId:record.sourceUploadId, quote:"  再走一段吧。 ", startSeconds:6 };
+    record.recapItems = [{...item, interactionId:record.id, disposition:"kept", evidence:[evidence]}];
+    const quote = () => applyDateCompanionRelationshipView(emptyDateCompanionViewModel(),view).recap.history[0]?.savedQuote;
+    expect(quote()).toMatchObject({text:"再走一段吧。",startSeconds:6});
+    evidence.uploadId = "different";
+    expect(quote()).toBeUndefined();
+    evidence.uploadId = record.sourceUploadId;
+    record.recapItems[0].disposition = "excluded";
+    expect(quote()).toBeUndefined();
+    record.recapItems[0].disposition = "kept";
+    record.status = "draft";
+    expect(quote()).toBeUndefined();
+    record.status = "confirmed";
+    record.sourceState = "explicitly_deleted";
+    expect(quote()).toBeUndefined();
   });
 
   it("uses a retained edited displayedText with evidence from that exact home recording", () => {

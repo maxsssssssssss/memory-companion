@@ -1,3 +1,4 @@
+import { sessionFetch } from "./session-change";
 import { z } from "zod";
 
 import {
@@ -82,7 +83,7 @@ async function requestJson<T>(
 ): Promise<T> {
   let response: Response;
   try {
-    response = await fetcher(url, {
+    response = await sessionFetch(url, {
       ...init,
       cache: "no-store",
       credentials: "same-origin",
@@ -92,7 +93,7 @@ async function requestJson<T>(
         ...init.headers
       },
       signal
-    });
+    }, fetcher);
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
     throw new DailyReflectionAiReviewApiError(

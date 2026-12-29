@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type LearningPage, type LearningSource } from "@/lib/domain/learning";
 import type { LearningPreparationRun } from "@/lib/domain/learning-preparation";
-import { LEARNING_INVALIDATION_CHANNEL, LearningApiError, learningApi, learningErrorMessage } from "@/lib/client/learning-api";
+import { learningInvalidationChannel, LearningApiError, learningApi, learningErrorMessage } from "@/lib/client/learning-api";
 import { ProductDialog, ProductEvidence, ProductState } from "@/components/product-system/product-primitives";
 import { LearningMaterials } from "./learning-materials";
 import book from "./learning-library.module.css";
@@ -277,7 +277,7 @@ function LearningWorkspaceContent({ pageId }: { pageId: string }) {
     };
     load();
     const refresh = () => { if (!document.hidden) load(); };
-    const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(LEARNING_INVALIDATION_CHANNEL);
+    const channel = learningInvalidationChannel();
     if (channel) channel.onmessage = event => { if(event.data?.pageId === pageId) load(); };
     window.addEventListener("focus", refresh); document.addEventListener("visibilitychange", refresh);
     return () => { controller.abort(); channel?.close(); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };

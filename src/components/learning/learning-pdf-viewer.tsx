@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist";
 import type { LearningMaterial } from "@/lib/domain/learning";
-import { LearningApiError, learningErrorMessage, learningPdfResponse, LEARNING_INVALIDATION_CHANNEL } from "@/lib/client/learning-api";
+import { LearningApiError, learningErrorMessage, learningPdfResponse, learningInvalidationChannel } from "@/lib/client/learning-api";
 import styles from "./learning.module.css";
 import book from "./learning-library.module.css";
 
@@ -49,7 +49,7 @@ export default function LearningPdfViewer({ pageId, material, initialPage, regio
     const show = () => { setHidden(false); setEpoch((value) => value + 1); };
     window.document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pagehide", hide); window.addEventListener("pageshow", show);
-    const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(LEARNING_INVALIDATION_CHANNEL) : null;
+    const channel = learningInvalidationChannel();
     if (channel) channel.onmessage = (event) => { if (event.data?.pageId === pageId) setEpoch((value) => value + 1); };
     return () => { channel?.close(); window.document.removeEventListener("visibilitychange", visibility); window.removeEventListener("pagehide", hide); window.removeEventListener("pageshow", show); };
   }, [pageId]);

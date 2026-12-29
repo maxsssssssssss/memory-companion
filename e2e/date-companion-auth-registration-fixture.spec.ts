@@ -37,18 +37,18 @@ test("registers, restores, logs out, logs in, and restores again through the for
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/date-companion");
   await expect(page).toHaveURL(/\/date-companion$/u);
-  await expect(page.getByRole("tab", { name: "登录" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "注册" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "欢迎回来" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "注册", exact: true })).toBeVisible();
   progress(1, 8, "login and registration modes are both reachable");
 
-  await page.getByRole("tab", { name: "注册" }).click();
-  await expect(page.getByRole("heading", { name: "创建你的账号" })).toBeVisible();
+  await page.getByRole("button", { name: "注册", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "创建账号" })).toBeVisible();
   await expect(page.getByLabel("昵称（可选）")).toBeVisible();
   await expect(page.getByLabel("邀请码")).toBeVisible();
   await page.screenshot({ path: resolve(artifactDir, "registration-1920x1080.png"), fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole("tab", { name: "注册" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "创建账号" })).toBeVisible();
   await expect(page.getByLabel("邀请码")).toBeVisible();
   await page.screenshot({ path: resolve(artifactDir, "registration-390x844.png"), fullPage: true });
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -61,7 +61,11 @@ test("registers, restores, logs out, logs in, and restores again through the for
   await page.getByRole("button", { name: "注册并进入" }).click();
   await expect(page.getByText("邀请码不正确，请重新输入。", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/date-companion$/u);
-  await expect(page.getByRole("tab", { name: "注册" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("heading", { name: "创建账号" })).toBeVisible();
+  await expect(page.getByLabel("邮箱")).toHaveValue(email);
+  await expect(page.getByLabel("昵称（可选）")).toHaveValue("Fixture User");
+  await expect(page.getByLabel("密码")).toHaveValue("");
+  await expect(page.getByLabel("邀请码")).toHaveValue("");
   progress(3, 8, "invalid invite remains fail-closed in registration mode");
 
   await page.getByLabel("昵称（可选）").fill("Fixture User");
@@ -82,7 +86,7 @@ test("registers, restores, logs out, logs in, and restores again through the for
   await accountMenu.click();
   await page.getByRole("button", { name: "退出登录" }).click();
   await expect(page).toHaveURL(/\/date-companion$/u);
-  await expect(page.getByRole("tab", { name: "登录" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("heading", { name: "欢迎回来" })).toBeVisible();
   progress(6, 8, "logout returned to the formal login and registration boundary");
 
   await page.getByLabel("邮箱").fill(email);

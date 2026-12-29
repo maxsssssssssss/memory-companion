@@ -1,3 +1,4 @@
+import { sessionFetch } from "./session-change";
 import type {
   DailyReflectionThinkingConversation,
   DailyReflectionThinkingRequest,
@@ -76,7 +77,7 @@ async function request(
   signal?: AbortSignal
 ) {
   try {
-    return await fetcher(url, {
+    return await sessionFetch(url, {
       ...init,
       cache: "no-store",
       credentials: "same-origin",
@@ -86,7 +87,7 @@ async function request(
         ...init.headers
       },
       signal
-    });
+    }, fetcher);
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
     throw new DailyReflectionThinkingApiError(

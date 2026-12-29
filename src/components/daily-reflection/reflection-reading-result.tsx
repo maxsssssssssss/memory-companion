@@ -1,5 +1,6 @@
 "use client";
 
+import { storeDailyReading } from "@/lib/client/draft-revocation";
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
@@ -64,7 +65,7 @@ function loadReading(key: string): LocalReading {
 }
 
 function storeReading(key: string, value: LocalReading) {
-  try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* Reading still works without storage. */ }
+  try { storeDailyReading(key, JSON.stringify(value)); } catch { /* Reading still works without storage. */ }
 }
 
 function canSelect(card: DailyReflectionCardView, working: WorkingState | undefined) {

@@ -6,10 +6,12 @@ import { CompanionLogin, type CompanionAuthMode } from "./companion-login";
 
 function AuthHarness({
   errorMessage,
+  errorCode,
   onLogin = vi.fn(),
   onRegister = vi.fn()
 }: {
   errorMessage?: string;
+  errorCode?: string;
   onLogin?: React.ComponentProps<typeof CompanionLogin>["onLogin"];
   onRegister?: React.ComponentProps<typeof CompanionLogin>["onRegister"];
 }) {
@@ -17,6 +19,7 @@ function AuthHarness({
   return (
     <CompanionLogin
       errorMessage={errorMessage}
+      errorCode={errorCode}
       mode={mode}
       onLogin={onLogin}
       onModeChange={setMode}
@@ -31,8 +34,8 @@ describe("CompanionLogin", () => {
 
     render(<AuthHarness onLogin={onLogin} />);
 
-    expect(screen.getByRole("tab", { name: "登录" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "注册" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "欢迎回来" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "注册" })).toBeVisible();
     expect(screen.queryByRole("button", { name: /演示/ })).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("邮箱"), {
@@ -55,8 +58,8 @@ describe("CompanionLogin", () => {
     const onRegister = vi.fn(async () => undefined);
     render(<AuthHarness onRegister={onRegister} />);
 
-    fireEvent.click(screen.getByRole("tab", { name: "注册" }));
-    expect(screen.getByRole("tab", { name: "注册" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("button", { name: "注册" }));
+    expect(screen.getByRole("heading", { name: "创建账号" })).toBeVisible();
     expect(screen.getByLabelText("昵称（可选）")).toBeVisible();
     expect(screen.getByLabelText("邀请码")).toBeVisible();
 
@@ -78,10 +81,18 @@ describe("CompanionLogin", () => {
 
     fireEvent.change(screen.getByLabelText("密码"), { target: { value: "another-secret" } });
     fireEvent.change(screen.getByLabelText("邀请码"), { target: { value: "another-invite" } });
-    fireEvent.click(screen.getByRole("tab", { name: "登录" }));
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
 
     expect(screen.getByLabelText("密码")).toHaveValue("");
-    expect(screen.queryByLabelText("邀请码")).not.toBeInTheDocument();
+    const hidden = screen.getByLabelText("邀请码");
+    expect(hidden).toBeDisabled();
+    expect(hidden).toHaveValue("");
+    expect(hidden.closest("[inert]")).toHaveAttribute("aria-hidden", "true");
+    expect(new FormData(hidden.closest("form")!).has("inviteCode")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "注册" }));
+    expect(screen.getByLabelText("邀请码")).toHaveValue("");
+    expect(screen.getByLabelText("昵称（可选）")).toHaveValue("  小林  ");
+    expect(screen.getByLabelText("邮箱")).toHaveValue("new@example.com");
   });
 
   it("prevents duplicate registration submissions while the request is pending", async () => {
@@ -89,7 +100,7 @@ describe("CompanionLogin", () => {
     const onRegister = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
     render(<AuthHarness onRegister={onRegister} />);
 
-    fireEvent.click(screen.getByRole("tab", { name: "注册" }));
+    fireEvent.click(screen.getByRole("button", { name: "注册" }));
     fireEvent.change(screen.getByLabelText("邮箱"), { target: { value: "new@example.com" } });
     fireEvent.change(screen.getByLabelText("密码"), { target: { value: "password-123" } });
     fireEvent.change(screen.getByLabelText("邀请码"), { target: { value: "invitation" } });
@@ -98,35 +109,83 @@ describe("CompanionLogin", () => {
     fireEvent.submit(submit.closest("form")!);
 
     expect(onRegister).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "正在处理…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "注册中…" })).toBeDisabled();
     finish();
     await waitFor(() => expect(screen.getByRole("button", { name: "注册并进入" })).toBeDisabled());
   });
 
-  it("uses neutral product copy and complete keyboard tab semantics", () => {
+  it("switches the single named form via a native button without losing focus or field identity", () => {
     render(<AuthHarness />);
+    expect(screen.getByRole("heading", { level: 1, name: "欢迎回来" })).toBeVisible();
+    expect(screen.queryByText(/约会陪伴与日常复盘|演示身份/u)).not.toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: "注册" });
+    const email = screen.getByLabelText("邮箱");
+    const password = screen.getByLabelText("密码");
+    expect(toggle).toHaveAttribute("type", "button");
+    toggle.focus();
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "登录" })).toHaveFocus();
+    expect(screen.getByRole("form", { name: "创建账号" })).toBeVisible();
+    expect(screen.getByLabelText("邮箱")).toBe(email);
+    expect(screen.getByLabelText("密码")).toBe(password);
+    expect(password).toHaveAttribute("autocomplete", "new-password");
+    fireEvent.click(toggle);
+    expect(screen.getByRole("form", { name: "欢迎回来" })).toBeVisible();
+    expect(password).toHaveAttribute("autocomplete", "current-password");
+    expect(screen.getByRole("button", { name: "注册" })).toHaveFocus();
+  });
 
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("私人空间");
-    expect(screen.getByText(/约会陪伴与日常复盘/u)).toBeVisible();
-    expect(screen.queryByText(/演示身份/u)).not.toBeInTheDocument();
-
-    const loginTab = screen.getByRole("tab", { name: "登录" });
-    loginTab.focus();
-    fireEvent.keyDown(loginTab, { key: "ArrowRight" });
-    expect(screen.getByRole("tab", { name: "注册" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "注册" })).toHaveFocus();
-    expect(screen.getByRole("tabpanel")).toHaveAccessibleName("注册");
-    fireEvent.keyDown(screen.getByRole("tablist"), { key: "Home" });
-    expect(screen.getByRole("tab", { name: "登录" })).toHaveAttribute("aria-selected", "true");
+  it("rejects a browser-valid single-label domain before submission and recovers on edit", () => {
+    const onRegister = vi.fn();
+    render(<AuthHarness onRegister={onRegister} />);
+    fireEvent.click(screen.getByRole("button", { name: "注册" }));
+    const email = screen.getByLabelText("邮箱");
+    fireEvent.change(email, { target: { value: "user@local" } });
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "1234567" } });
+    fireEvent.blur(screen.getByLabelText("密码"));
+    expect(screen.getByRole("alert")).toHaveTextContent("至少需要 8 位");
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "12345678" } });
+    fireEvent.change(screen.getByLabelText("邀请码"), { target: { value: "invitation" } });
+    fireEvent.click(screen.getByRole("button", { name: "注册并进入" }));
+    expect(onRegister).not.toHaveBeenCalled();
+    expect(email).toHaveFocus();
+    expect(email).toHaveAccessibleDescription("请输入有效的邮箱地址。");
+    expect(screen.getByLabelText("密码")).not.toHaveAttribute("aria-invalid");
+    fireEvent.change(email, { target: { value: "user@example.com" } });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("associates safe authentication errors with affected fields", () => {
-    render(<AuthHarness errorMessage="邮箱或密码不正确。" />);
+    render(<AuthHarness errorCode="user_exists" errorMessage="这个邮箱已经注册过，可以直接登录。" />);
+    fireEvent.click(screen.getByRole("button", { name: "注册" }));
 
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("邮箱或密码不正确");
+    expect(alert).toHaveTextContent("这个邮箱已经注册过，可以直接登录。");
     expect(screen.getByLabelText("邮箱")).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByLabelText("邮箱")).toHaveAttribute("aria-describedby", alert.id);
-    expect(screen.getByLabelText("密码")).toHaveAttribute("aria-describedby", alert.id);
+    expect(screen.getByLabelText("邮箱")).toHaveFocus();
+    expect(screen.getByLabelText("密码")).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByLabelText("密码")).not.toHaveAttribute("aria-describedby", alert.id);
+  });
+
+  it("announces rejected credentials once at form level without blaming either field", () => {
+    const view = render(<AuthHarness />);
+    const email = screen.getByLabelText("邮箱");
+    const password = screen.getByLabelText("密码");
+    fireEvent.change(email, { target: { value: "reader@example.test" } });
+    view.rerender(<AuthHarness errorCode="invalid_credentials" errorMessage="邮箱或密码不正确。" />);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(/^邮箱或密码不正确。$/);
+    expect(screen.getByRole("form")).toHaveAttribute("aria-describedby", alert.id);
+    expect(screen.getByRole("form")).toHaveAccessibleDescription("邮箱或密码不正确。");
+    expect(email).toHaveValue("reader@example.test");
+    expect(password).toHaveFocus();
+    for (const field of [email, password]) {
+      expect(field).not.toHaveAttribute("aria-invalid");
+      expect(field).not.toHaveAttribute("aria-describedby");
+    }
+    view.rerender(<AuthHarness />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("form")).not.toHaveAttribute("aria-describedby");
   });
 });
